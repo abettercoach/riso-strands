@@ -7,7 +7,7 @@ login, and direnv sets that variable whenever you're inside this folder.
 The token never passes through an agent. You make it in the browser and store it in a Terminal
 window of your own, not in the Claude session.
 
-Keychain name for this repo: **`gh-token-{{PROJECT}}`** (`gh-token-project-seed` in the seed
+Keychain name for this repo: **`gh-token-riso-strands`** (`gh-token-project-seed` in the seed
 itself). `.envrc` builds it from the folder name, so the folder must be named exactly like the repo.
 
 ## Is it working?
@@ -15,7 +15,7 @@ Run these inside the repo folder:
 ```
 gh auth status                              # should say it's using GH_TOKEN
 gh repo view                                # this repo
-gh repo view {{GH_OWNER}}/project-seed      # the seed
+gh repo view abettercoach/project-seed      # the seed
 ```
 If `gh auth status` says the token is invalid or expired, see **Rotating**. If `GH_TOKEN` is
 empty, run `direnv allow` (and then `direnv reload` if you just changed the Keychain).
@@ -25,10 +25,10 @@ empty, run `direnv allow` (and then `direnv reload` if you just changed the Keyc
    of the left sidebar) → **Personal access tokens** → **Fine-grained tokens** →
    **Generate new token**.
 2. Fill in:
-   - **Token name:** `{{PROJECT}}-<this Mac's name>` (e.g. `{{PROJECT}}-macbook`), so you can
+   - **Token name:** `riso-strands-<this Mac's name>` (e.g. `riso-strands-macbook`), so you can
      tell tokens apart later
    - **Expiration:** 90 days. Put a calendar reminder a few days before it expires.
-   - **Resource owner:** `{{GH_OWNER}}`
+   - **Resource owner:** `abettercoach`
    - **Repository access:** **Only select repositories** → this repo **and** `project-seed`
    - **Repository permissions:**
      - **Contents:** Read and write (code, branches)
@@ -38,13 +38,13 @@ empty, run `direnv allow` (and then `direnv reload` if you just changed the Keyc
      - **Metadata:** Read (added automatically)
      - Everything else: No access
 3. Click **Generate token** and copy it. GitHub shows it only once.
-4. If `{{GH_OWNER}}` is an organization, the token may say **pending approval**: approve it under
+4. If `abettercoach` is an organization, the token may say **pending approval**: approve it under
    the organization → **Settings** → **Personal access tokens** → **Pending requests**.
 
 ## Storing it in the Keychain
 In a Terminal window of your own (not the Claude session):
 ```
-security add-generic-password -U -s gh-token-{{PROJECT}} -a "$USER" -w
+security add-generic-password -U -s gh-token-riso-strands -a "$USER" -w
 ```
 Paste the token at the prompt. ⚠️ Leave **nothing** after `-w` so it prompts you. A token typed
 on the command line is saved in plain text in `~/.zsh_history`. `-U` replaces an existing entry,

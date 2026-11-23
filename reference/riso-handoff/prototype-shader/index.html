@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>riso filter test</title>
+  <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+  <script src="riso-spectra.js"></script>
+  <script src="riso.js"></script>
+  <script src="perf.js"></script>
+  <style>body{margin:0;background:#222}</style>
+</head>
+<body>
+<script>
+let risoShader, perf;
+
+function setup() {
+  createCanvas(800, 500, WEBGL);
+  risoShader = makeRisoShader();
+  perf = createPerfMeter();
+}
+
+function draw() {
+  perf.tick();
+  background(0); // black = no ink on any drum
+  noStroke();
+  blendMode(ADD); // separations stack instead of overwriting each other
+  translate(-width / 2, -height / 2);
+  const t = millis() / 1000;
+
+  // drum A (red channel): a big gradient-ish disc
+  for (let i = 0; i < 10; i++) {
+    fill(255 - i * 22, 0, 0);
+    circle(300 + 30 * sin(t), 250, 380 - i * 34);
+  }
+  // drum B (green channel): moving bars, overprinting A
+  fill(0, 200, 0);
+  for (let i = 0; i < 5; i++) rect(80 + i * 140 + 20 * cos(t + i), 60, 60, 380);
+  // drum C (blue channel): soft blob, overlapping both
+  for (let i = 0; i < 8; i++) {
+    fill(0, 0, 40 + i * 25);
+    circle(560, 230 + 20 * sin(t * 1.3), 300 - i * 30);
+  }
+  // a block that is all three inks
+  fill(255, 255, 255);
+  rect(640, 380, 120, 80);
+
+  blendMode(BLEND);
+  updateRisoPrimaries(); // no-op unless RISO settings changed
+  perf.gpu(() => filter(risoShader));
+}
+</script>
+</body>
+</html>

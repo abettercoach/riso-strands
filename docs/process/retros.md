@@ -12,9 +12,9 @@ One entry per milestone (newest first). Three questions, one change.
 
 ## At each retro, the agent also
 1. Asks whether the one change would help every project. If yes, it opens a PR against
-   `{{GH_OWNER}}/project-seed` (branch `retro/{{PROJECT}}-m<n>`), changing the seed's generic
+   `abettercoach/project-seed` (branch `retro/riso-strands-m<n>`), changing the seed's generic
    files with placeholders instead of this project's names. It links the PR above and never
    merges it.
 2. Lists project-seed PRs merged since this project started (or since the last retro), so
    the owner can decide whether to bring any of them here:
-   `gh pr list --repo {{GH_OWNER}}/project-seed --state merged --search "merged:>=<date>"`
+   `gh pr list --repo abettercoach/project-seed --state merged --search "merged:>=<date>"`

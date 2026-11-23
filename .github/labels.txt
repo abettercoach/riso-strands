@@ -5,6 +5,11 @@ type:bug|d73a4a|Something broken
 type:spike|fbca04|Time-boxed probe; output is findings
 type:chore|cfd3d7|Maintenance, setup, docs
 type:adr|5319e7|Produces a decision record
+area:color|0e8a16|Ink color model, ink data, color-data scripts
+area:shader|0e8a16|Print shader: screens, misregistration, texture
+area:api|0e8a16|p5-facing library API and packaging
+area:export|0e8a16|Masters, print simulation, PNG writing
+area:examples|0e8a16|Examples and docs site
 area:process|0e8a16|Docs and how we work
 ready|2ea44f|Clear enough to start
 needs-owner|b60205|Waiting on an owner decision or check

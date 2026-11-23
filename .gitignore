@@ -12,6 +12,8 @@
 node_modules/
 dist/
 build/
+# ...but keep the reference bundle complete
+!reference/riso-handoff/riso-room/dist/
 .venv/
 __pycache__/
 
