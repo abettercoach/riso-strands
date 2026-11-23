@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Riso Room</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&display=swap" rel="stylesheet">
+<script src="__P5_SRC__"></script>
+<style>
+:root {
+  --machine: #dfe2dc;     /* body plastic */
+  --machine-2: #d2d6cf;
+  --panel: #f3f4f0;
+  --paper-ui: #fbfbf8;
+  --ink: #3d5588;         /* Riso Federal Blue: all UI text is "printed" in it */
+  --ink-2: #6b7ca3;
+  --rule: #c3c8c0;
+  --pink: #ff48b0;        /* Riso Fluorescent Pink: active state */
+  --pink-ink: #c9177e;
+  --radius-control: 6px;
+  --radius-panel: 14px;
+  --f: "Bricolage Grotesque", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--machine); color: var(--ink); font-family: var(--f); font-size: 14px; line-height: 1.35; -webkit-font-smoothing: antialiased; }
+button, select, input, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--pink); outline-offset: 2px; }
+
+#app { display: grid; height: 100dvh; grid-template-columns: 60px 1fr 340px; grid-template-rows: 52px 46px 1fr 104px; grid-template-areas: "top top top" "tools opts side" "tools stage side" "tools pages side"; }
+
+/* top bar */
+#top { grid-area: top; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--rule); background: var(--machine); }
+.mark { font-weight: 800; font-size: 22px; letter-spacing: -0.02em; font-variation-settings: "wdth" 78, "opsz" 72; margin-right: 10px; white-space: nowrap; color: var(--ink); text-shadow: 1.5px 1px 0 rgba(255, 72, 176, .75); }
+.spacer { flex: 1; }
+.btn { appearance: none; border: 1px solid var(--rule); background: var(--paper-ui); border-radius: var(--radius-control); padding: 6px 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; min-height: 34px; }
+.btn:hover { border-color: var(--ink-2); }
+.btn[disabled] { opacity: .4; cursor: default; }
+.btn.primary { background: var(--ink); color: var(--paper-ui); border-color: var(--ink); }
+.btn.icon { padding: 6px; width: 34px; justify-content: center; }
+.btn svg, .tool svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--radius-control); overflow: hidden; background: var(--paper-ui); }
+.seg button { border: 0; background: none; padding: 6px 10px; cursor: pointer; min-height: 32px; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper-ui); }
+#zoomLabel { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* tools */
+#tools { grid-area: tools; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; border-right: 1px solid var(--rule); overflow-y: auto; }
+.tool { appearance: none; width: 42px; height: 42px; border-radius: 10px; border: 1px solid transparent; background: none; cursor: pointer; display: grid; place-items: center; color: var(--ink); flex: none; }
+.tool:hover { background: var(--machine-2); }
+.tool[aria-pressed="true"] { background: var(--paper-ui); border-color: var(--ink); box-shadow: inset 0 -3px 0 var(--pink); }
+.tools-gap { height: 8px; flex: none; }
+
+/* options */
+#opts { grid-area: opts; display: flex; align-items: center; gap: 14px; padding: 0 14px; border-bottom: 1px solid var(--rule); overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+.opt { display: inline-flex; align-items: center; gap: 8px; }
+.opt > span { color: var(--ink-2); }
+input[type=range] { accent-color: var(--ink); width: 110px; }
+.num { font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
+select { border: 1px solid var(--rule); background: var(--paper-ui); border-radius: var(--radius-control); padding: 5px 8px; min-height: 32px; max-width: 200px; }
+input[type=text] { border: 1px solid var(--rule); background: var(--paper-ui); border-radius: var(--radius-control); padding: 5px 8px; min-height: 32px; width: 150px; }
+input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid var(--rule); border-radius: var(--radius-control); background: none; }
+
+/* stage */
+#stage { grid-area: stage; position: relative; overflow: hidden; touch-action: none; background:
+  radial-gradient(circle at 1px 1px, rgba(61,85,136,.13) 1px, transparent 1.2px) 0 0 / 14px 14px, var(--machine); }
+#paper { position: absolute; left: 0; top: 0; transform-origin: 0 0; box-shadow: 0 1px 0 rgba(0,0,0,.08), 0 18px 40px -18px rgba(38,52,84,.45); }
+#paper canvas { position: absolute; left: 0; top: 0; display: block; }
+#overlay { pointer-events: none; }
+#stage.hand { cursor: grab; } #stage.hand.dragging { cursor: grabbing; }
+#stage.paint { cursor: crosshair; }
+#stage.select { cursor: default; }
+[hidden] { display: none !important; }
+.custom-size { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.custom-size label { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.custom-size input { width: 110px; }
+body.exporting #dlgExport .dlg-actions .btn:not([data-close]) { opacity: .45; pointer-events: none; }
+/* side panel tabs + inspector */
+#tabs { position: sticky; top: -12px; margin-top: -12px; z-index: 2; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 10px 0 8px; background: var(--machine); border-bottom: 1px solid var(--rule); margin-bottom: 10px; }
+#tabs button { appearance: none; border: 0; background: none; padding: 7px 4px; border-radius: 8px; cursor: pointer; font-weight: 600; color: var(--ink-2); }
+#tabs button[aria-selected="true"] { background: var(--paper-ui); color: var(--ink); box-shadow: inset 0 -3px 0 var(--pink); }
+.insp-head { font-weight: 700; font-size: 17px; font-variation-settings: "wdth" 85; margin: 2px 2px 10px; }
+.insp-head .hint { font-weight: 400; font-size: 12.5px; }
+.insp { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius-panel); padding: 10px 12px 12px; margin-bottom: 10px; display: grid; gap: 7px; }
+.insp h3 { margin: 0 0 2px; font-size: 13.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.insp h3 .right { margin-left: auto; }
+.chip.sm { width: 12px; height: 12px; display: inline-block; vertical-align: -1px; margin-right: 5px; }
+.chip.lg { width: 22px; height: 22px; display: inline-block; }
+.row > span:first-child { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.btnrow { display: flex; gap: 6px; flex-wrap: wrap; }
+.inline { display: flex; gap: 6px; min-width: 0; }
+.inline input { flex: 1; min-width: 0; width: auto; }
+.mini[aria-pressed="true"] { background: var(--ink); color: var(--paper-ui); border-color: var(--ink); }
+.cyl.inv { outline: 2px dashed var(--ink); outline-offset: 2px; }
+#viewSeg button { display: inline-flex; align-items: center; gap: 4px; }
+/* swatches */
+.sw-card { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 10px; padding: 10px; margin-bottom: 8px; background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius-panel); }
+.sw-card.current { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); background: var(--paper-ui); }
+.sw-chip { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--rule); cursor: pointer; padding: 0; }
+.sw-body { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.sw-top { display: flex; gap: 6px; align-items: center; }
+.sw-top input { flex: 1; min-width: 0; width: auto; font-weight: 600; }
+.sw-meta { margin: 0; font-size: 12px; }
+.sw-rows { display: grid; gap: 4px; }
+/* page strip */
+#pages { grid-area: pages; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--rule); min-width: 0; }
+#pageList { display: flex; gap: 8px; overflow-x: auto; flex: 1; min-width: 0; padding: 4px 2px; scrollbar-width: thin; }
+.page-thumb { position: relative; flex: none; padding: 0; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper-ui); cursor: pointer; height: 80px; overflow: hidden; }
+.page-thumb canvas { height: 100%; width: auto; display: block; }
+.page-thumb span { position: absolute; left: 4px; bottom: 3px; font-size: 11px; background: var(--paper-ui); border-radius: 4px; padding: 0 4px; }
+.page-thumb[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 2px var(--pink); }
+.page-tools { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.page-tools .rowb { display: flex; gap: 6px; }
+#pageCount { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+#textEditor { position: absolute; display: none; background: transparent; border: 1px dashed var(--pink); color: transparent; caret-color: var(--pink-ink); resize: none; overflow: hidden; padding: 0; margin: 0; outline: none; white-space: pre; transform-origin: 0 0; }
+#textBar { position: absolute; display: none; gap: 6px; z-index: 5; }
+#textBar.show { display: flex; }
+
+/* side panel */
+#side { grid-area: side; border-left: 1px solid var(--rule); overflow-y: auto; background: var(--machine); padding: 12px 12px 40px; }
+.sec-title { font-weight: 700; font-size: 17px; font-variation-settings: "wdth" 85; margin: 6px 2px 10px; display: flex; align-items: baseline; justify-content: space-between; }
+.sec-title small { font-weight: 400; font-size: 13px; color: var(--ink-2); }
+.hint { color: var(--ink-2); font-size: 12.5px; margin: 0 2px 10px; }
+
+/* the drum rack */
+.drum { position: relative; display: grid; grid-template-columns: 54px 1fr; gap: 10px; padding: 10px; margin-bottom: 10px; background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius-panel); cursor: pointer; }
+.drum.active { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink), 0 10px 22px -16px rgba(38,52,84,.7); background: var(--paper-ui); }
+.cyl { width: 54px; height: 88px; border-radius: 10px / 8px; position: relative; overflow: hidden; }
+.cyl::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,.28), rgba(255,255,255,.22) 28%, rgba(255,255,255,0) 46%, rgba(0,0,0,.08) 70%, rgba(0,0,0,.34)); }
+.cyl::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 9px; border-radius: 50%; background: rgba(255,255,255,.35); }
+.cyl.off { filter: grayscale(1) opacity(.35); }
+.pass { font-size: 12px; color: var(--ink-2); }
+.drum-head { display: flex; align-items: center; gap: 6px; }
+.drum-head .name { font-weight: 700; font-size: 15px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini { appearance: none; border: 1px solid var(--rule); background: var(--paper-ui); border-radius: 6px; width: 28px; height: 28px; display: grid; place-items: center; cursor: pointer; padding: 0; }
+.mini svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mini[disabled] { opacity: .3; cursor: default; }
+.drum > div:last-child { min-width: 0; }
+.drum .rows { display: grid; gap: 6px; margin-top: 6px; }
+.row > * { min-width: 0; }
+.row { display: grid; grid-template-columns: 74px 1fr minmax(34px, max-content); align-items: center; gap: 6px; font-size: 13px; }
+.row > span:first-child { color: var(--ink-2); }
+.row input[type=range] { width: 100%; }
+.row select { max-width: none; width: 100%; }
+.row.two { grid-template-columns: 74px 1fr; }
+details { margin-top: 2px; }
+summary { cursor: pointer; color: var(--ink-2); font-size: 13px; padding: 3px 0; }
+.panel { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius-panel); padding: 12px; margin-bottom: 12px; display: grid; gap: 8px; }
+.papers { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.paper-chip { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--rule); cursor: pointer; padding: 0; }
+.paper-chip[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ink); }
+.pull { width: 100%; justify-content: center; font-weight: 700; }
+
+/* dialogs */
+dialog { border: 1px solid var(--ink); border-radius: var(--radius-panel); background: var(--paper-ui); color: var(--ink); padding: 18px; width: min(440px, 92vw); }
+dialog::backdrop { background: rgba(38,52,84,.35); }
+dialog h2 { margin: 0 0 10px; font-size: 20px; font-variation-settings: "wdth" 85; }
+dialog p { margin: 0 0 12px; }
+.dlg-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; flex-wrap: wrap; }
+.sizes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.sizes button { text-align: left; }
+.sizes button[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+#imgPrev { width: 100%; max-height: 240px; object-fit: contain; background: var(--paper-ui); border: 1px solid var(--rule); border-radius: 8px; display: block; margin-bottom: 10px; }
+dialog.dock { max-height: 92dvh; overflow-y: auto; }
+@media (min-width: 901px) { dialog.dock { margin: auto 360px auto auto; width: 380px; } dialog.dock::backdrop { background: rgba(38,52,84,.08); } }
+.ink-ramp { border: 1px solid var(--rule); border-radius: 10px; padding: 8px; display: grid; gap: 6px; background: var(--panel); }
+.ink-ramp-head { display: flex; gap: 8px; align-items: center; }
+.ink-ramp-head select { flex: 1; }
+.chip { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--rule); flex: none; }
+#exportFallback img { width: 100%; border: 1px solid var(--rule); border-radius: 8px; margin-top: 8px; }
+#toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%) translateY(20px); background: var(--ink); color: var(--paper-ui); padding: 9px 14px; border-radius: 999px; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; z-index: 50; max-width: 90vw; }
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+#meter { position: absolute; right: 10px; top: 10px; font-size: 12px; line-height: 1.4; white-space: pre; background: rgba(243,244,240,.92); border: 1px solid var(--rule); border-radius: 8px; padding: 6px 9px; font-variant-numeric: tabular-nums; display: none; pointer-events: none; z-index: 4; }
+#meter.show { display: block; }
+.only-mobile { display: none !important; }
+
+@media (max-width: 900px) {
+  #app { grid-template-columns: 1fr; grid-template-rows: 52px 46px 1fr 70px 58px; grid-template-areas: "top" "opts" "stage" "pages" "tools"; }
+  #pages { padding: 6px 8px; gap: 6px; }
+  .page-thumb { height: 54px; }
+  #pageCount, #pageDup, #pageMoveL, #pageMoveR { display: none !important; }
+  .page-tools { flex-direction: row; }
+  #tools { flex-direction: row; border-right: 0; border-top: 1px solid var(--rule); padding: 0 8px; overflow-x: auto; overflow-y: hidden; }
+  .tools-gap { width: 4px; height: auto; }
+  .tool { width: 38px; height: 40px; }
+  #tools { justify-content: space-between; }
+  #opts .seg { display: none; }
+  #side { position: fixed; left: 0; right: 0; bottom: 0; max-height: 72dvh; z-index: 20; border: 1px solid var(--ink); border-radius: 18px 18px 0 0; transform: translateY(105%); transition: transform .22s ease; box-shadow: 0 -18px 40px -20px rgba(38,52,84,.6); }
+  #side.open { transform: translateY(0); }
+  .only-mobile { display: inline-flex !important; }
+  .hide-mobile { display: none !important; }
+  .mark { font-size: 19px; margin-right: 4px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="mark">Riso Room</div>
+    <button class="btn icon" id="undoBtn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+    <button class="btn icon" id="redoBtn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+    <button class="btn hide-mobile" id="openBtn" title="Open a working file (Ctrl+O)">Open</button>
+    <button class="btn hide-mobile" id="saveBtn" title="Save a working file (Ctrl+S)">Save file</button>
+    <div class="spacer"></div>
+    <div class="seg hide-mobile" id="viewSeg" role="group" aria-label="View: print or one drum's master"></div>
+    <div class="seg hide-mobile" role="group" aria-label="Zoom">
+      <button id="zoomOut" aria-label="Zoom out">−</button>
+      <button id="zoomLabel" title="Fit to screen">100%</button>
+      <button id="zoomIn" aria-label="Zoom in">+</button>
+    </div>
+    <button class="btn hide-mobile" id="imageBtn">Place image</button>
+    <button class="btn hide-mobile" id="newBtn">New document</button>
+    <button class="btn primary" id="exportBtn">Export</button>
+    <button class="btn only-mobile" id="plateBtnM">Masters</button>
+    <button class="btn only-mobile" id="sheetBtn">Panels</button>
+  </header>
+
+  <nav id="tools" aria-label="Tools"></nav>
+  <div id="opts" aria-label="Tool options"></div>
+
+  <main id="stage" class="paint">
+    <div id="paper"><canvas id="overlay"></canvas></div>
+    <textarea id="textEditor" spellcheck="false" aria-label="Text"></textarea>
+    <div id="textBar"><button class="btn primary" id="textDone">Done</button></div>
+    <div id="meter"></div>
+  </main>
+
+  <section id="pages" aria-label="Pages">
+    <div class="page-tools">
+      <span id="pageCount"></span>
+      <div class="rowb">
+        <button class="btn" id="pageAdd" title="Add a blank page after this one"></button>
+        <button class="btn icon" id="pageDup" title="Duplicate this page" aria-label="Duplicate page"></button>
+        <button class="btn icon" id="pageDel" title="Delete this page" aria-label="Delete page"></button>
+      </div>
+    </div>
+    <button class="btn icon" id="pageMoveL" title="Move page earlier" aria-label="Move page earlier"></button>
+    <div id="pageList"></div>
+    <button class="btn icon" id="pageMoveR" title="Move page later" aria-label="Move page later"></button>
+  </section>
+
+  <aside id="side" aria-label="Panels">
+    <div id="tabs" role="tablist" aria-label="Panels">
+      <button role="tab" data-tab="object" aria-selected="true">Object</button>
+      <button role="tab" data-tab="swatches">Swatches</button>
+      <button role="tab" data-tab="drums">Drums</button>
+      <button role="tab" data-tab="print">Print</button>
+    </div>
+    <div class="tabpanel" data-tab="object" role="tabpanel"><div id="objPanel"></div></div>
+    <div class="tabpanel" data-tab="swatches" role="tabpanel" hidden><div id="swatchPanel"></div></div>
+    <div class="tabpanel" data-tab="drums" role="tabpanel" hidden>
+      <p class="hint">The press setup for this page, in print order. Every page has its own; new pages copy the current one.</p>
+      <div id="rack"></div>
+    </div>
+    <div class="tabpanel" data-tab="print" role="tabpanel" hidden>
+      <div class="panel">
+        <button class="btn primary pull" id="pullBtn">Pull another print</button>
+        <div class="row"><span>Slop</span><input type="range" id="slop" min="0" max="10" step="0.5"><span class="num" id="slopV"></span></div>
+        <div class="row two"><span>Grain</span><select id="boil"><option value="0">Still</option><option value="4">Animated, slow</option><option value="8">Animated</option><option value="12">Animated, fast</option></select></div>
+      </div>
+      <div class="panel"><div class="row two"><span>Paper</span><div class="papers" id="papers"></div></div></div>
+      <div class="panel" id="texturePanel"></div>
+      <div class="panel"><details><summary>Ink physics</summary><div id="physicsPanel" style="display:grid;gap:8px;margin-top:8px"></div></details></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="resetPrint">Reset print settings</button>
+        <button class="btn" id="meterBtn">Show FPS</button>
+        <button class="btn only-mobile" id="imageBtnM">Place image</button>
+        <button class="btn only-mobile" id="openBtnM">Open</button>
+        <button class="btn only-mobile" id="saveBtnM">Save file</button>
+        <button class="btn only-mobile" id="newBtnM">New document</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<dialog id="dlgNew">
+  <h2>New document</h2>
+  <p>This starts over with one blank page. Save a working file first if you want to keep this one.</p>
+  <div class="sizes" id="sizeList"></div>
+  <div id="customSize" class="custom-size" hidden>
+    <label>Width <input type="number" id="cusW" min="1" step="0.01" inputmode="decimal"></label>
+    <label>Height <input type="number" id="cusH" min="1" step="0.01" inputmode="decimal"></label>
+    <label>Units <select id="cusU"><option value="in">in</option><option value="mm">mm</option></select></label>
+  </div>
+  <div class="row two" style="margin-top:10px"><span>Orientation</span><div class="seg" id="orient" role="group" aria-label="Orientation"><button data-o="0">Portrait</button><button data-o="1">Landscape</button></div></div>
+  <p class="hint" id="newSummary" style="margin:10px 0 0"></p>
+  <div class="dlg-actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="newGo">Start new document</button></div>
+</dialog>
+
+
+
+<dialog id="dlgExport">
+  <h2>Export</h2>
+  <p>The print is the simulated result. Masters are one grayscale PNG per drum, black where ink prints, ready to send to a riso studio.</p>
+  <div class="row two"><span>Resolution</span><div class="seg" id="expDpi" role="group" aria-label="Export resolution"><button data-dpi="300">300 dpi</button><button data-dpi="600">600 dpi</button></div></div>
+  <p class="hint" id="expInfo" style="margin:8px 0 12px"></p>
+  <div class="dlg-actions" style="justify-content:flex-start">
+    <button class="btn primary" id="expPrint">Download this page's print</button>
+    <button class="btn" id="expMasters">This page's masters</button>
+  </div>
+  <div class="dlg-actions" style="justify-content:flex-start;margin-top:8px" id="expAllRow">
+    <button class="btn" id="expPrintAll">All pages' prints (.zip)</button>
+    <button class="btn" id="expMastersAll">All pages' masters (.zip)</button>
+  </div>
+  <p class="hint" style="margin-top:12px">To keep editing later, use Save file. It saves a .json working file you can open in any newer Riso Room.</p>
+  <p class="hint" id="expStatus" aria-live="polite" style="font-weight:600"></p>
+  <div id="exportFallback"></div>
+  <div class="dlg-actions"><button class="btn" data-close>Done</button></div>
+</dialog>
+
+<dialog id="dlgOpen">
+  <h2>Open a working file</h2>
+  <p>Opening replaces what's on screen now.</p>
+  <div class="dlg-actions"><button class="btn" data-close>Cancel</button><button class="btn" id="openSaveFirst">Save this one first</button><button class="btn primary" id="openPick">Choose file</button></div>
+</dialog>
+<input type="file" id="fileInput" accept="image/*" hidden>
+<input type="file" id="docInput" accept=".json,application/json" hidden>
+<input type="file" id="fontInput" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2" hidden>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+/*__SPECTRA__*/
+</script>
+<script>
+/*__ENGINE__*/
+</script>
+<script>
+/*__APP__*/
+</script>
+</body>
+</html>
