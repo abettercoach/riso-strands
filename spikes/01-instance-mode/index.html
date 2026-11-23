@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Spike #2: two instances, two riso filters</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 16px; background: #eee; }
+    .row { display: flex; gap: 16px; flex-wrap: wrap; }
+    pre { background: #fff; padding: 8px; white-space: pre-wrap; }
+  </style>
+  <script>
+    // Snapshot window's own keys before p5 loads, to measure what anything adds.
+    window.__keysBefore = new Set(Object.getOwnPropertyNames(window));
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+  <script src="riso-spike.js"></script>
+</head>
+<body>
+  <h1>Spike #2: two p5 instances, each with its own riso filter</h1>
+  <p>Left: pink + blue, a circle that follows a sine wave. Right: yellow + teal at a coarser
+    screen, its circle follows the mouse. Changing one never changes the other.</p>
+  <div class="row"><div id="a"></div><div id="b"></div></div>
+  <pre id="results">running…</pre>
+<script>
+  const results = { errors: [] };
+  window.addEventListener("error", (e) => results.errors.push(String(e.message)));
+  const keysAfterLibrary = new Set(Object.getOwnPropertyNames(window));
+
+  function makeSketch(opts, move) {
+    return (p) => {
+      let press;
+      p.setup = () => {
+        p.createCanvas(320, 320, p.WEBGL);
+        p.pixelDensity(1);
+        press = RisoSpike.press(p, opts);
+        p.__press = press;
+      };
+      p.draw = () => {
+        const [x, y] = move(p);
+        press.drum(0).draw(() => {
+          p.clear(); p.background(0); p.noStroke();
+          p.fill(255); p.circle(x - 30, y, 140);
+          p.fill(128); p.rect(-150, 90, 300, 40);
+        });
+        press.drum(1).draw(() => {
+          p.clear(); p.background(0); p.noStroke();
+          p.fill(200); p.circle(x + 30, y, 120);
+        });
+        p.clear();
+        press.print();
+      };
+    };
+  }
+
+  const A = new p5(makeSketch({}, (p) => [80 * Math.sin(p.frameCount * 0.05), 0]), "a");
+  const B = new p5(makeSketch(
+    { inks: [[255, 232, 0], [0, 131, 138]], cell: 10, angles: [45, 15], offsets: [[0, 0], [-4, 3]] },
+    (p) => [p.constrain(p.mouseX - 160, -150, 150), p.constrain(p.mouseY - 160, -150, 150)]
+  ), "b");
+
+  // After a few frames: check independence and globals.
+  setTimeout(() => {
+    const pa = A.__press, pb = B.__press;
+    const sample = (inst) => { inst.loadPixels(); return Array.from(inst.pixels.slice(0, 4)); };
+    results.instancesRendered = !!(pa && pb);
+    results.paperPixelA = pa && sample(A);
+    results.paperPixelB = pb && sample(B);
+
+    // independence: change A's paper, B must not change
+    const before = pb && sample(B).join();
+    pa && pa.set("paper", [30, 30, 30]);
+    A.redraw(); B.redraw();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      results.aPaperChanged = pa && sample(A).join() !== results.paperPixelA.join();
+      results.bUnchanged = pb && sample(B).join() === before;
+      pa && pa.set("paper", [245, 240, 228]);
+
+      const now = Object.getOwnPropertyNames(window);
+      const added = now.filter((k) => !window.__keysBefore.has(k));
+      results.globalsAddedByP5AndSpike = added.filter((k) => keysAfterLibrary.has(k));
+      const lateAdded = added.filter((k) => !keysAfterLibrary.has(k));
+      results.globalsAddedAfterSetup = {
+        count: lateAdded.length,
+        allUndefined: lateAdded.every((k) => window[k] === undefined),
+        sample: lateAdded.slice(0, 12),
+      };
+      document.getElementById("results").textContent = JSON.stringify(results, null, 2);
+      window.__results = results;
+    }));
+  }, 1500);
+</script>
+</body>
+</html>
