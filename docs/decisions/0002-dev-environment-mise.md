@@ -1,6 +1,6 @@
 # ADR-0002: Dev environment with mise + language lockfiles
 
-- **Status:** Accepted, {{DATE}}
+- **Status:** Accepted, 2026-11-23
 - **Deciders:** Owner
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-0001: Repo from project-seed, GitHub Issues, per-repo token
 
-- **Status:** Accepted, {{DATE}}
+- **Status:** Accepted, 2026-11-23
 - **Deciders:** Owner
 
 ## Context

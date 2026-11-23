@@ -4,21 +4,38 @@ This is the onboarding doc for **any** AI coding agent (Claude, Codex, Cursor, l
 and for humans. Keep it short. If a fact is load-bearing, it belongs here or in a doc linked
 from here, not in one tool's private memory.
 
-## What {{PROJECT}} is
-{{PROJECT_SUMMARY}}
+## What riso-strands is
+riso.strands: a p5.js 2.x library, built with p5.strands, that gives sketches a real-time
+risograph look on the GPU. It recreates everything p5.riso does and goes further: measured ink
+color with print order and trapping, misregistration, paper and ink texture, physical units,
+600 dpi export, and riso parameters you can animate every frame. For creative coders, and as the
+base for interactive pages with a riso look (first user: abetter-inventory).
 
 Current design: `docs/architecture.md` · Decisions: `docs/decisions/` ·
 How we work: `docs/process/working-agreement.md`
 
+Start with `reference/riso-handoff/HANDOFF.md` (everything learned while prototyping) and
+`docs/notes/engines-and-options.md` (the two existing engines and p5.riso's feature list).
+
 ## Hard rules
-<!-- seed: project-specific rules go first (private data, network, what never leaves the machine).
-     Delete this comment when done. -->
-1. **Never read the Keychain or print tokens.** `GH_TOKEN` comes from the owner's shell.
+1. **Clean room for p5.riso.** Its license (Anti-Capitalist License) isn't open source and isn't
+   compatible with MIT. Never copy or paraphrase its code. Its docs and examples may be read for
+   the feature list. Credit it as inspiration.
+2. **Licenses before anything goes public.** The measured ink spectra (Exploriso, via
+   hafacc/color-separation) have no stated license. riso-colors (MIT) needs attribution wherever
+   the ink table ships. See `reference/riso-handoff/HANDOFF.md` section 12.
+3. **A library, not an app:** p5 instance mode, and nothing global except one namespace. No p5
+   name collisions (HANDOFF lesson 6).
+4. **`reference/` is read-only.** Copy what a spike needs into `spikes/`.
+5. **Verify, don't guess:** check p5 / p5.strands behavior against the p5 source or docs before
+   relying on it, and say what's approximate (e.g. fitted inks).
+6. `HANDOFF.md` section 14 is about the owner: trim it before the repo goes public.
+7. **Never read the Keychain or print tokens.** `GH_TOKEN` comes from the owner's shell.
    No secrets in the repo, issues, commits, or PRs.
-2. **Ask before deciding** anything in the working agreement's "Owner decides" list
-   (interfaces, schemas, new dependencies, UX flows, process changes).
-3. Don't push, open or close issues, or change GitHub settings unless the task says to.
-4. **project-seed changes only as a PR**, and never merge one. The owner reviews and merges.
+8. **Ask before deciding** anything in the working agreement's "Owner decides" list
+   (interfaces, the public API, the look, ink data, schemas, new dependencies, process changes).
+9. Don't push, open or close issues, or change GitHub settings unless the task says to.
+10. **project-seed changes only as a PR**, and never merge one. The owner reviews and merges.
 
 ## Workflow
 - Work is tracked in **GitHub Issues** (milestones = roadmap phases). One issue → one branch
@@ -26,7 +43,8 @@ How we work: `docs/process/working-agreement.md`
 - Labels (`.github/labels.txt`): one `type:` and one `area:` per issue; `ready` when it's clear
   enough to start; `needs-owner` while waiting on an owner decision or check.
 - Before calling something done, run `just check` and show how you verified the acceptance
-  criteria. List any manual checks that only the owner can do.
+  criteria. List any manual checks that only the owner can do (e.g. FPS on real hardware, how
+  it looks).
 - End each work session with a handoff comment on the issue: state, open questions, next step.
 - End each milestone with a demo and a retro (`docs/process/retros.md`).
 
@@ -34,23 +52,31 @@ How we work: `docs/process/working-agreement.md`
 Tool versions are pinned in `mise.toml` (ADR-0002). First-time setup: `docs/process/dev-setup.md`.
 GitHub access and tokens: `docs/process/github-setup.md`.
 
+Stack: JavaScript, with p5.js 2.x as a peer dependency (the handoff tested 2.4.0) and
+p5.strands. The color-data scripts are Python (colour-science 0.4.7). Build, packaging, tests and
+package manager are **not decided yet**: they come from the M0 packaging ADR. Until then the
+`justfile` recipes are placeholders.
+
 ## Commands
 Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`).
 
 | Command | What |
 |---|---|
 | `just setup` | Install dependencies from the lockfiles |
-| `just dev` | Run the app in dev mode |
+| `just dev` | Run the examples in dev mode |
 | `just check` | Lint + typecheck + all tests. **Run before calling anything done.** |
 | `just test` / `just lint` / `just typecheck` | The parts of `check` |
 | `just fmt` | Fix formatting |
+| `just labels` | Create or update the GitHub labels |
 
 New dependencies: pin exact versions, and only versions published at least 7 days ago.
 
 ## Repo map
 | Path | What |
 |---|---|
-| <!-- seed: code folders --> | |
+| `reference/riso-handoff/` | The prototype handoff bundle: HANDOFF.md, Riso Room, the prototype shader, color-data scripts, exploratory tests. **Read-only.** |
+| `spikes/` | One folder per M0 spike, each with a README (what it tried, what it showed) |
+| `docs/notes/` | Working notes, not decisions (e.g. `engines-and-options.md`) |
 | `docs/architecture.md` | Current design (living; updated with each accepted ADR) |
 | `docs/decisions/` | ADRs (numbered, short; accepted ADRs are not edited, only superseded) |
 | `docs/process/` | Working agreement, retros, setup guides |

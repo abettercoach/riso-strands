@@ -1,6 +1,6 @@
 # Working agreement (v0)
 
-How the owner and AI agents work together on {{PROJECT}}. Changes go through a commit/PR like
+How the owner and AI agents work together on riso-strands. Changes go through a commit/PR like
 code, and the reason goes in `retros.md`.
 
 ## Goals
@@ -14,7 +14,9 @@ code, and the reason goes in `retros.md`.
 - New dependencies, languages, or tools
 - UI flows and anything user-facing
 - Changes to this agreement or to process (here or in project-seed)
-<!-- seed: add project-specific items -->
+- The public API: names, signatures, defaults
+- Anything that changes the look: visual defaults, texture effects, ink colors
+- Ink data: which inks ship, and their provenance
 
 **The agent decides** (and explains in the PR):
 - Internals within an agreed interface, refactors, tests, naming within a module
