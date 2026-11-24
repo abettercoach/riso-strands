@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spike #3: drum input (GPU framebuffers vs Canvas 2D)</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 16px; background: #eee; }
+    pre { background: #fff; padding: 8px; white-space: pre-wrap; font-size: 12px; }
+    #stage { width: 320px; overflow: hidden; }
+    #stage canvas { width: 320px !important; height: auto !important; }
+    #aa canvas { width: 192px; height: 192px; image-rendering: pixelated; margin-right: 8px; }
+    button { font-size: 16px; padding: 8px 14px; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+  <script src="../shared/bench.js"></script>
+</head>
+<body>
+  <h1>Spike #3: getting drawing into the drums</h1>
+  <p>The same moving scene (60 circles and a bar per drum, 3 drums), redrawn every frame, through
+    two input paths: <b>A</b> each drum a <code>p5.Framebuffer</code> drawn on the GPU, and
+    <b>B</b> Riso Room's way, each drum a 2D <code>p5.Graphics</code>, packed into one texture
+    with <code>colorMask</code>. Both feed the same minimal print shader. Takes about 2 minutes.</p>
+  <p><button id="copy">Copy results</button></p>
+  <div id="stage"></div>
+  <div id="aa"></div>
+  <pre id="results">running…</pre>
+<script>
+  // ---------- the print shader (minimal: dot screen + ink films; no texture effects) ----------
+  // `packed`: read drums from the R, G, B channels of one texture; else from three textures.
+  function makePrint(p, state, packed) {
+    const separate = function () {
+      const d0 = p.uniformTexture(() => state.tex[0]);
+      const d1 = p.uniformTexture(() => state.tex[1]);
+      const d2 = p.uniformTexture(() => state.tex[2]);
+      const cell = p.uniformFloat(() => 6);
+      p.filterColor.begin();
+      const size = p.filterColor.canvasSize;
+      const px = p.filterColor.texCoord * size;
+      function dotScreen(v, ang) {
+        const rp = [p.cos(ang) * px.x - p.sin(ang) * px.y, p.sin(ang) * px.x + p.cos(ang) * px.y] / cell;
+        const r = p.sqrt(v / 3.14159);
+        const cov = 1.0 - p.smoothstep(r - 0.15, r + 0.15, p.length(p.fract(rp) - 0.5));
+        return p.max(cov * p.step(0.004, v), p.step(0.996, v));
+      }
+      const a = dotScreen(p.getTexture(d0, p.filterColor.texCoord).r, 0.2618);
+      const b = dotScreen(p.getTexture(d1, (px - [2.5, -1.5]) / size).r, 1.309);
+      const c = dotScreen(p.getTexture(d2, (px - [-1.5, 2.0]) / size).r, 0.0);
+      const film = p.mix([1, 1, 1], [1.0, 0.07, 0.43], a) * p.mix([1, 1, 1], [0.0, 0.19, 0.52], b) *
+        p.mix([1, 1, 1], [1.0, 0.8, 0.0], c);
+      p.filterColor.set([p.pow([0.91, 0.87, 0.77] * film, [0.4545, 0.4545, 0.4545]), 1.0]);
+      p.filterColor.end();
+    };
+    const packedFn = function () {
+      const pk = p.uniformTexture(() => state.tex[0]);
+      const cell = p.uniformFloat(() => 6);
+      p.filterColor.begin();
+      const size = p.filterColor.canvasSize;
+      const px = p.filterColor.texCoord * size;
+      function dotScreen(v, ang) {
+        const rp = [p.cos(ang) * px.x - p.sin(ang) * px.y, p.sin(ang) * px.x + p.cos(ang) * px.y] / cell;
+        const r = p.sqrt(v / 3.14159);
+        const cov = 1.0 - p.smoothstep(r - 0.15, r + 0.15, p.length(p.fract(rp) - 0.5));
+        return p.max(cov * p.step(0.004, v), p.step(0.996, v));
+      }
+      const a = dotScreen(p.getTexture(pk, p.filterColor.texCoord).r, 0.2618);
+      const b = dotScreen(p.getTexture(pk, (px - [2.5, -1.5]) / size).g, 1.309);
+      const c = dotScreen(p.getTexture(pk, (px - [-1.5, 2.0]) / size).b, 0.0);
+      const film = p.mix([1, 1, 1], [1.0, 0.07, 0.43], a) * p.mix([1, 1, 1], [0.0, 0.19, 0.52], b) *
+        p.mix([1, 1, 1], [1.0, 0.8, 0.0], c);
+      p.filterColor.set([p.pow([0.91, 0.87, 0.77] * film, [0.4545, 0.4545, 0.4545]), 1.0]);
+      p.filterColor.end();
+    };
+    return p.buildFilterShader(packed ? packedFn : separate, { p, state });
+  }
+
+  // ---------- the scene: same p5 calls on either kind of target ----------
+  // On a WEBGL target the origin is the center, so shift to top-left first.
+  function drawScene(g, L, f, w, h, webgl) {
+    g.push();
+    if (webgl) g.translate(-w / 2, -h / 2);
+    g.background(0); g.noStroke();
+    for (let i = 0; i < 60; i++) {
+      const t = f * 0.03 + i * 0.7 + L * 2.1;
+      g.fill(90 + ((i * 53 + L * 40) % 166));
+      g.circle(w * (0.5 + 0.42 * Math.sin(t * 0.9)), h * (0.5 + 0.42 * Math.cos(t * 1.3)), Math.min(w, h) * (0.04 + 0.03 * (i % 4)));
+    }
+    g.fill(255); g.rect(w * 0.1, h * (0.45 + 0.3 * Math.sin(f * 0.05 + L)), w * 0.8, h * 0.06);
+    g.pop();
+  }
+
+  new p5((p) => {
+    p.setup = async () => {
+      p.createCanvas(400, 400, p.WEBGL);
+      p.pixelDensity(1);
+      p.canvas.parentElement !== document.getElementById("stage") && document.getElementById("stage").appendChild(p.canvas);
+      p.noLoop();
+      const gl = p.drawingContext;
+      const results = { env: Bench.env(gl), canvasAntialias: gl.getContextAttributes().antialias, tests: [], readback: [], antialiasing: null };
+      Bench.show(results);
+
+      const sizes = [
+        { label: "1 MP (1000×1000)", w: 1000, h: 1000 },
+        { label: "2 MP (1414×1414)", w: 1414, h: 1414 },
+        { label: "6 MP (2450×2450)", w: 2450, h: 2450 },
+      ];
+
+      for (const s of sizes.filter((s) => Bench.fits(s.w, s.h))) {
+        const { w, h } = s;
+        p.resizeCanvas(w, h);
+        const state = { tex: [] };
+        const printSeparate = makePrint(p, state, false);
+        const printPacked = makePrint(p, state, true);
+
+        const fbAA = [0, 1, 2].map(() => p.createFramebuffer({ width: w, height: h, density: 1, depth: false, antialias: true }));
+        const fbNo = [0, 1, 2].map(() => p.createFramebuffer({ width: w, height: h, density: 1, depth: false, antialias: false }));
+        const fb4 = [0, 1, 2].map(() => p.createFramebuffer({ width: w, height: h, density: 1, depth: false, antialias: 4 }));
+        const packedFB = p.createFramebuffer({ width: w, height: h, density: 1, depth: false, antialias: false });
+        packedFB.draw(() => p.background(0)); // opaque alpha once; colorMask leaves it alone afterwards
+
+        const drawFB = (fbs, f) => fbs.forEach((fb, L) => fb.draw(() => drawScene(p, L, f, w, h, true)));
+        const pack = (srcs) => {
+          packedFB.draw(() => {
+            p.imageMode(p.CORNER);
+            for (let L = 0; L < 3; L++) { gl.colorMask(L === 0, L === 1, L === 2, false); p.image(srcs[L], -w / 2, -h / 2, w, h); }
+          });
+          gl.colorMask(true, true, true, true);
+        };
+        const print = (sh, tex) => { state.tex = tex; p.clear(); p.filter(sh); };
+        const extra = { megapixels: Bench.round((w * h) / 1e6, 1) };
+        const T = async (name, fn) => { results.tests.push(await Bench.run(gl, `${s.label}: ${name}`, fn, { frames: 40, extra })); Bench.show(results); };
+
+        // A: GPU framebuffer drums
+        await T("A  framebuffers (MSAA on), 3 textures → print", (f) => { drawFB(fbAA, f); print(printSeparate, fbAA); });
+        await T("A  framebuffers (MSAA 4×), 3 textures → print", (f) => { drawFB(fb4, f); print(printSeparate, fb4); });
+        await T("A  framebuffers (MSAA off), 3 textures → print", (f) => { drawFB(fbNo, f); print(printSeparate, fbNo); });
+        await T("A' framebuffers (MSAA off), packed on GPU → print", (f) => { drawFB(fbNo, f); pack(fbNo); print(printPacked, [packedFB]); });
+        await T("A  draw into framebuffers only (MSAA off)", (f) => drawFB(fbNo, f));
+        // B: Canvas 2D drums (Riso Room's path). Fresh canvases per group: reading a 2D canvas
+        // back (getImageData) makes Chrome move it off the GPU, which would slow later tests.
+        const fresh2D = () => [0, 1, 2].map(() => { const g = p.createGraphics(w, h); g.pixelDensity(1); return g; });
+        let g2d = fresh2D();
+        const draw2D = (f) => g2d.forEach((g, L) => drawScene(g, L, f, w, h, false));
+        await T("B  Canvas 2D drums, all redrawn, packed → print", (f) => { draw2D(f); pack(g2d); print(printPacked, [packedFB]); });
+        await T("B  one 2D drum redrawn, packed → print", (f) => { drawScene(g2d[0], 0, f, w, h, false); packedFB.draw(() => {
+          p.imageMode(p.CORNER); gl.colorMask(true, false, false, false); p.image(g2d[0], -w / 2, -h / 2, w, h); });
+          gl.colorMask(true, true, true, true); print(printPacked, [packedFB]); });
+        await T("B  upload + pack only (3 unchanged 2D drums)", () => pack(g2d));
+        g2d.forEach((g) => g.remove());
+        // B on CPU-backed 2D canvases (what happens after any getImageData, e.g. eyedropper or masters)
+        g2d = fresh2D();
+        // Chrome moves a 2D canvas to the CPU after repeated readbacks, not after one: the
+        // raster-only test reads back every frame, so it runs first and the next two inherit it.
+        await T("B  CPU-backed 2D raster only (3 drums)", (f) => { draw2D(f); g2d.forEach((g) => g.drawingContext.getImageData(0, 0, 1, 1)); });
+        await T("B  CPU-backed 2D drums, all redrawn, packed → print", (f) => { draw2D(f); pack(g2d); print(printPacked, [packedFB]); });
+        await T("B  CPU-backed upload + pack only", () => pack(g2d));
+        // Shared: printing alone (nothing changed)
+        await T("print only, 3 textures", () => print(printSeparate, fbNo));
+        await T("print only, packed", () => print(printPacked, [packedFB]));
+
+        // Readback: framebuffer → CPU (export, eyedropper, flood fill on the GPU path)
+        drawFB(fbNo, 1);
+        results.readback.push(await Bench.run(gl, `${s.label}: framebuffer loadPixels() (p5: read + flip rows)`, () => fbNo[0].loadPixels(), { warmup: 3, frames: 10, extra }));
+        const buf = new Uint8Array(w * h * 4);
+        results.readback.push(await Bench.run(gl, `${s.label}: framebuffer raw gl.readPixels (no flip)`, () => fbNo[0].draw(() => gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf)), { warmup: 3, frames: 10, extra }));
+        const gr = p.createGraphics(w, h); gr.pixelDensity(1); drawScene(gr, 0, 1, w, h, false);
+        results.readback.push(await Bench.run(gl, `${s.label}: 2D getImageData() (for comparison)`, () => gr.drawingContext.getImageData(0, 0, w, h), { warmup: 3, frames: 10, extra }));
+        gr.remove();
+        Bench.show(results);
+
+        fbAA.concat(fbNo, fb4, [packedFB]).forEach((fb) => fb.remove());
+      }
+
+      // Readback of one 600 dpi export tile (1600×1600, as in Riso Room's tiled export)
+      {
+        const fb = p.createFramebuffer({ width: 1600, height: 1600, density: 1, depth: false, antialias: false });
+        fb.draw(() => drawScene(p, 0, 1, 1600, 1600, true));
+        results.readback.push(await Bench.run(gl, "600 dpi export tile 1600×1600: framebuffer loadPixels()", () => fb.loadPixels(), { warmup: 3, frames: 10, extra: { megapixels: 2.6 } }));
+        fb.remove();
+      }
+
+      // Antialiasing: the same circle edge, three ways. Count edge pixels and compare with 2D.
+      {
+        const W = 64, cx = 32.3, cy = 31.7, r = 20.4;
+        const fbAA = p.createFramebuffer({ width: W, height: W, density: 1, depth: false, antialias: true });
+        const fbNo = p.createFramebuffer({ width: W, height: W, density: 1, depth: false, antialias: false });
+        const fb4 = p.createFramebuffer({ width: W, height: W, density: 1, depth: false, antialias: 4 });
+        const fb8 = p.createFramebuffer({ width: W, height: W, density: 1, depth: false, antialias: 8 });
+        const g = p.createGraphics(W, W); g.pixelDensity(1);
+        for (const fb of [fbAA, fbNo, fb4, fb8]) fb.draw(() => { p.background(0); p.noStroke(); p.fill(255); p.circle(cx - W / 2, cy - W / 2, 2 * r); });
+        g.background(0); g.noStroke(); g.fill(255); g.circle(cx, cy, 2 * r);
+        const vals = (pix) => { const v = []; for (let i = 0; i < W * W; i++) v.push(pix[i * 4]); return v; };
+        fbAA.loadPixels(); fbNo.loadPixels(); fb4.loadPixels(); fb8.loadPixels(); g.loadPixels();
+        const a = vals(fbAA.pixels), n = vals(fbNo.pixels), a4 = vals(fb4.pixels), a8 = vals(fb8.pixels), d = vals(g.pixels);
+        const partial = (v) => v.filter((x) => x > 8 && x < 247).length;
+        const diff = (u) => { let mx = 0, sum = 0; u.forEach((x, i) => { const e = Math.abs(x - d[i]); mx = Math.max(mx, e); sum += e; }); return { maxDiff: mx, meanDiff: Bench.round(sum / u.length, 2) }; };
+        results.antialiasing = {
+          note: "Values 0-255 of one circle edge. partialPixels = edge pixels between black and white.",
+          canvas2D: { partialPixels: partial(d) },
+          framebufferMSAA2: { partialPixels: partial(a), vs2D: diff(a) },
+          framebufferMSAA4: { partialPixels: partial(a4), vs2D: diff(a4) },
+          framebufferMSAA8: { partialPixels: partial(a8), vs2D: diff(a8) },
+          framebufferNoAA: { partialPixels: partial(n), vs2D: diff(n) },
+        };
+        for (const [label, src] of [["2D", g], ["FB MSAA 2", fbAA], ["FB MSAA 4", fb4], ["FB MSAA 8", fb8], ["FB no AA", fbNo]]) {
+          const c = document.createElement("canvas"); c.width = W; c.height = W; c.title = label;
+          const img = src.get(); img.loadPixels();
+          c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(img.pixels), W, W), 0, 0);
+          document.getElementById("aa").appendChild(c);
+        }
+      }
+
+      // Leave a visible frame on the stage: path A at 1 MP.
+      p.resizeCanvas(1000, 1000);
+      {
+        const state = { tex: [] };
+        const sh = makePrint(p, state, false);
+        const fbs = [0, 1, 2].map(() => p.createFramebuffer({ width: 1000, height: 1000, density: 1, depth: false }));
+        fbs.forEach((fb, L) => fb.draw(() => drawScene(p, L, 40, 1000, 1000, true)));
+        state.tex = fbs; p.clear(); p.filter(sh);
+      }
+      results.done = true;
+      Bench.show(results);
+    };
+  });
+</script>
+</body>
+</html>
