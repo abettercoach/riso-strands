@@ -105,7 +105,7 @@
         { label: "6 MP (2450×2450)", w: 2450, h: 2450 },
       ];
 
-      for (const s of sizes) {
+      for (const s of sizes.filter((s) => Bench.fits(s.w, s.h))) {
         const { w, h } = s;
         p.resizeCanvas(w, h);
         const state = { tex: [] };
