@@ -111,8 +111,8 @@ decision: it changes the look).
 - **Drawing the scene costs 7–8 ms on the phone** (0.5 ms on the Mac), nearly the same at 1 and
   2 MP. That points at p5's per-shape work on the CPU (180 circles a frame), not pixels.
   Sketches with many shapes will feel it; it's a p5 cost, the same for any riso library.
-- **The minimal print alone takes 11–23 ms.** Part of that is probably p5's `filter()` extra
-  passes (see spike 04).
+- **The minimal print alone takes 11–23 ms, almost all of it p5's `filter()`.** Spike 05 (#16)
+  measured it: the same shader drawn straight to the canvas takes 3 ms at 1080p on the iPhone.
 - **Packing still gives nothing.** MSAA costs 2–7 ms. The iPhone's 8× looks identical to 4×, so
   it probably caps at 4 samples.
 - **Readback is fast on the iPhone** (2–5 ms, faster than Chrome on the Mac), so export and tools
