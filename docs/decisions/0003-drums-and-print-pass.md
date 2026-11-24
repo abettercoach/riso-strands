@@ -1,6 +1,6 @@
-# ADR (proposed): Drums and the print pass
+# ADR-0003: Drums and the print pass
 
-- **Status:** Proposed, 2026-11-24
+- **Status:** Accepted, 2026-11-24
 - **Deciders:** Owner
 - **Issue:** #7. Evidence: spikes 01–05 (`spikes/*/README.md`), issues #2, #3, #4, #5, #16.
 
@@ -35,29 +35,31 @@ and an iPhone 15 (Safari), which bracket the hardware we care about:
    GPU. White = full ink. One texture per drum, **no packing**.
 2. A **Canvas 2D path is an optional adapter, not in M1.** If built, it copies only changed drums
    and never reads drum canvases back.
+3. **Drum framebuffers default to 4× MSAA** (closest to Canvas 2D edges), which a sketch can turn
+   down for speed. The default gets a visual check in M1.
 
 **Ink model**
-3. **Neugebauer, up to 6 drums**: the CPU computes every overlap color (spectral physics, print
-   order, trapping) when inks or order change, and the shader blends them. This keeps Riso Room's
-   look, including Yule–Nielsen (see open question 2).
-4. The color model is a plain JS module, and the shader is generated per configuration (drum count,
+4. **Neugebauer, up to 6 drums in M1**: the CPU computes every overlap color (spectral physics,
+   print order, trapping) when inks or order change, and the shader blends them **with Riso Room's
+   Yule–Nielsen blending (n = 1.6)**, so halftones look exactly like Riso Room's.
+5. The color model is a plain JS module, and the shader is generated per configuration (drum count,
    screen modes). So a **spectral-12 generator can be added later** for more than 6 drums (M2/M3)
    without changing the rest.
 
 **Print pass**
-5. **The print shader is drawn straight to the canvas**: bind it and draw one plane with `tex0`,
+6. **The print shader is drawn straight to the canvas**: bind it and draw one plane with `tex0`,
    `canvasSize` and `texelSize` set. **No `filter()`.** (Pixel-identical, and saves ~21 ms per frame
    on the iPhone at 1080p.)
-6. **Texture effects:** fields that don't change between frames (paper formation, fibers, ragged
+7. **Texture effects:** fields that don't change between frames (paper formation, fibers, ragged
    edges, solid detection) are **baked into textures** once per size, zoom or export tile. Animated
    fields (streaks, drift, mottle, …) come from a **tileable noise texture shipped as a file** and
    shifted by the seed. No per-pixel `noise()` in the print shader. The boil controls (#15) decide
    which fields animate, and so which are baked.
-7. **The library chooses the render resolution** (with a sketch override), instead of following
+8. **The library chooses the render resolution** (with a sketch override), instead of following
    the screen's device pixel ratio (3 on the iPhone 15).
 
 **Export**
-8. **Export renders in tiles**, sized from the device's limits, read back per tile.
+9. **Export renders in tiles**, sized from the device's limits, read back per tile.
 
 ## Options not chosen
 - **Packed drums (Riso Room's `colorMask` packing):** no speed gain measured, and it ties drum
@@ -68,12 +70,10 @@ and an iPhone 15 (Safari), which bracket the hardware we care about:
   halftone look slightly (ΔE ≈ 2). Kept as the path past 6 drums.
 - **Keeping `noise()` in the shader:** 23× slower; not viable on phones.
 
-## Open questions for the owner (decide before accepting)
-1. **Drum limit for M1.** Proposed: 6. p5.riso has no limit; more than 6 needs the spectral path.
-2. **Yule–Nielsen:** keep it (Riso Room's look) or drop it (plain area mixing, ΔE ≈ 2 on halftones,
-   slightly cheaper)? Proposed: keep for M1.
-3. **Antialiasing of drums:** proposed MSAA 4× (closest to Canvas 2D edges, +0.3–1.2 ms Mac,
-   +4–7 ms iPhone), confirmed by eye in M1.
+## Owner answers (2026-11-24)
+1. **Drum limit for M1: 6.** More than 6 comes with the spectral generator (M2/M3).
+2. **Yule–Nielsen: keep it** (Riso Room's halftone look).
+3. **Antialiasing: 4× MSAA by default**, checked by eye in M1.
 
 ## Consequences
 - Sketches draw drums with the p5 API they know, in instance mode, and need no Canvas 2D.
