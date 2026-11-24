@@ -21,8 +21,9 @@ films, no texture effects), so the input path isn't hidden behind the ~10 ms of 
 #5 found. Timing uses `../shared/bench.js` (see spike 04's README).
 
 ## What it showed
-**Device:** Apple M5 Pro, Chrome 159 (headless, Metal), 2026-11-24. **Phone: still to run
-(owner).**
+**Devices:** Apple M5 Pro, Chrome 159 (headless, Metal), 2026-11-24; and **iPhone 15**, Safari,
+iOS 27.0.1, run by the owner with `?maxmp=2` (1 and 2 MP only), 2026-11-23. Safari rounds
+timings to 1 ms. iPhone results are in their own section below.
 
 ### Whole frame (draw 3 drums + print), synced ms
 | | 1 MP | 2 MP | 6 MP |
@@ -90,6 +91,35 @@ decision: it changes the look).
 - Asynchronous readback (pixel buffer objects) would avoid stalling the frame. Worth checking if
   export ever feels janky.
 
+### iPhone 15 (synced ms)
+| | 1 MP | 2 MP |
+|---|---|---|
+| **A** framebuffers, MSAA off, 3 textures → print | **18** | **28** |
+| A, MSAA 2× / 4× | 20 / 22 | 32 / 35 |
+| A′ packed on the GPU | 19 | 30 |
+| **B** Canvas 2D, all 3 drums redrawn | **26** | **49** |
+| B, one drum redrawn | 16 | 32 |
+| B "CPU-backed" (same numbers: Safari doesn't change on readback) | 26 | 49 |
+| Print only (minimal shader, nothing redrawn) | 11 | 23 |
+| A: drawing the scene into 3 framebuffers | 7 | 8 |
+| B: copying 3 unchanged 2D drums to the GPU | 5 | 10 |
+| Readback: framebuffer `loadPixels()` / 2D `getImageData` | 2 / 4 | 4 / 7 |
+| Readback: 600 dpi tile (2.6 MP), `loadPixels()` | | 5 |
+
+- **On the phone, path A clearly wins:** B costs 8 ms more at 1 MP and 21 ms more at 2 MP.
+  Copying 2D canvases to the GPU costs 5–10 ms by itself.
+- **Drawing the scene costs 7–8 ms on the phone** (0.5 ms on the Mac), nearly the same at 1 and
+  2 MP. That points at p5's per-shape work on the CPU (180 circles a frame), not pixels.
+  Sketches with many shapes will feel it; it's a p5 cost, the same for any riso library.
+- **The minimal print alone takes 11–23 ms.** Part of that is probably p5's `filter()` extra
+  passes (see spike 04).
+- **Packing still gives nothing.** MSAA costs 2–7 ms. The iPhone's 8× looks identical to 4×, so
+  it probably caps at 4 samples.
+- **Readback is fast on the iPhone** (2–5 ms, faster than Chrome on the Mac), so export and tools
+  are fine there.
+- The edge test differs on the iPhone: Safari's 2D canvas makes softer edges (127 edge pixels vs
+  87 in Chrome), and MSAA 4× is the closest match again (mean diff 0.96).
+
 ## So
 - **Default to path A, with separate framebuffer textures per drum.** It's the simplest and
   fastest, and the sketch draws with normal p5 calls (spike 01).
@@ -98,6 +128,9 @@ decision: it changes the look).
   `getImageData` on the drum canvases.
 - **Don't pack drums** unless #4 finds a reason at higher drum counts.
 - **Antialiasing:** probably MSAA 4×, decided by eye in M1.
-- **Readback is fast enough for export and tools** on this Mac. Recheck on the phone.
+- **Readback is fast enough for export and tools** on both devices.
+- **On a phone, every pass counts.** A 1–2 MP sketch on an iPhone 15 already spends 18–28 ms
+  before any texture effects. The library should render at a chosen resolution (not always the
+  native 3× density) and avoid extra passes.
 
 [fb-aa]: https://github.com/processing/p5.js/blob/v2.4.0/src/webgl/p5.Framebuffer.js#L77-L85
