@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Spike #2: WEBGL text into a drum</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 16px; background: #eee; }
+    pre { background: #fff; padding: 8px; white-space: pre-wrap; }
+    canvas { background: #000; margin: 4px; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+</head>
+<body>
+  <h1>Spike #2: what text can be drawn into a WEBGL drum (p5 2.4.0)</h1>
+  <p>Each check draws white text into a <code>p5.Framebuffer</code> drum and counts the inked
+    pixels. The drums are shown below the results.</p>
+  <pre id="results">running…</pre>
+  <div id="out"></div>
+<script>
+  // Fonts: a TTF from p5's own test assets (pinned to the v2.4.0 tag), and Google Fonts'
+  // CSS, which serves WOFF2 to current browsers.
+  const TTF = "https://cdn.jsdelivr.net/gh/processing/p5.js@v2.4.0/test/unit/assets/Inconsolata-Bold.ttf";
+  const GOOGLE_CSS = "https://fonts.googleapis.com/css2?family=Inter:wght@700&display=swap";
+
+  const results = {};
+  const logs = [];
+  const origLog = console.log, origWarn = console.warn;
+  console.log = (...a) => { logs.push(a.join(" ")); origLog(...a); };
+  console.warn = (...a) => { logs.push(a.join(" ")); origWarn(...a); };
+
+  new p5((p) => {
+    const W = 360, H = 90;
+    let drum;
+
+    // Draw into the drum, return { inked, minX, maxX, rowsInked, error, logs }
+    function check(draw) {
+      const before = logs.length;
+      let error = null;
+      try {
+        drum.draw(() => {
+          p.clear(); p.background(0);
+          p.push(); p.translate(-W / 2, -H / 2); draw(); p.pop();
+        });
+      } catch (e) { error = String(e.message || e); }
+      drum.loadPixels();
+      let inked = 0, minX = W, maxX = -1;
+      const rows = new Set();
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if (drum.pixels[(y * W + x) * 4] > 127) {
+          inked++; rows.add(y); if (x < minX) minX = x; if (x > maxX) maxX = x;
+        }
+      }
+      const snap = p.createGraphics(W, H); snap.pixelDensity(1); snap.image(drum.get(), 0, 0);
+      document.getElementById("out").appendChild(snap.elt); snap.elt.style.display = "block";
+      return { inked, widthPx: maxX >= minX ? maxX - minX + 1 : 0, rowsInked: rows.size, error,
+               logs: logs.slice(before) };
+    }
+
+    p.setup = async () => {
+      p.createCanvas(W, H, p.WEBGL);
+      p.pixelDensity(1);
+      drum = p.createFramebuffer({ width: W, height: H, density: 1, depth: false });
+
+      const ttf = await p.loadFont(TTF).catch((e) => { results.ttfLoadError = String(e); });
+      let woff2 = null;
+      try { woff2 = await p.loadFont(GOOGLE_CSS); } catch (e) { results.woff2LoadError = String(e); }
+      results.ttfHasGlyphData = !!(ttf && ttf.data);
+      results.woff2HasGlyphData = !!(woff2 && woff2.data);
+
+      const base = (font) => () => { p.textFont(font); p.textSize(40); p.fill(255); p.noStroke(); p.text("Riso", 10, 60); };
+
+      results.ttf = check(base(ttf));
+      results.woff2GoogleFonts = woff2 ? check(base(woff2)) : "load failed";
+      results.fontName = check(base("Helvetica"));
+
+      results.strokeOnly = check(() => {
+        p.textFont(ttf); p.textSize(40); p.noFill(); p.stroke(255); p.strokeWeight(2); p.text("Riso", 10, 60);
+      });
+
+      const spaced = (spacing) => () => {
+        p.textFont(ttf); p.textSize(40); p.fill(255); p.noStroke();
+        p.textProperty("letterSpacing", spacing); p.text("IIII", 10, 60);
+        p.textProperty("letterSpacing", "0px");
+      };
+      results.letterSpacing0 = check(spaced("0px"));
+      results.letterSpacing20 = check(spaced("20px"));
+
+      // Control: the same letterSpacing call on a 2D p5.Graphics, to show the call itself works.
+      const width2D = (spacing) => {
+        const g = p.createGraphics(W, H); g.pixelDensity(1); g.background(0);
+        g.textFont(ttf); g.textSize(40); g.fill(255); g.noStroke();
+        g.textProperty("letterSpacing", spacing); g.text("IIII", 10, 60);
+        g.loadPixels();
+        let minX = W, maxX = -1;
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++)
+          if (g.pixels[(y * W + x) * 4] > 127) { if (x < minX) minX = x; if (x > maxX) maxX = x; }
+        g.remove();
+        return maxX >= minX ? maxX - minX + 1 : 0;
+      };
+      results.letterSpacingControl2D = { widthPx0: width2D("0px"), widthPx20: width2D("20px") };
+
+      results.wrapInBox = check(() => {
+        p.textFont(ttf); p.textSize(20); p.fill(255); p.noStroke(); p.textWrap(p.WORD);
+        p.textLeading(22);
+        p.text("riso strands wraps this line in a box", 10, 4, 160, 90);
+      });
+
+      // Control: the same text box in 2D. Where does the first inked row land?
+      const firstRow = (pixels) => {
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++)
+          if (pixels[(y * W + x) * 4] > 127) return y;
+        return -1;
+      };
+      {
+        const g = p.createGraphics(W, H); g.pixelDensity(1); g.background(0);
+        g.textFont(ttf); g.textSize(20); g.fill(255); g.noStroke(); g.textWrap(g.WORD); g.textLeading(22);
+        g.text("riso strands wraps this line in a box", 10, 4, 160, 90);
+        g.loadPixels();
+        results.wrapControl2D = { firstInkedRow: firstRow(g.pixels) };
+        g.elt.style.display = "block"; document.getElementById("out").appendChild(g.elt);
+      }
+      drum.draw(() => {
+        p.clear(); p.background(0); p.push(); p.translate(-W / 2, -H / 2);
+        p.textFont(ttf); p.textSize(20); p.fill(255); p.noStroke(); p.textWrap(p.WORD); p.textLeading(22);
+        p.text("riso strands wraps this line in a box", 10, 4, 160, 90); p.pop();
+      });
+      drum.loadPixels();
+      results.wrapInBox.firstInkedRow = firstRow(drum.pixels);
+
+      results.summary = {
+        ttfDraws: results.ttf.inked > 200,
+        woff2Draws: typeof results.woff2GoogleFonts === "object" && results.woff2GoogleFonts.inked > 200,
+        fontNameDraws: results.fontName.inked > 200,
+        strokedTextDraws: results.strokeOnly.inked > 50,
+        letterSpacingChangesWidth: results.letterSpacing20.widthPx > results.letterSpacing0.widthPx + 20,
+        letterSpacingWorksIn2D: results.letterSpacingControl2D.widthPx20 > results.letterSpacingControl2D.widthPx0 + 20,
+        wrapMakesSeveralLines: results.wrapInBox.rowsInked > 30,
+      };
+      document.getElementById("results").textContent = JSON.stringify(results, null, 2);
+      window.__results = results;
+      p.noLoop();
+    };
+  }, "out");
+</script>
+</body>
+</html>
