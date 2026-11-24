@@ -84,13 +84,28 @@
     return Math.round((n * 1000) / (performance.now() - t0));
   }
 
+  // URL options for running on a phone:
+  //   ?report=<name>  when done, POST the results to /results/<name> on the serving machine
+  //   ?maxmp=<n>      skip tests above n megapixels (phones run out of memory on big buffers)
+  const params = new URLSearchParams(location.search);
+  const maxMP = Number(params.get("maxmp")) || Infinity;
+  const fits = (w, h) => (w * h) / 1e6 <= maxMP + 0.05;
+
+  let reported = false;
   function show(results) {
     window.__results = results;
     const el = document.getElementById("results");
     if (el) el.textContent = JSON.stringify(results, null, 2);
     const btn = document.getElementById("copy");
     if (btn) btn.onclick = () => navigator.clipboard.writeText(JSON.stringify(results, null, 2)).then(() => (btn.textContent = "Copied"));
+    const name = params.get("report");
+    if (results.done && name && !reported) {
+      reported = true;
+      fetch(`/results/${encodeURIComponent(name)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(results) })
+        .then((r) => { if (el) el.textContent = (r.ok ? "✅ Results sent to the Mac.\n\n" : "⚠️ Couldn't send results.\n\n") + el.textContent; })
+        .catch(() => { if (el) el.textContent = "⚠️ Couldn't send results.\n\n" + el.textContent; });
+    }
   }
 
-  window.Bench = { env, run, rafFps, show, sync, median, round, nextFrame };
+  window.Bench = { env, run, rafFps, show, sync, median, round, nextFrame, fits, maxMP };
 })();

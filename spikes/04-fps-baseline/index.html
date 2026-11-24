@@ -145,6 +145,7 @@
       { label: "2560×1440 (3.7 MP)", w: 2560, h: 1440, R: 2 },
       { label: "600 dpi export tile 1600×1600 (2.6 MP)", w: 1600, h: 1600, R: 5 },
     ];
+    const sizesHere = sizes.filter((s) => Bench.fits(s.w, s.h));
     const screenSets = [
       { label: "dot, dot, dot", screens: ["dot", "dot", "dot"] },
       { label: "dot, line, grain", screens: ["dot", "line", "grain"] },
@@ -152,7 +153,7 @@
 
     for (const ss of screenSets) {
       SETTINGS.layers.forEach((l, i) => (l.screen = ss.screens[i]));
-      for (const s of sizes) {
+      for (const s of sizesHere) {
         try {
           resizeCanvas(s.w, s.h);
           RT = { R: s.R, ox: 0, oy: 0, w: s.w, h: s.h, pw: s.w, ph: s.h };
@@ -172,7 +173,7 @@
     // Neugebauer mixing; no rotation, dot gain, texture, starvation or pinholes).
     // The gap between the two is what the texture effects cost.
     const minimal = buildFilterShader(minimalFilter);
-    for (const s of sizes) {
+    for (const s of sizesHere) {
       resizeCanvas(s.w, s.h);
       RT = { R: s.R, ox: 0, oy: 0, w: s.w, h: s.h, pw: s.w, ph: s.h };
       buildPage(s.w, s.h);
@@ -206,7 +207,7 @@
     // A whole A4 sheet at 600 dpi in one pass, if the device allows it (Riso Room tiles instead).
     SETTINGS.layers.forEach((l) => (l.screen = "dot"));
     const a4 = { w: 4961, h: 7016 };
-    try {
+    if (Bench.fits(a4.w, a4.h)) try {
       resizeCanvas(a4.w, a4.h);
       RT = { R: 5, ox: 0, oy: 0, w: a4.w, h: a4.h, pw: a4.w, ph: a4.h };
       buildPage(a4.w, a4.h);
@@ -218,7 +219,7 @@
       results.tests.push(r);
     } catch (e) {
       results.tests.push({ name: "A4 at 600 dpi in one pass", error: String(e.message || e) });
-    }
+    } else results.tests.push({ name: "A4 at 600 dpi in one pass", skipped: `over ?maxmp=${Bench.maxMP}` });
 
     // What the viewer sees at 1920×1080 (capped by the display's refresh rate).
     resizeCanvas(1920, 1080);
