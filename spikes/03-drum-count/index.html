@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spike #4: drum count (three ink models)</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 16px; background: #eee; }
+    pre { background: #fff; padding: 8px; white-space: pre-wrap; font-size: 12px; }
+    #stage { width: 320px; overflow: hidden; }
+    #stage canvas { width: 320px !important; height: auto !important; }
+    figure { margin: 8px 0; } figure img { max-width: 100%; display: block; }
+    button { font-size: 16px; padding: 8px 14px; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+  <script src="../shared/bench.js"></script>
+  <script src="../04-fps-baseline/riso-room/spectra.js"></script>
+  <script src="../05-texture-cost/variants.js"></script>
+  <script src="models.js"></script>
+</head>
+<body>
+  <h1>Spike #4: how many drums, and which ink model?</h1>
+  <p>Three ways to mix N inks, at 3–6 drums: Riso Room's precomputed overlaps (Neugebauer),
+    ink physics per pixel (spectral, 36 or 12 bands), and one pass per drum. Then a 125-patch
+    color chart at 3 drums, compared with Riso Room's model (ΔE2000). About 2 minutes.</p>
+  <p><button id="copy">Copy results</button></p>
+  <div id="stage"></div>
+  <pre id="results">running…</pre>
+  <div id="charts"></div>
+<script>
+  // ---------- drums ----------
+  function makeDrums(N, w, h, paint) {
+    DRUMS.forEach((fb) => fb.remove());
+    DRUMS = [...Array(N).keys()].map((i) => {
+      const fb = createFramebuffer({ width: w, height: h, density: 1, depth: false, antialias: false });
+      fb.draw(() => { background(0); noStroke(); push(); translate(-w / 2, -h / 2); paint(i, w, h); pop(); });
+      return fb;
+    });
+  }
+  // A busy page: each drum a tone ramp, a solid and circles, overlapping the others.
+  function scene(i, w, h) {
+    for (let x = 0; x < w; x += 8) { fill((x / w) * 255); rect(x, h * (0.05 + 0.15 * i), 8, h * 0.12); }
+    fill(255); rect(w * (0.05 + 0.15 * i), h * 0.55, w * 0.3, h * 0.35);
+    for (let k = 0; k < 10; k++) { fill(80 + ((k * 41 + i * 30) % 176)); circle(w * ((k * 0.1 + i * 0.13) % 1), h * (0.3 + 0.04 * ((k * 7 + i) % 10)), h * 0.18); }
+  }
+  // The color chart: 125 patches, drum tones 0/25/50/75/100% in every combination (3 drums).
+  const TONES = [0, 0.25, 0.5, 0.75, 1], PATCH = 64, COLS = 25;
+  const combo = (p) => [p % 5, Math.floor(p / 5) % 5, Math.floor(p / 25)].map((k) => TONES[k]);
+  function chart(i, w, h) {
+    for (let p = 0; p < 125; p++) { fill(combo(p)[i] * 255); rect((p % COLS) * PATCH, Math.floor(p / COLS) * PATCH, PATCH, PATCH); }
+  }
+
+  // ---------- color math for ΔE2000 ----------
+  const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  function rgbLinToLab([r, g, b]) {
+    const X = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b, Y = 0.2126729 * r + 0.7151522 * g + 0.072175 * b, Z = 0.0193339 * r + 0.119192 * g + 0.9503041 * b;
+    const fn = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
+    const fx = fn(X / 0.95047), fy = fn(Y / 1.0), fz = fn(Z / 1.08883);
+    return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+  }
+  function dE2000([L1, a1, b1], [L2, a2, b2]) {
+    const rad = Math.PI / 180, C1 = Math.hypot(a1, b1), C2 = Math.hypot(a2, b2), Cb = (C1 + C2) / 2;
+    const G = 0.5 * (1 - Math.sqrt(Cb ** 7 / (Cb ** 7 + 25 ** 7)));
+    const a1p = (1 + G) * a1, a2p = (1 + G) * a2, C1p = Math.hypot(a1p, b1), C2p = Math.hypot(a2p, b2);
+    const h = (a, b) => { const x = Math.atan2(b, a) / rad; return x < 0 ? x + 360 : x; };
+    const h1p = h(a1p, b1), h2p = h(a2p, b2), dLp = L2 - L1, dCp = C2p - C1p;
+    let dhp = C1p * C2p === 0 ? 0 : h2p - h1p; if (dhp > 180) dhp -= 360; else if (dhp < -180) dhp += 360;
+    const dHp = 2 * Math.sqrt(C1p * C2p) * Math.sin((dhp / 2) * rad), Lbp = (L1 + L2) / 2, Cbp = (C1p + C2p) / 2;
+    let hbp = h1p + h2p; if (C1p * C2p !== 0) hbp = Math.abs(h1p - h2p) > 180 ? (h1p + h2p < 360 ? (h1p + h2p + 360) / 2 : (h1p + h2p - 360) / 2) : (h1p + h2p) / 2;
+    const T = 1 - 0.17 * Math.cos((hbp - 30) * rad) + 0.24 * Math.cos(2 * hbp * rad) + 0.32 * Math.cos((3 * hbp + 6) * rad) - 0.2 * Math.cos((4 * hbp - 63) * rad);
+    const SL = 1 + (0.015 * (Lbp - 50) ** 2) / Math.sqrt(20 + (Lbp - 50) ** 2), SC = 1 + 0.045 * Cbp, SH = 1 + 0.015 * Cbp * T;
+    const RT = -2 * Math.sqrt(Cbp ** 7 / (Cbp ** 7 + 25 ** 7)) * Math.sin(60 * Math.exp(-(((hbp - 275) / 25) ** 2)) * rad);
+    return Math.sqrt((dLp / SL) ** 2 + (dCp / SC) ** 2 + (dHp / SH) ** 2 + RT * (dCp / SC) * (dHp / SH));
+  }
+  // Mean linear color of each patch's interior (the eye averages a halftone), as Lab.
+  function patchLabs() {
+    loadPixels();
+    const labs = [];
+    for (let p = 0; p < 125; p++) {
+      const x0 = (p % COLS) * PATCH + 8, y0 = Math.floor(p / COLS) * PATCH + 8, n = PATCH - 16; let s = [0, 0, 0];
+      for (let y = y0; y < y0 + n; y++) for (let x = x0; x < x0 + n; x++) { const i = (y * width + x) * 4; s[0] += lin(pixels[i]); s[1] += lin(pixels[i + 1]); s[2] += lin(pixels[i + 2]); }
+      labs.push(rgbLinToLab(s.map((v) => v / (n * n))));
+    }
+    return labs;
+  }
+  const stats = (arr) => { const s = [...arr].sort((a, b) => a - b); return { mean: Bench.round(s.reduce((a, b) => a + b, 0) / s.length, 2), p90: Bench.round(s[Math.floor(0.9 * s.length)], 2), max: Bench.round(s[s.length - 1], 2) }; };
+
+  function build(model, N, K) {
+    if (model === "neugebauer") { PRIM = primaries(N); return buildFilterShader(neugebauerSource(N)); }
+    SPEC = spectralData(N, K || 12);
+    return buildFilterShader(spectralSource(N, K));
+  }
+
+  async function setup() {
+    pixelDensity(1);
+    const c = createCanvas(800, 800, WEBGL);
+    pixelDensity(1);
+    c.parent("stage");
+    noLoop();
+    const gl = drawingContext;
+    const results = { env: Bench.env(gl), speed: [], colour: {}, notes: [] };
+    Bench.show(results);
+    const src = createFramebuffer({ width: 8, height: 8, density: 1 }); // tex0 placeholder; models read the drums
+
+    // ---------- speed at 1920×1080, 3–6 drums ----------
+    // ?res=1280x720 for phones: the one-pass test holds 18 half-float buffers (~300 MB at 1080p)
+    const [W, H] = (new URLSearchParams(location.search).get("res") || "1920x1080").split("x").map(Number);
+    results.speedResolution = `${W}×${H}`;
+    resizeCanvas(W, H);
+    for (const N of [3, 4, 5, 6]) {
+      ORDER = [0, 1, 2, 3, 4, 5];
+      makeDrums(N, W, H, scene);
+      const T = async (name, fn) => { results.speed.push(await Bench.run(gl, `${N} drums: ${name}`, fn, { frames: 30, extra: { drums: N } })); Bench.show(results); };
+      const neu = build("neugebauer", N);
+      await T("Neugebauer (precomputed overlaps)", () => directPrint(neu, src));
+      const s36 = build("spectral", N, 36);
+      await T("spectral per pixel, 36 bands", () => directPrint(s36, src));
+      const s12 = build("spectral", N, 12);
+      await T("spectral per pixel, 12 bands", () => directPrint(s12, src));
+      SPEC = spectralData(N, 12);
+      const st = makePassState(W, H);
+      await T(`one pass per drum, 12 bands (${N * 9 + 1} draws)`, () => runPasses(N, st, src));
+      removePassState(st);
+    }
+
+    // ---------- colour at 3 drums: 125-patch chart vs Riso Room's model ----------
+    const CW = COLS * PATCH, CH = (125 / COLS) * PATCH;
+    resizeCanvas(CW, CH);
+    makeDrums(3, CW, CH, chart);
+    for (const order of [[0, 1, 2], [2, 1, 0]]) {
+      ORDER = order;
+      const key = `order ${order.join("→")}`;
+      results.colour[key] = {};
+      const renders = {};
+      const neu = build("neugebauer", 3);
+      directPrint(neu, src); Bench.sync(gl);
+      renders.neugebauer = patchLabs();
+      const shot = (label) => { const fig = document.createElement("figure"); fig.innerHTML = `<figcaption>${key}: ${label}</figcaption><img src="${drawingContext.canvas.toDataURL()}">`; document.getElementById("charts").appendChild(fig); };
+      shot("Neugebauer (Riso Room's model)");
+      for (const [label, fn] of [
+        ["Neugebauer with Yule–Nielsen off (n = 1)", () => { YN_OFF = true; const s = build("neugebauer", 3); directPrint(s, src); YN_OFF = false; }],
+        ["spectral 36 bands", () => { const s = build("spectral", 3, 36); directPrint(s, src); }],
+        ["spectral 12 bands", () => { const s = build("spectral", 3, 12); directPrint(s, src); }],
+        ["one pass per drum, 12 bands", () => { SPEC = spectralData(3, 12); const st = makePassState(CW, CH); runPasses(3, st, src); Bench.sync(gl); renders._st = st; }],
+      ]) {
+        fn(); Bench.sync(gl);
+        const labs = patchLabs();
+        if (renders._st) { removePassState(renders._st); delete renders._st; }
+        const dAll = labs.map((l, p) => dE2000(renders.neugebauer[p], l));
+        const solids = [...Array(125).keys()].filter((p) => combo(p).every((t) => t === 0 || t === 1));
+        const worst = dAll.map((d, p) => [d, combo(p).map((t) => t * 100 + "%").join("/")]).sort((a, b) => b[0] - a[0]).slice(0, 3).map(([d, cmb]) => `${cmb}: ${d.toFixed(1)}`);
+        results.colour[key][label] = { allPatches: stats(dAll), solidsOnly: stats(solids.map((p) => dAll[p])), worst };
+        if (order[0] === 0) shot(label);
+        Bench.show(results);
+        await Bench.nextFrame();
+      }
+      // How much does print order itself change the colour? (Riso Room's model, order vs order)
+      if (order[0] === 2) {
+        ORDER = [0, 1, 2]; const a = build("neugebauer", 3); directPrint(a, src); Bench.sync(gl); const la = patchLabs();
+        results.colour.orderEffect = stats(la.map((l, p) => dE2000(l, renders.neugebauer[p])));
+      }
+    }
+    results.notes.push("ΔE2000 per patch: mean linear colour of the patch interior, vs Riso Room's Neugebauer model with the same order.");
+    results.done = true;
+    Bench.show(results);
+  }
+</script>
+</body>
+</html>
