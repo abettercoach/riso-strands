@@ -88,8 +88,8 @@ What the numbers mean:
   at least 224 fragment uniform vectors, so beyond about 7 drums the colors would need to move
   into a texture. The CPU work also doubles per drum (64 spectra at 6 drums; cheap, and only
   when inks or order change).
-- **Spectral scales linearly** and has no such ceiling. At 12 bands it needs N × 3 vec4s per ink
-  (fluorescent and clamped versions).
+- **Spectral scales linearly** and has no such ceiling. At 12 bands it needs 6 vec4s per ink
+  (3 band groups, in fluorescent and clamped versions).
 - Separate drum textures: this GPU and the iPhone allow 16 per shader, so up to ~12 drums leaves
   room for the noise textures.
 
