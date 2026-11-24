@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spike #5: FPS baseline (Riso Room engine)</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 16px; background: #eee; }
+    pre { background: #fff; padding: 8px; white-space: pre-wrap; font-size: 12px; }
+    #stage { width: 320px; overflow: hidden; }
+    #stage canvas { width: 320px !important; height: auto !important; }
+    button { font-size: 16px; padding: 8px 14px; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+  <script src="../shared/bench.js"></script>
+  <script src="riso-room/spectra.js"></script>
+  <script src="riso-room/engine.js"></script>
+</head>
+<body>
+  <h1>Spike #5: how fast is Riso Room's print shader?</h1>
+  <p>Runs Riso Room v3.1's engine (copied unchanged into <code>riso-room/</code>) on a fixed test
+    page at several sizes, and times one full print pass per frame (what Riso Room does every frame
+    while "boil" is on). Takes about a minute. Keep this tab in front.</p>
+  <p><button id="copy">Copy results</button></p>
+  <div id="stage"></div>
+  <pre id="results">running…</pre>
+<script>
+  // ---- stand-ins for the Riso Room app globals engine.js reads (values from app.js v3.1) ----
+  function defaultLayer(i) {
+    return { ink: ["fluorescentPink", "blue", "yellow"][i], density: 1, screen: "dot", angle: [15, 75, 0][i], cell: 9,
+      ditherScale: 1, offX: [0, 2.5, -1.5][i], offY: [0, -1.5, 2][i], rot: [0, 0.08, -0.06][i], visible: true };
+  }
+  const PRINT_DEFAULTS = { paper: [245, 240, 228], rs: 0.035, trap: 0.7, yn: 1.6, spread: 0.05, streaks: 0.3,
+    uneven: 0.3, starve: 0.3, speckle: 0.5, tooth: 0.35, boil: 0 };
+  let SETTINGS = Object.assign({ layers: [0, 1, 2].map(defaultLayer), order: [0, 1, 2], seed: 1 }, PRINT_DEFAULTS);
+  let frozenSeed = null, frameSeed = 1;
+  function currentSeed() { return frameSeed; } // a new seed every frame: the worst case, like boil
+
+  // Test page content per drum, as grayscale coverage: a tone ramp, a big solid, circles.
+  function paintDrum(g, L) {
+    const w = g.width, h = g.height;
+    g.background(0); g.noStroke();
+    for (let x = 0; x < w; x += 4) { g.fill((x / w) * 255); g.rect(x, h * (0.1 + 0.25 * L), 4, h * 0.12); }
+    g.fill(255); g.rect(w * (0.05 + 0.3 * L), h * 0.55, w * 0.35, h * 0.3);
+    for (let i = 0; i < 12; i++) {
+      g.fill(60 + ((i * 37 + L * 50) % 196));
+      g.circle(w * ((i * 0.083 + L * 0.21) % 1), h * (0.3 + 0.05 * ((i * 7) % 9)), Math.min(w, h) * 0.12);
+    }
+  }
+
+  let packedFB, layersG = [];
+  function buildPage(w, h) {
+    layersG.forEach((g) => g.remove());
+    layersG = [0, 1, 2].map((L) => { const g = createGraphics(w, h); g.pixelDensity(1); paintDrum(g, L); return g; });
+    if (packedFB) packedFB.remove();
+    packedFB = createFramebuffer({ width: w, height: h, density: 1, depth: false, antialias: false });
+    const gl = drawingContext;
+    packedFB.draw(() => {
+      background(0); imageMode(CORNER);
+      for (let L = 0; L < 3; L++) { gl.colorMask(L === 0, L === 1, L === 2, false); image(layersG[L], -w / 2, -h / 2, w, h); }
+    });
+    gl.colorMask(true, true, true, true);
+  }
+
+  function printFrame(i) {
+    frameSeed = 1 + (i % 997);
+    clear(); imageMode(CORNER);
+    image(packedFB, -RT.w / 2, -RT.h / 2, RT.w, RT.h);
+    filter(printShader);
+  }
+
+  // Minimal print shader (global mode, like engine.js), reading the same uniforms.
+  function minimalFilter() {
+    const uR = uniformFloat(() => RT.R);
+    const offB = uniformVector2(() => [SETTINGS.layers[1].offX, SETTINGS.layers[1].offY]);
+    const offC = uniformVector2(() => [SETTINGS.layers[2].offX, SETTINGS.layers[2].offY]);
+    const cell = uniformFloat(() => SETTINGS.layers[0].cell);
+    const P0 = uniformVector3(() => PRIMARIES[0]);
+    const P1 = uniformVector3(() => PRIMARIES[1]);
+    const P2 = uniformVector3(() => PRIMARIES[2]);
+    const P3 = uniformVector3(() => PRIMARIES[3]);
+    const P4 = uniformVector3(() => PRIMARIES[4]);
+    const P5 = uniformVector3(() => PRIMARIES[5]);
+    const P6 = uniformVector3(() => PRIMARIES[6]);
+    const P7 = uniformVector3(() => PRIMARIES[7]);
+    const invN = uniformFloat(() => 1 / SETTINGS.yn);
+    const nYN = uniformFloat(() => SETTINGS.yn);
+    filterColor.begin();
+    const size = filterColor.canvasSize;
+    const px = filterColor.texCoord * size;
+    const sp = px / uR;
+    function dotScreen(v, ang) {
+      const ca = cos(ang);
+      const sa = sin(ang);
+      const rp = [ca * sp.x - sa * sp.y, sa * sp.x + ca * sp.y] / cell;
+      const local = fract(rp) - 0.5;
+      const aa = 1.0 / (cell * uR);
+      const cov = 1.0 - smoothstep(sqrt(v / 3.14159) - aa, sqrt(v / 3.14159) + aa, length(local));
+      return max(cov * step(0.004, v), step(0.996, v));
+    }
+    const a = dotScreen(getTexture(filterColor.canvasContent, filterColor.texCoord).r, 0.2618);
+    const b = dotScreen(getTexture(filterColor.canvasContent, (px - offB * uR) / size).g, 1.309);
+    const c = dotScreen(getTexture(filterColor.canvasContent, (px - offC * uR) / size).b, 0.0);
+    const ia = 1.0 - a;
+    const ib = 1.0 - b;
+    const ic = 1.0 - c;
+    const e = [invN, invN, invN];
+    let acc = pow(P0, e) * (ia * ib * ic);
+    acc = acc + pow(P1, e) * (a * ib * ic);
+    acc = acc + pow(P2, e) * (ia * b * ic);
+    acc = acc + pow(P3, e) * (a * b * ic);
+    acc = acc + pow(P4, e) * (ia * ib * c);
+    acc = acc + pow(P5, e) * (a * ib * c);
+    acc = acc + pow(P6, e) * (ia * b * c);
+    acc = acc + pow(P7, e) * (a * b * c);
+    const lin = pow(acc, [nYN, nYN, nYN]);
+    const lo = lin * 12.92;
+    const hi = pow(max(lin, [0.0, 0.0, 0.0]), [1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4]) * 1.055 - 0.055;
+    filterColor.set([mix(lo, hi, step([0.0031308, 0.0031308, 0.0031308], lin)), 1.0]);
+    filterColor.end();
+  }
+
+  let printShader;
+  async function setup() {
+    pixelDensity(1);
+    const c = createCanvas(800, 800, WEBGL);
+    pixelDensity(1);
+    c.parent("stage");
+    noLoop();
+
+    const bn = makeBlueNoise();
+    BN_IMG = createImage(64, 64); BN_IMG.loadPixels();
+    for (let i = 0; i < 4096; i++) { const v = Math.round(bn[i] * 255); BN_IMG.pixels.set([v, v, v, 255], i * 4); }
+    BN_IMG.updatePixels();
+    updatePrimaries(SETTINGS);
+
+    const gl = drawingContext;
+    const results = { env: Bench.env(gl), tests: [] };
+    Bench.show(results);
+
+    // R = device pixels per document unit (1/120 inch). 600 dpi = R 5.
+    const sizes = [
+      { label: "800×800 (0.6 MP)", w: 800, h: 800, R: 1 },
+      { label: "1920×1080 (2.1 MP)", w: 1920, h: 1080, R: 1 },
+      { label: "2560×1440 (3.7 MP)", w: 2560, h: 1440, R: 2 },
+      { label: "600 dpi export tile 1600×1600 (2.6 MP)", w: 1600, h: 1600, R: 5 },
+    ];
+    const screenSets = [
+      { label: "dot, dot, dot", screens: ["dot", "dot", "dot"] },
+      { label: "dot, line, grain", screens: ["dot", "line", "grain"] },
+    ];
+
+    for (const ss of screenSets) {
+      SETTINGS.layers.forEach((l, i) => (l.screen = ss.screens[i]));
+      for (const s of sizes) {
+        try {
+          resizeCanvas(s.w, s.h);
+          RT = { R: s.R, ox: 0, oy: 0, w: s.w, h: s.h, pw: s.w, ph: s.h };
+          buildPage(s.w, s.h);
+          printShader = makePrintShader();
+          const r = await Bench.run(gl, `${s.label}; screens ${ss.label}`, printFrame,
+            { frames: 40, extra: { megapixels: Bench.round((s.w * s.h) / 1e6, 1) } });
+          results.tests.push(r);
+        } catch (e) {
+          results.tests.push({ name: `${s.label}; screens ${ss.label}`, error: String(e.message || e) });
+        }
+        Bench.show(results);
+      }
+    }
+
+    // For comparison: a minimal print shader (same 3 drums, dot screen, misregistration offset,
+    // Neugebauer mixing; no rotation, dot gain, texture, starvation or pinholes).
+    // The gap between the two is what the texture effects cost.
+    const minimal = buildFilterShader(minimalFilter);
+    for (const s of sizes) {
+      resizeCanvas(s.w, s.h);
+      RT = { R: s.R, ox: 0, oy: 0, w: s.w, h: s.h, pw: s.w, ph: s.h };
+      buildPage(s.w, s.h);
+      const r = await Bench.run(gl, `${s.label}; MINIMAL shader (no texture effects)`, () => {
+        clear(); imageMode(CORNER); image(packedFB, -RT.w / 2, -RT.h / 2, RT.w, RT.h); filter(minimal);
+      }, { frames: 40, extra: { megapixels: Bench.round((s.w * s.h) / 1e6, 1) } });
+      results.tests.push(r);
+      Bench.show(results);
+    }
+
+    // Where the texture cost comes from: strands noise() takes its octave count from the global
+    // noiseDetail() when the shader is built (default 4; p5 src/strands/strands_api.js:1155-1158).
+    // Fewer octaves = fewer noise evaluations per call, and a different (smoother) look.
+    {
+      const s = sizes[1];
+      resizeCanvas(s.w, s.h);
+      RT = { R: s.R, ox: 0, oy: 0, w: s.w, h: s.h, pw: s.w, ph: s.h };
+      buildPage(s.w, s.h);
+      SETTINGS.layers.forEach((l) => (l.screen = "dot"));
+      for (const oct of [1, 2, 4]) {
+        noiseDetail(oct, 0.5);
+        printShader = makePrintShader();
+        const r = await Bench.run(gl, `${s.label}; screens dot; noise octaves ${oct}`, printFrame,
+          { frames: 40, extra: { megapixels: 2.1, noiseOctaves: oct } });
+        results.tests.push(r);
+        Bench.show(results);
+      }
+      noiseDetail(4, 0.5);
+    }
+
+    // A whole A4 sheet at 600 dpi in one pass, if the device allows it (Riso Room tiles instead).
+    SETTINGS.layers.forEach((l) => (l.screen = "dot"));
+    const a4 = { w: 4961, h: 7016 };
+    try {
+      resizeCanvas(a4.w, a4.h);
+      RT = { R: 5, ox: 0, oy: 0, w: a4.w, h: a4.h, pw: a4.w, ph: a4.h };
+      buildPage(a4.w, a4.h);
+      printShader = makePrintShader();
+      const ok = width === a4.w && height === a4.h && gl.drawingBufferWidth === a4.w && gl.drawingBufferHeight === a4.h;
+      const r = await Bench.run(gl, "A4 at 600 dpi in one pass, 4961×7016 (34.8 MP); screens dot", printFrame,
+        { warmup: 2, frames: 5, extra: { megapixels: 34.8, fullSizeDrawingBuffer: ok,
+          drawingBuffer: [gl.drawingBufferWidth, gl.drawingBufferHeight] } });
+      results.tests.push(r);
+    } catch (e) {
+      results.tests.push({ name: "A4 at 600 dpi in one pass", error: String(e.message || e) });
+    }
+
+    // What the viewer sees at 1920×1080 (capped by the display's refresh rate).
+    resizeCanvas(1920, 1080);
+    RT = { R: 1, ox: 0, oy: 0, w: 1920, h: 1080, pw: 1920, ph: 1080 };
+    buildPage(1920, 1080);
+    printShader = makePrintShader();
+    results.rafFps1080p = await Bench.rafFps(printFrame, 2000);
+    results.done = true;
+    Bench.show(results);
+  }
+</script>
+</body>
+</html>
