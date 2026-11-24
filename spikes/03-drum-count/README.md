@@ -31,7 +31,8 @@ Inks: fluorescent pink, blue, yellow, green, fluorescent orange, black (all meas
    bands per buffer: **9 draws per drum**.
 
 ## What it showed
-**Device:** Apple M5 Pro, Chrome 159 (headless, Metal), 2026-11-24. **iPhone: still to run.**
+**Devices:** Apple M5 Pro, Chrome 159 (headless, Metal), 2026-11-24; iPhone 15, Safari, iOS 27.0.1,
+run by the owner at 1280×720 (`?res=`), 2026-11-23.
 
 ### Speed, 1920×1080, GPU ms
 | Drums | Neugebauer | Spectral 36 | Spectral 12 | One pass per drum (draws) |
@@ -41,16 +42,25 @@ Inks: fluorescent pink, blue, yellow, green, fluorescent orange, black (all meas
 | 5 | 0.17 | 0.72 | 0.28 | 5.0 (46) |
 | 6 | 0.28 | 0.86 | 0.33 | 5.6 (55) |
 
-At 1280×720 everything except one-pass stays under 0.7 ms. This GPU is too fast to separate the
-per-pixel models; the iPhone run will.
-- **Neugebauer is still the cheapest at 6 drums on this Mac**, despite blending 64 overlap colors
-  per pixel.
-- **Spectral 12 costs about the same** and grows linearly. Spectral 36 costs 2–3× more.
-- **One pass per drum is 10–20× slower** because of the draw count. Without multiple render
-  targets, it's the wrong tool in p5.
+### Speed, iPhone 15, 1280×720, synced ms
+| Drums | Neugebauer | Spectral 36 | Spectral 12 | One pass per drum |
+|---|---|---|---|---|
+| 3 | 2 | 9* | 4 | 20 |
+| 4 | 2 | 5 | 4 | 24 |
+| 5 | 3 | 6 | 5 | 29 |
+| 6 | 5 | 15 | 6 | 33 |
+
+\* Probably includes first-use overhead; the 4-drum figure is lower. Safari rounds to 1 ms.
+
+- **Neugebauer is the cheapest up to 6 drums on both devices,** despite blending 64 overlap colors
+  per pixel at 6 drums (5 ms on the iPhone at 720p).
+- **Spectral 12 is close behind and grows more slowly** (4 → 6 ms on the iPhone). Spectral 36
+  costs 2–3× more.
+- **One pass per drum is 6–10× slower** on both devices because of the draw count. Without
+  multiple render targets, it's the wrong tool in p5.
 
 ### Color at 3 drums: ΔE2000 against Riso Room's model
-125 patches, every combination of 0/25/50/75/100% per drum. Each patch's color is the mean over
+Identical on the Mac and the iPhone. 125 patches, every combination of 0/25/50/75/100% per drum. Each patch's color is the mean over
 its interior (the eye averages a halftone), compared with Riso Room's model in the same print
 order. For scale: ΔE ≈ 1 is about the smallest visible difference; 2–3 is noticeable side by
 side.
@@ -93,7 +103,7 @@ What the numbers mean:
 - Separate drum textures: this GPU and the iPhone allow 16 per shader, so up to ~12 drums leaves
   room for the noise textures.
 
-## So (pending the iPhone)
+## So
 - **Up to 6 drums: Neugebauer is fine** and keeps Riso Room's look exactly.
 - **Spectral 12 is the scalable option:** linear cost, no uniform ceiling, ΔE ~2–3 from today's
   model, and exact solids at 36 bands. A good fit if the library goes past 6 drums (M3).
