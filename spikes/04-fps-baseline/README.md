@@ -67,13 +67,14 @@ sit between the 2.1 and 3.7 MP rows.
   2.5 ms at 1080p on the Mac and about 19 ms on the iPhone.
 - Fewer octaves also **change the look** (smoother texture), so they aren't a free fix.
 
-### `filter()` overhead (from p5's source; not measured separately yet)
+### `filter()` overhead (measured in spike 05: about 21 ms per frame on the iPhone 15 at 1080p)
 For a custom shader, p5's `filter()` clears an offscreen buffer, runs the shader into it reading
 the canvas, clears the canvas, then draws the buffer back onto the canvas
 ([p5.Renderer3D.js:1058–1160][filter]). That's about three full-screen passes around the
 shader's one. On a phone, where moving pixels is the cost, that likely explains part of the
-minimal shader's 25 ms. The library could draw its print shader straight to the canvas instead.
-Worth measuring in #4's harness.
+minimal shader's 25 ms. Spike 05 (#16) measured it: drawing the same shader straight to the
+canvas takes the minimal print from 24 to 3 ms on the iPhone at 1080p (0.79 → 0.08 ms on the Mac),
+pixel-identical.
 
 ## So
 - **Budget:** at 60 fps a frame has 16.7 ms. Riso Room's shader fits on the Mac at 1080p but not
