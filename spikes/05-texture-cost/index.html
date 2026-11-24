@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spike #16: cheaper texture effects</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 16px; background: #eee; }
+    pre { background: #fff; padding: 8px; white-space: pre-wrap; font-size: 12px; }
+    #stage { width: 320px; overflow: hidden; }
+    #stage canvas { width: 320px !important; height: auto !important; }
+    .grid { display: flex; flex-wrap: wrap; gap: 12px; }
+    figure { margin: 0; }
+    figure img { width: 500px; max-width: 100%; display: block; }
+    figure img.zoom { width: 500px; image-rendering: pixelated; }
+    button { font-size: 16px; padding: 8px 14px; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+  <script src="../shared/bench.js"></script>
+  <script src="../04-fps-baseline/riso-room/spectra.js"></script>
+  <script src="../04-fps-baseline/riso-room/engine.js"></script>
+  <script src="variants.js"></script>
+</head>
+<body>
+  <h1>Spike #16: cheaper ways to get Riso Room's texture effects</h1>
+  <p>Riso Room's print shader, with its 18 <code>noise()</code> calls replaced in steps. Timings
+    first (about 1 minute), then the same print in each variant, same seed, for judging by eye.</p>
+  <p><button id="copy">Copy results</button></p>
+  <div id="stage"></div>
+  <pre id="results">running…</pre>
+  <h2>Same print, each variant (1:1, then 3× zoom of the top-left corner)</h2>
+  <div class="grid" id="shots"></div>
+<script>
+  // ---- stand-ins for the Riso Room app globals (as in spike 04) ----
+  function defaultLayer(i) {
+    return { ink: ["fluorescentPink", "blue", "yellow"][i], density: 1, screen: "dot", angle: [15, 75, 0][i], cell: 9,
+      ditherScale: 1, offX: [0, 2.5, -1.5][i], offY: [0, -1.5, 2][i], rot: [0, 0.08, -0.06][i], visible: true };
+  }
+  let SETTINGS = Object.assign({ layers: [0, 1, 2].map(defaultLayer), order: [0, 1, 2], seed: 1 },
+    { paper: [245, 240, 228], rs: 0.035, trap: 0.7, yn: 1.6, spread: 0.05, streaks: 0.3, uneven: 0.3, starve: 0.3, speckle: 0.5, tooth: 0.35, boil: 0 });
+  let frameSeed = 1;
+  function currentSeed() { return frameSeed; }
+
+  function paintDrum(g, L) {
+    const w = g.width, h = g.height;
+    g.background(0); g.noStroke();
+    for (let x = 0; x < w; x += 4) { g.fill((x / w) * 255); g.rect(x, h * (0.1 + 0.25 * L), 4, h * 0.12); }
+    g.fill(255); g.rect(w * (0.05 + 0.3 * L), h * 0.55, w * 0.35, h * 0.3);
+    for (let i = 0; i < 12; i++) {
+      g.fill(60 + ((i * 37 + L * 50) % 196));
+      g.circle(w * ((i * 0.083 + L * 0.21) % 1), h * (0.3 + 0.05 * ((i * 7) % 9)), Math.min(w, h) * 0.12);
+    }
+  }
+  let packedFB, layersG = [];
+  function buildPage(w, h) {
+    layersG.forEach((g) => g.remove());
+    layersG = [0, 1, 2].map((L) => { const g = createGraphics(w, h); g.pixelDensity(1); paintDrum(g, L); return g; });
+    if (packedFB) packedFB.remove();
+    packedFB = createFramebuffer({ width: w, height: h, density: 1, depth: false, antialias: false });
+    const gl = drawingContext;
+    packedFB.draw(() => {
+      background(0); imageMode(CORNER);
+      for (let L = 0; L < 3; L++) { gl.colorMask(L === 0, L === 1, L === 2, false); image(layersG[L], -w / 2, -h / 2, w, h); }
+    });
+    gl.colorMask(true, true, true, true);
+  }
+  function setSize(w, h, R) {
+    resizeCanvas(w, h);
+    RT = { R, ox: 0, oy: 0, w, h, pw: w, ph: h };
+    buildPage(w, h);
+  }
+  function buildVariant(ss, as) { STATIC_SRC = ss; ANIM_SRC = as; noiseDetail(4, 0.5); return buildFilterShader(variantFilter); }
+
+  // Riso Room's own frame: copy the drums onto the canvas, then filter().
+  const viaFilter = (sh) => (i) => { frameSeed = 1 + (i % 997); clear(); imageMode(CORNER); image(packedFB, -RT.w / 2, -RT.h / 2, RT.w, RT.h); filter(sh); };
+  const direct = (sh) => (i) => { frameSeed = 1 + (i % 997); directPrint(sh, packedFB); };
+
+  function snapshot() { return drawingContext.canvas.toDataURL("image/png"); }
+  function diffVs(refPixels) {
+    loadPixels();
+    let sum = 0, big = 0; const n = pixels.length / 4;
+    for (let i = 0; i < n; i++) {
+      const d = Math.max(Math.abs(pixels[i * 4] - refPixels[i * 4]), Math.abs(pixels[i * 4 + 1] - refPixels[i * 4 + 1]), Math.abs(pixels[i * 4 + 2] - refPixels[i * 4 + 2]));
+      sum += d; if (d > 16) big++;
+    }
+    return { meanMaxChannelDiff: Bench.round(sum / n, 2), pixelsOff16: Bench.round((100 * big) / n, 2) + "%" };
+  }
+
+  async function setup() {
+    pixelDensity(1);
+    const c = createCanvas(800, 800, WEBGL);
+    pixelDensity(1);
+    c.parent("stage");
+    noLoop();
+    const gl = drawingContext;
+    const results = { env: Bench.env(gl), tests: [], setupCosts: {}, visual: {} };
+    Bench.show(results);
+
+    const bn = makeBlueNoise();
+    BN_IMG = createImage(64, 64); BN_IMG.loadPixels();
+    for (let i = 0; i < 4096; i++) { const v = Math.round(bn[i] * 255); BN_IMG.pixels.set([v, v, v, 255], i * 4); }
+    BN_IMG.updatePixels();
+    updatePrimaries(SETTINGS);
+
+    // The tileable noise texture, matched to p5's GPU noise statistics.
+    const target = gpuNoiseStats();
+    const nt = makeNoiseTexture(1024, target);
+    NT_IMG = nt.img;
+    p5.instance._renderer.getTexture(NT_IMG).setWrapMode(REPEAT, REPEAT); // the noise tile repeats
+    results.setupCosts.gpuNoiseStats = { mean: Bench.round(target.mean, 3), std: Bench.round(target.std, 3) };
+    results.setupCosts.noiseTexture1024ms = Math.round(nt.ms);
+
+    const shaders = {
+      original: buildVariant(0, 0),
+      bakedStatic: buildVariant(1, 0),
+      bakedStaticTexAnim: buildVariant(1, 2),
+      allTex: buildVariant(2, 2),
+    };
+    const minimal = buildFilterShader(minimalFilter);
+
+    const sizes = [
+      { label: "800×800", w: 800, h: 800, R: 1 },
+      { label: "1920×1080", w: 1920, h: 1080, R: 1 },
+    ].filter((s) => Bench.fits(s.w, s.h) || s.w === 1920);
+    for (const s of sizes) {
+      setSize(s.w, s.h, s.R);
+      const t0 = performance.now();
+      bakeFields(s.w, s.h); Bench.sync(gl);
+      results.setupCosts[`bake9Fields_${s.label}_ms`] = Bench.round(performance.now() - t0, 1);
+      const T = async (name, fn) => { results.tests.push(await Bench.run(gl, `${s.label}: ${name}`, fn, { frames: 30 })); Bench.show(results); };
+      await T("1 original (18 noise × 4 octaves), via filter()", viaFilter(shaders.original));
+      await T("2 original, drawn straight to the canvas", direct(shaders.original));
+      await T("3 + 9 static fields baked (9 noise left)", direct(shaders.bakedStatic));
+      await T("4 + 9 animated fields from noise texture (0 noise)", direct(shaders.bakedStaticTexAnim));
+      await T("5 all 18 fields from noise texture (no bake)", direct(shaders.allTex));
+      await T("6 minimal print (no texture effects), via filter()", viaFilter(minimal));
+      await T("7 minimal print, drawn straight to the canvas", direct(minimal));
+    }
+
+    // ---- visuals: same seed, every variant; differences against the original ----
+    setSize(1000, 700, 2);
+    bakeFields(1000, 700);
+    frameSeed = 7;
+    const shots = [
+      ["1 Riso Room original", viaFilter(shaders.original)],
+      ["2 original, drawn directly", direct(shaders.original)],
+      ["3 static fields baked", direct(shaders.bakedStatic)],
+      ["4 baked + animated from noise texture", direct(shaders.bakedStaticTexAnim)],
+      ["5 all fields from noise texture", direct(shaders.allTex)],
+    ];
+    let ref = null;
+    for (const [label, fn] of shots) {
+      fn(6); // seed 7
+      Bench.sync(gl);
+      if (!ref) { loadPixels(); ref = pixels.slice(); }
+      else results.visual[label] = diffVs(ref);
+      const url = snapshot();
+      const zoom = document.createElement("canvas"); zoom.width = 500; zoom.height = 300;
+      const zx = zoom.getContext("2d"); zx.imageSmoothingEnabled = false;
+      zx.drawImage(drawingContext.canvas, 300, 330, 500 / 3, 100, 0, 0, 500, 300); // a solid edge + tones, 3×
+      const fig = document.createElement("figure");
+      fig.innerHTML = `<figcaption>${label}</figcaption><img src="${url}"><img class="zoom" src="${zoom.toDataURL()}">`;
+      document.getElementById("shots").appendChild(fig);
+      await Bench.nextFrame();
+    }
+    results.visual.note = "Difference vs 1 (0-255, max over R,G,B, averaged over pixels); pixelsOff16 = share of pixels differing by more than 16.";
+    results.done = true;
+    Bench.show(results);
+  }
+
+  // Minimal print (as in spike 04): 3 drums, dot screen, offsets, Neugebauer; no texture effects.
+  function minimalFilter() {
+    const uR = uniformFloat(() => RT.R);
+    const offB = uniformVector2(() => [SETTINGS.layers[1].offX, SETTINGS.layers[1].offY]);
+    const offC = uniformVector2(() => [SETTINGS.layers[2].offX, SETTINGS.layers[2].offY]);
+    const cell = uniformFloat(() => SETTINGS.layers[0].cell);
+    const P0 = uniformVector3(() => PRIMARIES[0]);
+    const P1 = uniformVector3(() => PRIMARIES[1]);
+    const P2 = uniformVector3(() => PRIMARIES[2]);
+    const P3 = uniformVector3(() => PRIMARIES[3]);
+    const P4 = uniformVector3(() => PRIMARIES[4]);
+    const P5 = uniformVector3(() => PRIMARIES[5]);
+    const P6 = uniformVector3(() => PRIMARIES[6]);
+    const P7 = uniformVector3(() => PRIMARIES[7]);
+    const invN = uniformFloat(() => 1 / SETTINGS.yn);
+    const nYN = uniformFloat(() => SETTINGS.yn);
+    filterColor.begin();
+    const size = filterColor.canvasSize;
+    const px = filterColor.texCoord * size;
+    const sp = px / uR;
+    function dotScreen(v, ang) {
+      const ca = cos(ang);
+      const sa = sin(ang);
+      const rp = [ca * sp.x - sa * sp.y, sa * sp.x + ca * sp.y] / cell;
+      const local = fract(rp) - 0.5;
+      const aa = 1.0 / (cell * uR);
+      const cov = 1.0 - smoothstep(sqrt(v / 3.14159) - aa, sqrt(v / 3.14159) + aa, length(local));
+      return max(cov * step(0.004, v), step(0.996, v));
+    }
+    const a = dotScreen(getTexture(filterColor.canvasContent, filterColor.texCoord).r, 0.2618);
+    const b = dotScreen(getTexture(filterColor.canvasContent, (px - offB * uR) / size).g, 1.309);
+    const c = dotScreen(getTexture(filterColor.canvasContent, (px - offC * uR) / size).b, 0.0);
+    const ia = 1.0 - a;
+    const ib = 1.0 - b;
+    const ic = 1.0 - c;
+    const e = [invN, invN, invN];
+    let acc = pow(P0, e) * (ia * ib * ic);
+    acc = acc + pow(P1, e) * (a * ib * ic);
+    acc = acc + pow(P2, e) * (ia * b * ic);
+    acc = acc + pow(P3, e) * (a * b * ic);
+    acc = acc + pow(P4, e) * (ia * ib * c);
+    acc = acc + pow(P5, e) * (a * ib * c);
+    acc = acc + pow(P6, e) * (ia * b * c);
+    acc = acc + pow(P7, e) * (a * b * c);
+    const lin = pow(acc, [nYN, nYN, nYN]);
+    const lo = lin * 12.92;
+    const hi = pow(max(lin, [0.0, 0.0, 0.0]), [1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4]) * 1.055 - 0.055;
+    filterColor.set([mix(lo, hi, step([0.0031308, 0.0031308, 0.0031308], lin)), 1.0]);
+    filterColor.end();
+  }
+</script>
+</body>
+</html>
