@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>riso.strands: hello</title>
+  <script src="../../node_modules/p5/lib/p5.min.js"></script>
+  <script src="../../packages/riso-strands/dist/riso-strands.js"></script>
+</head>
+<body>
+<script>
+  // M0 placeholder: checks that the single-file build loads next to p5 in instance mode.
+  new p5((p) => {
+    p.setup = () => {
+      p.createCanvas(320, 120, p.WEBGL);
+      p.background(240);
+      document.title = `riso.strands ${riso.VERSION}`;
+    };
+  });
+</script>
+</body>
+</html>

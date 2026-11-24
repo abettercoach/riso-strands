@@ -52,21 +52,24 @@ Start with `reference/riso-handoff/HANDOFF.md` (everything learned while prototy
 Tool versions are pinned in `mise.toml` (ADR-0002). First-time setup: `docs/process/dev-setup.md`.
 GitHub access and tokens: `docs/process/github-setup.md`.
 
-Stack: JavaScript, with p5.js 2.x as a peer dependency (the handoff tested 2.4.0) and
-p5.strands. The color-data scripts are Python (colour-science 0.4.7). Build, packaging, tests and
-package manager are **not decided yet**: they come from the M0 packaging ADR. Until then the
-`justfile` recipes are placeholders.
+Stack (ADR-0004): **JavaScript (ESM) with JSDoc types**, type-checked by TypeScript; p5.js 2.x
+as a peer dependency (`>=2.4.0 <3`, tested on 2.4.0) and p5.strands; pnpm workspace; esbuild
+builds an npm module and a single file (global `riso`); Biome lints and formats; `node:test` for
+unit tests and Playwright for browser tests. The color-data scripts are Python (colour-science
+0.4.7, uv). How a frame works: `docs/architecture.md` (ADR-0003).
 
 ## Commands
 Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`).
 
 | Command | What |
 |---|---|
-| `just setup` | Install dependencies from the lockfiles |
-| `just dev` | Run the examples in dev mode |
+| `just setup` | Install dependencies from the lockfile, plus Chromium for browser tests |
+| `just build` | Build the library (`dist/`) and its type declarations |
+| `just dev` | Rebuild on change; examples at http://localhost:8000/examples/ |
 | `just check` | Lint + typecheck + all tests. **Run before calling anything done.** |
 | `just test` / `just lint` / `just typecheck` | The parts of `check` |
 | `just fmt` | Fix formatting |
+| `just bench` | Serve the speed spikes for this machine's GPU (not in CI) |
 | `just labels` | Create or update the GitHub labels |
 
 New dependencies: pin exact versions, and only versions published at least 7 days ago.
@@ -74,6 +77,8 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 ## Repo map
 | Path | What |
 |---|---|
+| `packages/riso-strands/` | The library: `src/` (never imports p5; adds no p5 prototype methods), `test/` (unit), `test/browser/` (Playwright) |
+| `examples/` | Example sketches, served by `just dev` |
 | `reference/riso-handoff/` | The prototype handoff bundle: HANDOFF.md, Riso Room, the prototype shader, color-data scripts, exploratory tests. **Read-only.** |
 | `spikes/` | One folder per M0 spike, each with a README (what it tried, what it showed) |
 | `docs/notes/` | Working notes, not decisions (e.g. `engines-and-options.md`) |

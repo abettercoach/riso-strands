@@ -1,6 +1,6 @@
-# ADR (proposed): Packaging, build and tests
+# ADR-0004: Packaging, build and tests
 
-- **Status:** Proposed, 2026-11-24
+- **Status:** Accepted, 2026-11-24
 - **Deciders:** Owner
 - **Issue:** #6. Builds on ADR-0003 (drums and the print pass) and spike 01 (instance mode).
 
@@ -37,13 +37,13 @@
 | Package manager | **pnpm workspaces** · npm workspaces | pnpm: fast and strict, with the supply-chain guards (`minimumReleaseAge`, `saveExact`) the seed expects. |
 | Repo layout | **One repo, `packages/*`** · separate repos | One repo: the text library and riso.strands evolve together; either can be published alone. |
 
-## Decision (proposed)
+## Decision
 **Layout**
 ```
-packages/riso-strands/   the library (src/, test/, dist/ built)
+packages/riso-strands/   the library, npm name `riso-strands` (src/, test/, dist/ built)
 packages/<text library>/ later, #12
 examples/                example sketches (served by `just dev`; the docs site is M4)
-tools/color-data/        Python color-data scripts + fixture generator (uv project)
+tools/color-data/        Python color-data scripts + fixture generator (uv project; arrives with the color model work in M1)
 spikes/, reference/, docs/  as now
 ```
 
@@ -53,13 +53,16 @@ spikes/, reference/, docs/  as now
 2. **Attaches with `p5.registerAddon`, lifecycle hooks only.** No `p5.prototype` methods, and one
    namespace as the only global in the single-file build.
 3. **Builds (esbuild 0.28.2):**
-   - `dist/<name>.esm.js` for npm (p5 as an external import)
-   - `dist/<name>.js` and `.min.js`: one IIFE file for the web editor and OpenProcessing, using the
-     global `p5`
+   - `dist/riso-strands.esm.js` for npm
+   - `dist/riso-strands.js` and `.min.js`: one file for the web editor and OpenProcessing, exposing
+     the global **`riso`** and using the global `p5`
+
+   The library never imports p5: it works with the p5 instance it's given, and finds the `p5` class
+   for `registerAddon` at runtime.
 4. **p5 is a peer dependency, `>=2.4.0 <3`.** CI tests against 2.4.0. p5.strands is marked beta,
    so each new p5 minor version is tested before the tested-versions list in the README grows.
 5. **Ink data ships as JS modules with provenance per ink.** If #8 doesn't clear the measured
-   spectra, they move to a separate optional entry point (`<name>/inks-measured`), and fitted inks
+   spectra, they move to a separate optional entry point (`riso-strands/inks-measured`), and fitted inks
    stay the default.
 6. **The noise texture:** generated on the GPU at startup if M1 shows it's fast. Otherwise it
    ships as a PNG next to the build, loaded by URL (inlining a ~1–4 MB image into the single file
@@ -89,23 +92,22 @@ npm dev dependencies (exact): `esbuild@0.28.2`, `typescript@7.0.2`, `@biomejs/bi
 `@playwright/test@1.65.1`, and `p5@2.4.0` (for tests and types). Python: `colour-science==0.4.7`
 and its numpy.
 
-## Open questions for the owner (decide before accepting)
-1. **Package name and global name.** Candidates:
-   - `riso-strands` (matches the repo)
-   - `p5.riso-strands` (p5's library naming convention)
-   - `@abettercoach/riso-strands` (scoped)
-
-   The single-file build's global: `riso` or `RisoStrands`. **Not `Riso`**: p5.riso already uses
-   it, and a sketch might load both.
-2. **JS + JSDoc, or TypeScript source?** Recommended: JS + JSDoc.
-3. **p5 range:** `>=2.4.0 <3` (recommended), or pin `~2.4.0` until strands leaves beta.
-4. **The new dependencies above** (owner decides new dependencies).
+## Owner answers (2026-11-24)
+1. **Package name `riso-strands`; global `riso`** in the single-file build.
+2. **JS + JSDoc**, type-checked; not TypeScript source.
+3. **p5 peer range `>=2.4.0 <3`**, CI on 2.4.0; each new p5 minor is tested before it's listed.
+4. **The dependencies above** are approved with this ADR's PR (owner review).
+5. The package stays `"private": true` until M4 (public release), so nothing is published by
+   accident.
 
 ## Consequences
 - `mise.toml`, the `justfile` recipes, `pnpm-workspace.yaml`, lockfiles, `.gitignore` and
   `docs/architecture.md` change in the accepting PR, and `just check` starts running real checks.
 - Setting up needs `pnpm install` plus `playwright install chromium` (~100 MB; cached in CI) and
   `uv sync` (only for regenerating fixtures).
-- To verify during setup: TypeScript 7 is the new native compiler. If its JSDoc checking falls
-  short on this code, use 6.0.3 instead (the last 6.x; a one-line change).
+- Checked during setup: TypeScript 7 (the new native compiler) type-checks JSDoc in JS files
+  (a planted error failed `just typecheck`), so the 6.x fallback isn't needed.
+- pnpm 12 blocks dependencies' install scripts unless allowed. esbuild's script is explicitly
+  denied (`allowBuilds` in `pnpm-workspace.yaml`): it only double-checks a binary pnpm installs
+  anyway. The release-age guard was tested: pnpm refused a 2-day-old package.
 - The text library gets its own package and name when #12 starts.
