@@ -17,6 +17,10 @@ build/
 .venv/
 __pycache__/
 
+# test output
+playwright-report/
+test-results/
+
 # macOS
 .DS_Store
 

@@ -19,4 +19,6 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
       - run: just setup
+      # Chromium's system libraries for the browser tests (Linux runners only)
+      - run: pnpm exec playwright install-deps chromium
       - run: just check

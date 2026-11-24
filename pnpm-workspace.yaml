@@ -1,0 +1,10 @@
+# pnpm workspace (ADR-0004). Supply-chain guard: only versions published at least 7 days ago
+# (10080 minutes), always saved as exact versions.
+packages:
+  - packages/*
+# Dependencies' install scripts are off unless listed here. esbuild's only double-checks its
+# platform binary, which pnpm installs anyway, so it stays off.
+allowBuilds:
+  esbuild: false
+minimumReleaseAge: 10080
+saveExact: true

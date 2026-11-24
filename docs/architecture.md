@@ -3,8 +3,17 @@
 The current design, kept short. **Living doc:** any PR that accepts an ADR updates this file.
 The *why* behind each part is in the linked ADR.
 
-Packaging, build and tests aren't decided yet (the packaging ADR, #6). Background:
-`reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-options.md`.
+Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-options.md`.
+
+## Packaging *(ADR-0004)*
+- npm package **`riso-strands`** (`packages/riso-strands/`, private until M4), in a pnpm workspace
+  that will also hold the text library (#12).
+- JS (ESM) + JSDoc types. Builds: `dist/riso-strands.esm.js` for npm, and
+  `dist/riso-strands.js` / `.min.js` as one file for the p5 web editor, exposing the global `riso`.
+- p5 is a peer dependency (`>=2.4.0 <3`), never imported. The library attaches with
+  `p5.registerAddon` lifecycle hooks only.
+- Checks (`just check`, CI): Biome, `tsc`, `node:test` (color model vs Python fixtures), and
+  Playwright in Chromium (shader correctness; software GL in CI). Speed is `just bench`, never CI.
 
 ## How a frame works
 1. **The sketch draws into drums.** Each drum (one ink) is a `p5.Framebuffer`, 4× MSAA by

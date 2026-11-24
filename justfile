@@ -1,36 +1,51 @@
-# Every command for this project. Run `just` to list them. Tools come from mise (mise.toml).
-# Seed skeleton: each recipe says so until the project's stack fills it in.
+# Every command for this project. Run `just` to list them. Tools come from mise (mise.toml);
+# the stack is ADR-0004.
+
+lib := "packages/riso-strands"
 
 # List recipes
 default:
     @just --list
 
-# Install all dependencies from the lockfiles (run once, and after pulling)
+# Install all dependencies from the lockfile, plus the Chromium the browser tests use
 setup:
-    @echo "setup: no dependencies yet"
+    pnpm install --frozen-lockfile
+    pnpm exec playwright install chromium
 
-# Run the app in dev mode
+# Build the library (ESM + single file) and its type declarations
+build:
+    cd {{lib}} && node build.mjs && pnpm exec tsc -p tsconfig.json
+
+# Rebuild on change and serve the repo at http://localhost:8000/examples/
 dev:
-    @echo "dev: nothing to run yet"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{lib}} && node build.mjs --watch &
+    python3 -m http.server 8000 --bind 127.0.0.1
 
 # Lint, typecheck, and test: run before every PR
 check: lint typecheck test
 
-# Run all tests
-test:
-    @echo "test: no tests yet"
+# Run all tests: unit (node:test) and browser (Playwright, on a fresh build)
+test: build
+    cd {{lib}} && node --test test/
+    cd {{lib}} && pnpm exec playwright test
 
 # Lint and format check (no changes)
 lint:
-    @echo "lint: nothing to lint yet"
+    pnpm exec biome check .
 
-# Typecheck
+# Typecheck the JSDoc-typed sources
 typecheck:
-    @echo "typecheck: nothing to typecheck yet"
+    cd {{lib}} && pnpm exec tsc -p tsconfig.json --noEmit
 
 # Fix formatting and safe lint issues
 fmt:
-    @echo "fmt: nothing to format yet"
+    pnpm exec biome check --write .
+
+# Speed benches on this machine's GPU: serves spikes/ at http://localhost:8766/ (not in CI)
+bench:
+    cd spikes && python3 -m http.server 8766 --bind 127.0.0.1
 
 # Create or update the GitHub labels in .github/labels.txt (safe to re-run)
 labels:
