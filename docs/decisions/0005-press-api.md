@@ -71,7 +71,7 @@ the shader, so set them once):
 | `press.boil` | Boil controls, below |
 | `press.seed` | The random seed for the print texture. Set it for repeatable prints |
 
-**Methods:** `press.drum(i | inkName)`, `press.print(target?)` (onto the canvas, or into a
+**Methods:** `press.drum(i | inkName)`, `press.swatch(amounts, options?)`, `press.clear()` (all drums to no ink), `press.print(target?)` (onto the canvas, or into a
 `p5.Framebuffer`), `press.resize()` (follows the canvas by default), `press.remove()`.
 
 ### A drum
@@ -80,12 +80,13 @@ the shader, so set them once):
 | Member | Live? | What |
 |---|---|---|
 | `drum.draw(fn)` | | Clears to no ink, calls `fn` with drawing aimed at the drum, restores. `drum.draw(fn, { clear: false })` keeps what's there |
-| `drum.framebuffer` | | The `p5.Framebuffer`, for `begin()` / `end()`, or to use as a texture |
+| `drum.begin()`, `drum.end()` | | The same as `draw(fn)` in p5 framebuffer style (no automatic clear) |
+| `drum.framebuffer` | | The `p5.Framebuffer`, to use as a texture |
 | `drum.ink` | live | Ink name or custom ink (recomputes the overlap colors on the CPU, under 1 ms) |
 | `drum.density` | live | Ink film thickness, 1 = normal |
 | `drum.offset` | live | Misregistration `[x, y]` in `units` |
 | `drum.rotation` | live | Misregistration rotation in degrees |
-| `drum.screen.angle`, `drum.screen.size` | live | Screen angle (degrees) and cell size (in `units`; see question 4) |
+| `drum.screen.angle`, `drum.screen.size` | live | Screen angle (degrees) and ruling in lpi (lines per inch, as on the machine) |
 | `drum.visible` | live | Show or hide the drum |
 
 ### Boil (#15)
@@ -104,6 +105,36 @@ press.boil = { rate: 8, drift: 0.3 };         // or an amount per effect (0–1)
   redraws the last print.
 - Export always uses `seed` with boil frozen, so exports are repeatable.
 
+### Swatches: draw once, onto several drums
+A swatch is a color made of drum amounts, like a riso designer's "plum = 80% pink + 50% blue". The
+sketch draws a shape once and the press splits it across the drums.
+
+```js
+const plum = press.swatch({ fluorescentPink: 0.8, blue: 0.5 });   // keys: ink names or drum indices
+const sky = press.swatch({ blue: 0.3 });
+const title = press.swatch({ yellow: 1 }, { knockout: true, spread: 0.3 });
+
+p.draw = () => {
+  press.clear();
+  sky.draw(() => p.rect(-200, -150, 400, 300));
+  plum.draw(() => p.text("Hello", 0, 0));    // drawn once, lands on pink and blue
+  plum.amounts.blue = 0.5 + 0.3 * p.sin(t);  // live
+  press.print();
+};
+```
+- `swatch.draw(fn)` renders `fn` once into a shared mask framebuffer (white = the shape; grays and
+  antialiased edges count as partial), then writes it into each drum the swatch names:
+  `drum = mix(drum, amount, mask)`. Later shapes cover earlier ones on those drums.
+- **Overprint (default):** drums the swatch doesn't name are left alone, so translucent inks
+  under the shape mix with it, as riso inks do.
+- **Knockout** (`knockout: true`): the shape also clears every drum the swatch doesn't name, so
+  it prints on bare paper. With misregistration, gaps and overlaps appear at the edges as on a
+  real press. `spread` (in `units`) shrinks the hole so the inks overlap a little and hide the
+  paper gap (prepress "trapping"; named `spread` because `trap` means ink-on-ink transfer in the
+  color model).
+- Cost: one mask render and one small pass per drum. Drum-first and swatch-first drawing mix
+  freely; a swatch is a shortcut that writes into drums.
+
 ### Custom inks
 ```js
 riso.inks                         // the ink table: { blue: { name, hex, measured, ... }, ... }
@@ -116,17 +147,15 @@ riso.ink({ name: "Measured", solid: [...36], paper: [...36] })  // from spectra
   rendered in tiles (ADR-0003).
 - `press.exportMasters({ dpi: 600 })`: one grayscale PNG per drum, for printing on a real riso.
 
-## Questions for the owner
-1. **Names:** `createPress` / `drum` / `print`, or other words? (They live on `riso` and the
-   press object, so they can't collide with p5's own `print()`.)
-2. **Coverage:** white = full ink (ADR-0003), so `fill(255)` inks. Or black = full ink, like ink
-   on paper?
-3. **`drum.draw(fn)`** as the main way to draw, with `drum.framebuffer` for advanced use. Or
-   `drum.begin()` / `drum.end()` like p5's framebuffers?
-4. **Screen size:** in `units` (mm cell size) or in lpi (lines per inch, the riso convention)?
-5. **Boil defaults:** on at 12 pulls per second, or off by default?
-6. **Live inks:** should changing `drum.ink` be allowed live (it's cheap), or fixed like the
-   count?
+## Owner answers (2026-11-25, leaning; final when this PR is approved)
+1. **Names:** `createPress`, `drum`, `print`, `swatch`.
+2. **Coverage:** white = full ink; a cleared drum is blank paper.
+3. **Drawing:** both `drum.draw(fn)` (taught in the docs) and `drum.begin()` / `drum.end()`.
+4. **Screen ruling:** in lpi, as on the machine.
+5. **Boil:** on by default at 12 pulls per second; `press.boil = { rate: 0 }` freezes it.
+6. **Live inks:** `drum.ink` can change while the sketch runs.
+7. **Swatches** (the owner's addition): draw once onto several drums, overprint by default,
+   knockout with `spread` as an option.
 
 ## Consequences
 - The shader generator (#25) compiles from the build options and reads live properties as
