@@ -9,7 +9,10 @@ import { CIE, INKS } from "./data.js";
 
 /** Surface reflection, fitted to 8 measured two-ink overprints. */
 export const RS = 0.035;
-/** Transfer of an ink printed onto ink, fitted with RS. */
+/**
+ * Ink trapping: how fully an ink transfers onto ink already on the sheet (1 = as onto bare paper),
+ * fitted with RS. Not prepress trapping (overlapping colors to hide misregistration).
+ */
 export const TRAP = 0.7;
 /** Number of spectral bands (380–730 nm, 10 nm steps). */
 export const BANDS = 36;
