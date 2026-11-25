@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>riso.strands: press</title>
+  <script src="../../node_modules/p5/lib/p5.min.js"></script>
+  <script src="../../packages/riso-strands/dist/riso-strands.js"></script>
+  <style>body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; font: 14px system-ui; }</style>
+</head>
+<body>
+<script>
+  // Three inks. A circle moves on pink, a ramp of tints sits on blue, text on yellow.
+  // Keys: 1–3 show one drum's master, 0 the print, i inverts yellow.
+  new p5((p) => {
+    let press;
+
+    p.setup = () => {
+      p.createCanvas(600, 400, p.WEBGL);
+      press = riso.createPress(p, { inks: ["fluorescentPink", "blue", "yellow"], paper: "natural" });
+    };
+
+    p.draw = () => {
+      const t = p.millis() / 1000;
+      press.drum("fluorescentPink").draw(() => {
+        p.noStroke();
+        p.fill(255);
+        p.circle(Math.sin(t) * 150, 0, 220);
+      });
+      press.drum("blue").draw(() => {
+        p.noStroke();
+        for (let i = 0; i < 10; i++) {
+          p.fill(25 + i * 25);
+          p.rect(-300 + i * 60, 80, 60, 120);
+        }
+      });
+      press.drum("yellow").draw(() => {
+        p.noStroke();
+        p.fill(255);
+        p.rect(-260, -180, 520, 90);
+      });
+      press.drum(1).offset = [Math.sin(t * 0.7) * 0.6, 0];
+      press.print();
+    };
+
+    p.keyPressed = () => {
+      if (p.key >= "1" && p.key <= "3") press.view.show = Number(p.key) - 1;
+      if (p.key === "0") press.view.show = "print";
+      if (p.key === "i") press.drum("yellow").invert = !press.drum("yellow").invert;
+    };
+  });
+</script>
+</body>
+</html>

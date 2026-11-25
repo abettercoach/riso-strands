@@ -32,6 +32,7 @@ function drumSource(i, screen) {
   const off${i} = p.uniformVector2(() => ${d}.offset);
   const rot${i} = p.uniformFloat(() => ${d}.rotation);
   const vis${i} = p.uniformFloat(() => ${d}.visible);
+  const inv${i} = p.uniformFloat(() => ${d}.invert);
   const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
 `;
   if (screen !== "solid") {
@@ -43,7 +44,9 @@ function drumSource(i, screen) {
   s += `  const q${i} = px - page * 0.5;
   const sp${i} = [p.cos(rot${i}) * q${i}.x - p.sin(rot${i}) * q${i}.y, p.sin(rot${i}) * q${i}.x + p.cos(rot${i}) * q${i}.y] + page * 0.5 - off${i};
   const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, page.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, page.y);
-  let v${i} = p.getTexture(drum${i}, (sp${i} - origin) / size).r * in${i} * vis${i};
+  const raw${i} = p.getTexture(drum${i}, (sp${i} - origin) / size).r;
+  // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
+  let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
   v${i} = p.clamp(v${i} + spread * 4.0 * v${i} * (1.0 - v${i}), 0.0, 1.0);
 `;
   if (screen === "dot") {

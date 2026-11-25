@@ -1,0 +1,363 @@
+// The press: what a sketch makes and draws into (ADR-0005). It owns one drum per ink, keeps the
+// overlap colors current, and prints through the generated shader.
+
+import { getInk, MAX_DRUMS, neugebauerPrimaries } from "./color/model.js";
+import { createPrinter } from "./print/printer.js";
+import { SCREENS } from "./print/source.js";
+
+/** Paper colors (sRGB), as in Riso Room. */
+export const PAPERS = {
+  natural: [245, 240, 228],
+  brightWhite: [250, 251, 255],
+  cream: [243, 230, 200],
+  newsprint: [226, 222, 210],
+  kraft: [196, 162, 120],
+  pink: [247, 214, 214],
+  sky: [205, 225, 236],
+};
+
+// Per-drum defaults, from Riso Room: screen angles spread apart to avoid moiré, and a little
+// misregistration, as on a real press.
+const ANGLES = [15, 75, 0, 45, 30, 60];
+const OFFSETS_MM = [
+  [0, 0],
+  [0.53, -0.32],
+  [-0.32, 0.42],
+  [0.21, 0.21],
+  [-0.42, -0.21],
+  [0.11, -0.42],
+];
+const ROTATIONS = [0, 0.08, -0.06, 0.04, -0.03, 0.05];
+const UNITS = /** @type {const} */ (["mm", "in", "px"]);
+
+/**
+ * @typedef {import("./color/data.js").InkName | import("./color/types.js").Ink} InkSpec
+ * @typedef {(typeof SCREENS)[number]} ScreenType
+ * @typedef {"print" | number | string} ViewShow
+ */
+
+/**
+ * @typedef {object} PressOptions
+ * @property {InkSpec[]} inks One drum per ink, 1–6.
+ * @property {string | number[]} [paper] A paper name or [r, g, b]. Default "natural".
+ * @property {ScreenType | ScreenType[]} [screens] Per drum, or one for all. Default "dot".
+ * @property {"mm" | "in" | "px"} [units] For offsets. Default "mm".
+ * @property {number} [dpi] Canvas pixels (CSS) per inch. Default 96.
+ * @property {number} [lpi] Default screen ruling. Default 13, Riso Room's on-screen size.
+ * @property {number} [antialias] MSAA samples for the drums. Default 4.
+ */
+
+/**
+ * Makes a press. In global mode, leave out `p`.
+ * @param {any} p The p5 instance, with a WEBGL canvas.
+ * @param {PressOptions} [options]
+ */
+export function createPress(p, options) {
+  if (!isP5(p)) {
+    options = p;
+    p = /** @type {any} */ (globalThis).p5?.instance;
+    if (!isP5(p))
+      throw new Error("riso: createPress needs the p5 instance (or a running global-mode sketch)");
+  }
+  if (!options || !Array.isArray(options.inks)) throw new Error("riso: createPress needs { inks: [...] }");
+  if (!p._renderer?.isP3D) {
+    throw new Error("riso: the press prints onto a WEBGL canvas: createCanvas(w, h, WEBGL)");
+  }
+  return new Press(p, options);
+}
+
+/** @param {any} p */
+function isP5(p) {
+  return !!p && typeof p.createFramebuffer === "function" && typeof p.buildFilterShader === "function";
+}
+
+/** @param {string | number[]} paper */
+function paperRGB(paper) {
+  if (Array.isArray(paper)) return paper;
+  const rgb = PAPERS[/** @type {keyof typeof PAPERS} */ (paper)];
+  if (!rgb) throw new Error(`riso: unknown paper "${paper}". Papers: ${Object.keys(PAPERS).join(", ")}`);
+  return rgb;
+}
+
+export class Press {
+  /**
+   * @param {any} p
+   * @param {PressOptions} options
+   */
+  constructor(p, options) {
+    const n = options.inks.length;
+    if (n < 1 || n > MAX_DRUMS) throw new Error(`riso: 1 to ${MAX_DRUMS} inks, got ${n}`);
+    const screens = /** @type {ScreenType[]} */ (
+      Array.isArray(options.screens) ? options.screens : options.inks.map(() => options.screens ?? "dot")
+    );
+    if (screens.length !== n) throw new Error("riso: one screen per ink");
+    const units = options.units ?? "mm";
+    if (!UNITS.includes(units)) throw new Error(`riso: units must be one of ${UNITS.join(", ")}`);
+
+    this.p = p;
+    this.units = units;
+    this.dpi = options.dpi ?? 96;
+    /** @type {ScreenType[]} */
+    this.screens = screens;
+    this.paper = options.paper ?? "natural";
+    this.order = options.inks.map((_, i) => i);
+    /** Set to a number of seconds to drive time yourself (e.g. when recording). */
+    this.time = /** @type {number | null} */ (null);
+    /** @type {{ show: ViewShow }} */
+    this.view = { show: "print" };
+
+    const mmToUnits = { mm: 1, in: 1 / 25.4, px: 96 / 25.4 }[units];
+    /** @type {Drum[]} */
+    this.drums = options.inks.map(
+      (ink, i) =>
+        new Drum(this, i, ink, {
+          antialias: options.antialias ?? 4,
+          lpi: options.lpi ?? 13,
+          angle: ANGLES[i],
+          offset: OFFSETS_MM[i].map((v) => v * mmToUnits),
+          rotation: ROTATIONS[i],
+        }),
+    );
+
+    /** @type {import("./print/printer.js").PrintState} */
+    this.state = {
+      drums: this.drums.map((d) => d.uniforms),
+      P: [],
+      yn: 1.6,
+      spread: 0.05,
+      page: [1, 1],
+      origin: [0, 0],
+    };
+    this.printer = createPrinter(p, { drums: n, screens }, this.state);
+    this.cache = p.createFramebuffer({ antialias: false, depth: false });
+    this.lastKey = "";
+    this.primariesKey = "";
+    /** Number of times the print shader actually ran (for tests and the perf meter). */
+    this.renders = 0;
+  }
+
+  /**
+   * A drum, by index or by ink name.
+   * @param {number | string} which
+   */
+  drum(which) {
+    if (typeof which === "number") {
+      const d = this.drums[which];
+      if (!d) throw new Error(`riso: no drum ${which}; this press has ${this.drums.length}`);
+      return d;
+    }
+    const d = this.drums.find((x) => x.inkName === which);
+    if (!d) throw new Error(`riso: no drum with ink "${which}"`);
+    return d;
+  }
+
+  /** Clears every drum to no ink. */
+  clear() {
+    for (const d of this.drums) d.draw(() => {});
+  }
+
+  /** Device pixels per unit of `units`. */
+  pxPerUnit() {
+    const pd = this.p.pixelDensity();
+    if (this.units === "px") return pd;
+    return (this.units === "mm" ? this.dpi / 25.4 : this.dpi) * pd;
+  }
+
+  /** The press's clock, in seconds. */
+  now() {
+    return this.time ?? this.p.millis() / 1000;
+  }
+
+  /** Recomputes the overlap colors when inks, density, order or paper change. */
+  updateColors() {
+    const inks = this.drums.map((d) => /** @type {import("./color/types.js").Ink} */ (d.ink));
+    const density = this.drums.map((d) => d.density);
+    const paper = paperRGB(this.paper);
+    const key = JSON.stringify([this.drums.map((d) => d.inkName ?? d.ink), density, this.order, paper]);
+    if (key === this.primariesKey) return;
+    this.primariesKey = key;
+    const prim = neugebauerPrimaries({ inks, density, order: this.order, paper });
+    this.state.P = Array.from({ length: prim.length / 3 }, (_, m) => [
+      prim[3 * m],
+      prim[3 * m + 1],
+      prim[3 * m + 2],
+    ]);
+  }
+
+  /**
+   * Prints onto the canvas, or into a p5.Framebuffer.
+   * Skips the print shader when nothing changed since the last print.
+   * @param {any} [target]
+   */
+  print(target) {
+    const p = this.p;
+    const k = this.pxPerUnit();
+    const pd = p.pixelDensity();
+    this.state.page = [p.width * pd, p.height * pd];
+    const show = this.view.show;
+    for (const d of this.drums) d.updateUniforms(k, pd);
+    if (show === "print") {
+      this.updateColors();
+    } else {
+      this.masterView(this.drum(/** @type {number | string} */ (show)).index);
+    }
+    const key = JSON.stringify([
+      this.state.page,
+      this.state.P,
+      this.drums.map((d) => [
+        d.version,
+        d.uniforms.offset,
+        d.uniforms.rotation,
+        d.uniforms.angle,
+        d.uniforms.cell,
+        d.uniforms.visible,
+        d.uniforms.invert,
+      ]),
+    ]);
+    if (key !== this.lastKey) {
+      this.lastKey = key;
+      this.printer.draw(this.cache);
+      this.renders++;
+    }
+    if (show !== "print") this.primariesKey = "";
+    const blit = () => {
+      p.push();
+      p.clear();
+      p.resetMatrix();
+      p.imageMode(p.CENTER);
+      p.image(this.cache, 0, 0, p.width, p.height);
+      p.pop();
+    };
+    if (target) {
+      target.begin();
+      blit();
+      target.end();
+    } else {
+      blit();
+    }
+  }
+
+  /**
+   * Overlap colors that show one drum's screened master as black on white.
+   * @param {number} i
+   */
+  masterView(i) {
+    this.state.P = Array.from({ length: 1 << this.drums.length }, (_, m) =>
+      m & (1 << i) ? [0, 0, 0] : [1, 1, 1],
+    );
+    this.primariesKey = "";
+  }
+
+  /** Frees the drums and the print cache. */
+  remove() {
+    for (const d of this.drums) d.framebuffer.remove();
+    this.cache.remove();
+  }
+}
+
+export class Drum {
+  /**
+   * @param {Press} press
+   * @param {number} index
+   * @param {InkSpec} ink
+   * @param {{antialias: number, lpi: number, angle: number, offset: number[], rotation: number}} init
+   */
+  constructor(press, index, ink, init) {
+    this.press = press;
+    this.index = index;
+    /** @type {import("./color/types.js").Ink} */
+    this._ink = getInk(ink);
+    /** @type {string | undefined} */
+    this.inkName = typeof ink === "string" ? ink : undefined;
+    /** Ink film thickness, 1 = normal. */
+    this.density = 1;
+    /** Misregistration [x, y], in the press's units. */
+    this.offset = init.offset;
+    /** Misregistration rotation, in degrees. */
+    this.rotation = init.rotation;
+    /** Screen angle (degrees) and ruling (lines per inch). */
+    this.screen = { angle: init.angle, lpi: init.lpi };
+    this.visible = true;
+    /** Print the drum as its negative. */
+    this.invert = false;
+    this.framebuffer = press.p.createFramebuffer({ antialias: init.antialias, depth: false });
+    /** Bumped whenever the drum's content changes. */
+    this.version = 0;
+    /** @type {import("./print/printer.js").DrumState} */
+    this.uniforms = {
+      framebuffer: this.framebuffer,
+      offset: [0, 0],
+      rotation: 0,
+      angle: 0,
+      cell: 1,
+      visible: 1,
+      invert: 0,
+    };
+    this.draw(() => {});
+  }
+
+  /**
+   * The drum's ink. Can change while the sketch runs.
+   * @returns {import("./color/types.js").Ink}
+   */
+  get ink() {
+    return this._ink;
+  }
+
+  /** @param {InkSpec} v */
+  set ink(v) {
+    this._ink = getInk(v);
+    this.inkName = typeof v === "string" ? v : undefined;
+  }
+
+  /**
+   * Clears the drum to no ink (unless `clear: false`), then draws `fn` into it. White = full ink.
+   * @param {() => void} fn
+   * @param {{clear?: boolean}} [options]
+   */
+  draw(fn, options) {
+    const p = this.press.p;
+    this.framebuffer.begin();
+    p.push();
+    if (options?.clear !== false) p.background(0);
+    try {
+      fn();
+    } finally {
+      p.pop();
+      this.framebuffer.end();
+      this.version++;
+    }
+  }
+
+  /** Starts drawing into the drum, like p5.Framebuffer.begin(). Doesn't clear. */
+  begin() {
+    this.framebuffer.begin();
+  }
+
+  /** Ends drawing into the drum. */
+  end() {
+    this.framebuffer.end();
+    this.version++;
+  }
+
+  /** Marks the drum changed, after drawing into `drum.framebuffer` directly. */
+  touch() {
+    this.version++;
+  }
+
+  /**
+   * Converts the live properties into shader units.
+   * @param {number} k Device pixels per unit.
+   * @param {number} pd Pixel density.
+   */
+  updateUniforms(k, pd) {
+    const u = this.uniforms;
+    const rad = Math.PI / 180;
+    u.offset = [this.offset[0] * k, this.offset[1] * k];
+    u.rotation = this.rotation * rad;
+    u.angle = this.screen.angle * rad;
+    u.cell = (this.press.dpi * pd) / this.screen.lpi;
+    u.visible = this.visible ? 1 : 0;
+    u.invert = this.invert ? 1 : 0;
+  }
+}

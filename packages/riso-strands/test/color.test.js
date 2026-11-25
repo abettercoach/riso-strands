@@ -93,5 +93,6 @@ test("bad input fails loudly", () => {
   assert.throws(() => neugebauerPrimaries({ inks: [] }), /1 to 6 drums/);
   assert.throws(() => neugebauerPrimaries({ inks: Array(7).fill("blue") }), /1 to 6 drums/);
   assert.throws(() => neugebauerPrimaries({ inks: ["blue", "red"], order: [0, 0] }), /order/);
-  assert.throws(() => neugebauerPrimaries({ inks: ["nope"] }), /unknown ink "nope"/);
+  assert.throws(() => neugebauerPrimaries({ inks: ["nope"] }), /unknown ink "nope"\.$/);
+  assert.throws(() => neugebauerPrimaries({ inks: ["fluorescentPnk"] }), /Did you mean "fluorescentPink"\?/);
 });
