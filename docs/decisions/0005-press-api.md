@@ -112,7 +112,7 @@ sketch draws a shape once and the press splits it across the drums.
 ```js
 const plum = press.swatch({ fluorescentPink: 0.8, blue: 0.5 });   // keys: ink names or drum indices
 const sky = press.swatch({ blue: 0.3 });
-const title = press.swatch({ yellow: 1 }, { knockout: true, spread: 0.3 });
+const title = press.swatch({ yellow: 1 }, { knockout: true, overlap: 0.3 });
 
 p.draw = () => {
   press.clear();
@@ -129,9 +129,9 @@ p.draw = () => {
   under the shape mix with it, as riso inks do.
 - **Knockout** (`knockout: true`): the shape also clears every drum the swatch doesn't name, so
   it prints on bare paper. With misregistration, gaps and overlaps appear at the edges as on a
-  real press. `spread` (in `units`) shrinks the hole so the inks overlap a little and hide the
-  paper gap (prepress "trapping"; named `spread` because `trap` means ink-on-ink transfer in the
-  color model).
+  real press. `overlap` (in `units`) shrinks the hole (a "choke" in prepress) so the inks overlap a
+  little and hide the paper gap. Not `trap`: in the color model that is ink trapping, how well ink
+  takes on ink. Not `spread`: in the shader that is dot gain.
 - Cost: one mask render and one small pass per drum. Drum-first and swatch-first drawing mix
   freely; a swatch is a shortcut that writes into drums.
 
@@ -155,7 +155,7 @@ riso.ink({ name: "Measured", solid: [...36], paper: [...36] })  // from spectra
 5. **Boil:** on by default at 12 pulls per second; `press.boil = { rate: 0 }` freezes it.
 6. **Live inks:** `drum.ink` can change while the sketch runs.
 7. **Swatches** (the owner's addition): draw once onto several drums, overprint by default,
-   knockout with `spread` as an option.
+   knockout with `overlap` as an option.
 
 ## Consequences
 - The shader generator (#25) compiles from the build options and reads live properties as
