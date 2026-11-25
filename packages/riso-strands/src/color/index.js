@@ -1,5 +1,4 @@
-// The color model: ink spectra → overlap colors. Internal for now; what the public API exposes is
-// decided in the press API proposal (#26).
+// The color model: ink spectra → overlap colors. Internal; the press exposes what users need.
 export { CIE, INKS } from "./data.js";
 export { deltaE2000, spectrumToLab, white, xyzToLab } from "./lab.js";
 export {

@@ -1,0 +1,7 @@
+# Generated files: collapsed in GitHub diffs and left out of line counts.
+packages/riso-strands/src/color/data.js linguist-generated=true
+packages/riso-strands/test/fixtures/** linguist-generated=true
+tools/color-data/uv.lock linguist-generated=true
+pnpm-lock.yaml linguist-generated=true
+# Copied source data (provenance), not code to review.
+tools/color-data/source/** linguist-vendored=true

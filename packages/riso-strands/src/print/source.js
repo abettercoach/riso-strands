@@ -2,11 +2,12 @@
 //
 // The source is a string because the drum count and screen types are compiled in, and p5.strands
 // accepts a string as well as a function. It runs in instance mode, so every strands name has the
-// `p.` prefix, and it sees only the `p` and `state` passed in as scope (spike 01).
+// `p.` prefix, and it sees only the `p` and `state` passed in as scope: p5.strands rebuilds it
+// from source, so it can't see surrounding variables.
 //
 // Per pixel and per drum: misregistration → coverage from the drum → dot gain → screen.
 // Then the 2^N overlap colors are mixed with Demichel weights in Yule–Nielsen space, and encoded to
-// sRGB. Texture effects come in a later step (#25).
+// sRGB.
 
 /** Screen types; a drum's type is compiled into the shader. */
 export const SCREENS = /** @type {const} */ (["dot", "line", "solid"]);

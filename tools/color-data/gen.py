@@ -257,7 +257,21 @@ if __name__ == "__main__":
     (LIB / "src" / "color" / "data.js").write_text(data_js())
     (LIB / "test" / "fixtures").mkdir(parents=True, exist_ok=True)
     fx = fixtures()
-    (LIB / "test" / "fixtures" / "color.json").write_text(json.dumps(fx, indent=1) + "\n")
+    # One line per entry, so a regenerated file diffs by case, not by number.
+    lines = ["{"]
+    items = list(fx.items())
+    for k, (key, val) in enumerate(items):
+        end = "," if k < len(items) - 1 else ""
+        if isinstance(val, list):
+            rows = [json.dumps(v, separators=(",", ":")) for v in val]
+            lines.append(f" {json.dumps(key)}: [\n  " + ",\n  ".join(rows) + f"\n ]{end}")
+        elif isinstance(val, dict):
+            rows = [f"{json.dumps(n)}: {json.dumps(v, separators=(',', ':'))}" for n, v in val.items()]
+            lines.append(f" {json.dumps(key)}: {{\n  " + ",\n  ".join(rows) + f"\n }}{end}")
+        else:
+            lines.append(f" {json.dumps(key)}: {json.dumps(val)}{end}")
+    lines.append("}")
+    (LIB / "test" / "fixtures" / "color.json").write_text("\n".join(lines) + "\n")
     print(f"inks: {len(INKS)} ({sum(i['measured'] for i in INKS.values())} measured)")
     print(f"overprints: mean dE2000 {fx['overprintMeanDE2000']:.2f} (HANDOFF: 5.8)")
     for r in fx["overprints"]:
