@@ -4,6 +4,7 @@
 import { getInk, MAX_DRUMS, neugebauerPrimaries } from "./color/model.js";
 import { createPrinter } from "./print/printer.js";
 import { SCREENS } from "./print/source.js";
+import { Swatch } from "./swatch.js";
 
 /** Paper colors (sRGB), as in Riso Room. */
 export const PAPERS = {
@@ -149,6 +150,15 @@ export class Press {
     const d = this.drums.find((x) => x.inkName === which);
     if (!d) throw new Error(`riso: no drum with ink "${which}"`);
     return d;
+  }
+
+  /**
+   * A swatch: a color made of drum amounts, drawn once onto several drums.
+   * @param {Record<string, number>} amounts Ink names or drum indices → 0–1.
+   * @param {import("./swatch.js").SwatchOptions} [options]
+   */
+  swatch(amounts, options) {
+    return new Swatch(this, amounts, options);
   }
 
   /** Clears every drum to no ink. */
