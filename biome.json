@@ -1,8 +1,28 @@
 {
-  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
-  "files": {
-    "includes": ["packages/**", "examples/**", "*.json", "!**/dist", "!**/node_modules"]
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
   },
-  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 110 },
-  "linter": { "rules": { "preset": "recommended" } }
+  "files": {
+    "includes": [
+      "packages/**",
+      "examples/**",
+      "*.json",
+      "!**/dist",
+      "!**/node_modules",
+      "!packages/riso-strands/src/color/data.js",
+      "!packages/riso-strands/test/fixtures"
+    ]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 110
+  },
+  "linter": {
+    "rules": {
+      "preset": "recommended"
+    }
+  }
 }

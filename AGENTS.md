@@ -68,6 +68,7 @@ Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`
 | `just dev` | Rebuild on change; examples at http://localhost:8000/examples/ |
 | `just check` | Lint + typecheck + all tests. **Run before calling anything done.** |
 | `just test` / `just lint` / `just typecheck` | The parts of `check` |
+| `just fixtures` | Regenerate the ink table and color-model fixtures from the Python reference (uv) |
 | `just fmt` | Fix formatting |
 | `just bench` | Serve the speed spikes for this machine's GPU (not in CI) |
 | `just labels` | Create or update the GitHub labels |
@@ -79,6 +80,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 |---|---|
 | `packages/riso-strands/` | The library: `src/` (never imports p5; adds no p5 prototype methods), `test/` (unit), `test/browser/` (Playwright) |
 | `examples/` | Example sketches, served by `just dev` |
+| `tools/color-data/` | Python reference for the color model (uv, colour-science 0.4.7): writes `src/color/data.js` and the test fixtures |
 | `reference/riso-handoff/` | The prototype handoff bundle: HANDOFF.md, Riso Room, the prototype shader, color-data scripts, exploratory tests. **Read-only.** |
 | `spikes/` | One folder per M0 spike, each with a README (what it tried, what it showed) |
 | `docs/notes/` | Working notes, not decisions (e.g. `engines-and-options.md`) |
