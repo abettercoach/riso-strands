@@ -88,6 +88,7 @@ the shader, so set them once):
 | `drum.rotation` | live | Misregistration rotation in degrees |
 | `drum.screen.angle`, `drum.screen.size` | live | Screen angle (degrees) and ruling in lpi (lines per inch, as on the machine) |
 | `drum.visible` | live | Show or hide the drum |
+| `drum.invert` | live | Print the drum as its negative: ink where nothing is drawn, paper where something is. Flips the grayscale before screening (30% becomes 70%), only inside the sheet. Applied at print time, after all drawing; exported masters include it |
 
 ### Boil (#15)
 Boil is how the print changes from pull to pull: grain, pinholes, streaks, drift, mottling.
@@ -123,17 +124,45 @@ p.draw = () => {
 };
 ```
 - `swatch.draw(fn)` renders `fn` once into a shared mask framebuffer (white = the shape; grays and
-  antialiased edges count as partial), then writes it into each drum the swatch names:
-  `drum = mix(drum, amount, mask)`. Later shapes cover earlier ones on those drums.
-- **Overprint (default):** drums the swatch doesn't name are left alone, so translucent inks
-  under the shape mix with it, as riso inks do.
-- **Knockout** (`knockout: true`): the shape also clears every drum the swatch doesn't name, so
-  it prints on bare paper. With misregistration, gaps and overlaps appear at the edges as on a
-  real press. `overlap` (in `units`) shrinks the hole (a "choke" in prepress) so the inks overlap a
-  little and hide the paper gap. Not `trap`: in the color model that is ink trapping, how well ink
-  takes on ink. Not `spread`: in the shader that is dot gain.
+  antialiased edges count as partial), then writes it into the drums.
+- Two independent choices:
+  - **`mode`** decides what happens on the drums the swatch **names**:
+    - `"cover"` (default): sets the drum to the amount under the shape, `mix(drum, amount, mask)`.
+      Later shapes cover earlier ones.
+    - `"add"`: only adds ink, `max(drum, amount × mask)`; never lightens.
+    - `"invert"`: flips the ink under the shape, `mix(drum, 1 − drum, amount × mask)`.
+      Overlapping shapes cancel, like XOR.
+  - **Overprint or knockout** decides what happens on the drums it **doesn't name**:
+    - Overprint (default): left alone, so translucent inks under the shape mix with it, as riso
+      inks do.
+    - Knockout (`knockout: true`): cleared under the shape, so the swatch prints on bare paper.
+      With misregistration, gaps and overlaps appear at the edges as on a real press.
+
+| | Overprint | Knockout |
+|---|---|---|
+| `cover` | Sets the amount; other inks show through and mix | A clean color on bare paper |
+| `add` | Builds ink up; other inks mix in | Builds up only its own inks; others cut out |
+| `invert` | XOR on its own drums; others stay | XOR in its own inks, on paper |
+
+- Rules:
+  1. **An amount of 0 is a targeted knockout.** `swatch({ blue: 0.6, yellow: 0 })` clears yellow
+     and leaves other drums alone. `knockout: true` means every drum not named is 0.
+  2. **`overlap`** (in `units`) applies wherever the shape removes ink: knocked-out drums and
+     drums set to 0. It shrinks the hole (a "choke" in prepress) so the inks overlap a little and
+     hide the paper gap. Not `trap`: in the color model that is ink trapping, how well ink takes on
+     ink. Not `spread`: in the shader that is dot gain.
+  3. **Order:** drum and swatch drawing apply in the order the code runs, like layers.
+     `drum.invert` applies last, at print time.
 - Cost: one mask render and one small pass per drum. Drum-first and swatch-first drawing mix
   freely; a swatch is a shortcut that writes into drums.
+
+### Ink names
+Inks are named with strings, as p5's constants are (`p.WEBGL` is `"webgl"`): they read well and
+survive JSON. The ink table is generated, so the library also ships a type listing all ink names:
+editors autocomplete them and underline typos, even in plain JS. An unknown name throws with the
+nearest match (`riso: unknown ink "fluorescentPnk". Did you mean "fluorescentPink"?`). Ink objects
+work too: `inks: [riso.inks.fluorescentPink, riso.inks.blue]`. Screen types the same way
+(`"dot"`, or `riso.DOT`).
 
 ### Custom inks
 ```js
@@ -156,6 +185,10 @@ riso.ink({ name: "Measured", solid: [...36], paper: [...36] })  // from spectra
 6. **Live inks:** `drum.ink` can change while the sketch runs.
 7. **Swatches** (the owner's addition): draw once onto several drums, overprint by default,
    knockout with `overlap` as an option.
+8. **Modes:** `cover` (default), `add`, `invert` per swatch, independent of knockout; plus
+   `drum.invert` for the whole drum. The three rules above.
+9. **Ink names:** strings, with generated name types, "did you mean" errors, and ink objects
+   accepted too.
 
 ## Consequences
 - The shader generator (#25) compiles from the build options and reads live properties as
