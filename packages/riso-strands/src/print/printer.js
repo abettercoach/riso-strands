@@ -1,8 +1,6 @@
-// Builds the print shader for one configuration and draws it straight onto the canvas or a
-// framebuffer with a plane, not with filter() (ADR-0003, spike 05: filter() costs ~21 ms a frame
-// on an iPhone 15).
-//
-// Internal: the press (#26) owns a printer and fills `state` from its live properties.
+// Builds the print shader for one configuration and draws it onto the canvas or a framebuffer.
+// It draws a plane rather than calling filter(), which copies the canvas twice (ADR-0003).
+// The press owns a printer and fills `state` from its live properties.
 
 import { printSource } from "./source.js";
 
