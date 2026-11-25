@@ -72,7 +72,9 @@ line measures screens, not paper), phone apps, scanners.
 - Do you have printed swatch books, color charts or overprint charts (yours or other studios')?
   May I measure them with a spectrophotometer (non-destructive, a few minutes)?
 - Do you own a spectrophotometer?
-- May I publish measurements of prints made at your studio (credited)?
+- Is it okay to credit the studio by name in an open dataset? (Measurements of prints you made are
+  facts and yours to publish; only collection items, like a studio's or archive's chart, need
+  permission to measure.)
 
 ## Cheapest first: three phases
 **Phase 0: measure what's already printed (no printing cost).**
@@ -116,7 +118,7 @@ line measures screens, not paper), phone apps, scanners.
 
 ## Open questions (owner)
 1. **Instrument:** buy a Nix Spectro 2, borrow or rent an i1Pro 3, or ask the studios first?
-2. **When:** does this replace the Exploriso permission request in #8, or run in parallel?
-   (Asking Exploriso costs one email.)
+2. ~~When~~ **Decided (2026-11-24):** we measure our own; development uses the Exploriso data
+   until then, and it doesn't ship publicly (#8, now M4). Asking Exploriso is still one email.
 3. **License for our measurements** once published (for example CC BY 4.0).
 4. **Which inks first:** the 4–7 at IDM, or the studio with the most inks?
