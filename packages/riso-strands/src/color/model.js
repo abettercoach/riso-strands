@@ -19,14 +19,44 @@ export const BANDS = 36;
 
 /**
  * Looks an ink up by id, or passes an ink object through.
- * @param {string | import("./types.js").Ink} ink
+ * @param {import("./data.js").InkName | string | import("./types.js").Ink} ink
  * @returns {import("./types.js").Ink}
  */
 export function getInk(ink) {
   if (typeof ink !== "string") return ink;
-  const found = INKS[ink];
-  if (!found) throw new Error(`riso: unknown ink "${ink}"`);
+  const found = INKS[/** @type {import("./data.js").InkName} */ (ink)];
+  if (!found) {
+    const near = closest(ink, Object.keys(INKS));
+    throw new Error(`riso: unknown ink "${ink}".${near ? ` Did you mean "${near}"?` : ""}`);
+  }
   return found;
+}
+
+/**
+ * The name nearest to `word` by edit distance, if it's close enough to be a likely typo.
+ * @param {string} word
+ * @param {string[]} names
+ */
+export function closest(word, names) {
+  const w = word.toLowerCase();
+  let best = "";
+  let bestD = Infinity;
+  for (const name of names) {
+    const n = name.toLowerCase();
+    let prev = Array.from({ length: n.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= w.length; i++) {
+      const row = [i];
+      for (let j = 1; j <= n.length; j++) {
+        row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (w[i - 1] === n[j - 1] ? 0 : 1));
+      }
+      prev = row;
+    }
+    if (prev[n.length] < bestD) {
+      bestD = prev[n.length];
+      best = name;
+    }
+  }
+  return bestD <= Math.max(2, Math.floor(w.length / 3)) ? best : "";
 }
 
 /**

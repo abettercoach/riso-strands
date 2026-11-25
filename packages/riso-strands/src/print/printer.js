@@ -12,6 +12,7 @@ import { printSource } from "./source.js";
  * @property {number} angle Screen angle.
  * @property {number} cell Screen cell size.
  * @property {number} visible 1 or 0.
+ * @property {number} invert 1 or 0.
  */
 
 /**
@@ -40,6 +41,8 @@ export function createPrinter(p, config, state) {
   function draw(target) {
     const w = target ? target.width : p.width;
     const h = target ? target.height : p.height;
+    // The shader works in device pixels.
+    const pd = target ? target.density : p.pixelDensity();
     if (target) target.begin();
     p.push();
     p.clear();
@@ -48,8 +51,8 @@ export function createPrinter(p, config, state) {
     p.shader(shader);
     // A filter shader expects these; ours reads only the drums.
     shader.setUniform("tex0", state.drums[0].framebuffer);
-    shader.setUniform("canvasSize", [w, h]);
-    shader.setUniform("texelSize", [1 / w, 1 / h]);
+    shader.setUniform("canvasSize", [w * pd, h * pd]);
+    shader.setUniform("texelSize", [1 / (w * pd), 1 / (h * pd)]);
     p.plane(w, h);
     p.pop();
     if (target) target.end();

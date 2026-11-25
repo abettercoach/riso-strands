@@ -55,7 +55,15 @@ async function render(page, opts) {
                 if (m & (1 << k)) p.rect(-W / 2 + (m % 4) * C, -H / 2 + Math.floor(m / 4) * C, C, C);
               }
               fb.end();
-              return { framebuffer: fb, offset: o.offsets[k], rotation: 0, angle: 0.3, cell: 6, visible: 1 };
+              return {
+                framebuffer: fb,
+                offset: o.offsets[k],
+                rotation: 0,
+                angle: 0.3,
+                cell: 6,
+                visible: 1,
+                invert: 0,
+              };
             });
             const state = { drums, P, yn: 1.6, spread: 0, page: [W, H], origin: [0, 0] };
             const printer = T.createPrinter(p, { drums: 3, screens: o.screens }, state);

@@ -248,7 +248,12 @@ def data_js():
 /** @type {{{{W: number[][], M: number[][], paper: number[]}}}} */
 export const CIE = {json.dumps(data, separators=(",", ":"))};
 
-/** @type {{Record<string, import("./types.js").Ink>}} */
+/**
+ * Every ink in the table, by name.
+ * @typedef {{{" | ".join(json.dumps(k) for k in INKS)}}} InkName
+ */
+
+/** @type {{Record<InkName, import("./types.js").Ink>}} */
 export const INKS = {json.dumps(INKS, separators=(",", ":"), ensure_ascii=False)};
 """
 
