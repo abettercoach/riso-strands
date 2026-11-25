@@ -39,6 +39,10 @@ lint:
 typecheck:
     cd {{lib}} && pnpm exec tsc -p tsconfig.json --noEmit
 
+# Regenerate the ink table and the color-model fixtures from the Python reference
+fixtures:
+    cd tools/color-data && uv run --frozen python gen.py
+
 # Fix formatting and safe lint issues
 fmt:
     pnpm exec biome check --write .
