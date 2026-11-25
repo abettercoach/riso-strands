@@ -1,6 +1,6 @@
 # ADR-0005: The press API
 
-- **Status:** Proposed
+- **Status:** Accepted, 2026-11-25
 - **Deciders:** Owner
 - **Issue:** #26 (with #15, boil controls). Builds on ADR-0003 (drums and the print pass) and
   ADR-0004 (one global, `riso`).
