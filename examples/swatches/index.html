@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>riso.strands: swatches</title>
+  <script src="../../node_modules/p5/lib/p5.min.js"></script>
+  <script src="../../packages/riso-strands/dist/riso-strands.js"></script>
+  <style>body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; }</style>
+</head>
+<body>
+<script>
+  // Swatch-first drawing: each shape is drawn once and lands on several drums.
+  // Left: plum circles overprint the sky. Right: a yellow star knocks out the others, with a
+  // little overlap so misregistration doesn't open paper gaps. Bottom: invert-mode circles XOR.
+  new p5((p) => {
+    let press, sky, plum, star, xor;
+
+    p.setup = () => {
+      p.createCanvas(600, 400, p.WEBGL);
+      press = riso.createPress(p, { inks: ["fluorescentPink", "blue", "yellow"] });
+      sky = press.swatch({ blue: 0.3 });
+      plum = press.swatch({ fluorescentPink: 0.8, blue: 0.5 });
+      star = press.swatch({ yellow: 1 }, { knockout: true, overlap: 0.2 });
+      xor = press.swatch({ fluorescentPink: 1 }, { mode: "invert" });
+    };
+
+    const starShape = (x, y, r) => {
+      p.beginShape();
+      for (let i = 0; i < 10; i++) {
+        const a = (i * Math.PI) / 5 - Math.PI / 2;
+        const k = i % 2 ? r * 0.45 : r;
+        p.vertex(x + Math.cos(a) * k, y + Math.sin(a) * k);
+      }
+      p.endShape(p.CLOSE);
+    };
+
+    p.draw = () => {
+      const t = p.millis() / 1000;
+      press.clear();
+      sky.draw(() => p.rect(-300, -200, 600, 260));
+      plum.amounts.blue = 0.5 + 0.4 * Math.sin(t);
+      plum.draw(() => {
+        p.circle(-170, -70, 150);
+        p.circle(-80, -40, 110);
+      });
+      star.draw(() => starShape(140, -70, 110));
+      xor.draw(() => p.circle(-60 + Math.sin(t) * 60, 130, 120));
+      xor.draw(() => p.circle(60, 130, 120));
+      press.print();
+    };
+  });
+</script>
+</body>
+</html>
