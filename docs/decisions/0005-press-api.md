@@ -156,6 +156,30 @@ p.draw = () => {
 - Cost: one mask render and one small pass per drum. Drum-first and swatch-first drawing mix
   freely; a swatch is a shortcut that writes into drums.
 
+### Page, time, redraws, views
+- **Page:** `page: "A5"` (or `[w, h]` in `units`) makes the print a physical sheet that the canvas
+  shows, with `press.view.zoom` and `press.view.pan`. Optional: by default the page is the canvas.
+- **Time:** `press.time` (seconds) drives boil. By default it follows the real clock; a sketch
+  that records frame by frame sets it, e.g. `press.time = frameCount / 30`, so every frame gets
+  the right pulls and recordings and exports repeat exactly.
+- **Redraws:** `drum.draw()`, `begin()` / `end()`, swatches and `drum.image()` mark a drum
+  changed. Drawing into `drum.framebuffer` directly needs `drum.touch()`. If nothing changed and
+  nothing boils, `press.print()` reuses the last print.
+- **Registration jitter:** `press.boil = { registration: 0.3 }` moves each drum randomly by up
+  to 0.3 mm per pull, on top of `drum.offset`. On and small by default.
+- **What's shown:** `press.view.show = "print"` (default), a drum (`0` or `"blue"`) as its
+  grayscale master, or `"masters"` for all of them side by side.
+
+### Reserved for later (names only)
+- `drum.image(img, x, y, w, h)`: an image straight onto a drum.
+- `press.separate(img)`: split a color image into the press's inks (M3).
+- `press.sample(x, y)`: coverage per drum and the printed color under a point, for interactive
+  pages.
+- Export extras: registration and crop marks, PDF masters, print size in mm.
+- `paper: { color, tooth }`: paper texture strength as well as color.
+- Several presses on one canvas need no new API (`press.print(framebuffer)`); an example will
+  show it.
+
 ### Ink names
 Inks are named with strings, as p5's constants are (`p.WEBGL` is `"webgl"`): they read well and
 survive JSON. The ink table is generated, so the library also ships a type listing all ink names:
@@ -176,7 +200,7 @@ riso.ink({ name: "Measured", solid: [...36], paper: [...36] })  // from spectra
   rendered in tiles (ADR-0003).
 - `press.exportMasters({ dpi: 600 })`: one grayscale PNG per drum, for printing on a real riso.
 
-## Owner answers (2026-11-25, leaning; final when this PR is approved)
+## Owner answers (2026-11-25)
 1. **Names:** `createPress`, `drum`, `print`, `swatch`.
 2. **Coverage:** white = full ink; a cleared drum is blank paper.
 3. **Drawing:** both `drum.draw(fn)` (taught in the docs) and `drum.begin()` / `drum.end()`.
@@ -189,6 +213,8 @@ riso.ink({ name: "Measured", solid: [...36], paper: [...36] })  // from spectra
    `drum.invert` for the whole drum. The three rules above.
 9. **Ink names:** strings, with generated name types, "did you mean" errors, and ink objects
    accepted too.
+10. **Page, time, redraws, registration jitter, views** as above; the reserved names as above.
+11. **Stability:** the API is marked experimental in the docs until M4.
 
 ## Consequences
 - The shader generator (#25) compiles from the build options and reads live properties as
