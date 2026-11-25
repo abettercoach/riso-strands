@@ -15,6 +15,18 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
 - Checks (`just check`, CI): Biome, `tsc`, `node:test` (color model vs Python fixtures), and
   Playwright in Chromium (shader correctness; software GL in CI). Speed is `just bench`, never CI.
 
+## The press API *(ADR-0005)*
+- `riso.createPress(p, options)` makes a press: one drum per ink (up to 6), printing onto a WEBGL
+  canvas. Build options (ink count, screen types, effects, quality) rebuild the shader; live
+  properties (inks, density, offsets, screen angle and lpi, paper, order, invert, boil, time) are
+  uniforms, free to change every frame.
+- The sketch draws into drums (`drum.draw(fn)`, `begin()` / `end()`) or with swatches: a shape
+  drawn once, written into several drums at set amounts, with a mode (`cover`, `add`, `invert`)
+  and overprint or knockout (with `overlap`).
+- `press.print()` skips work when nothing changed and nothing boils. `press.time` drives boil, so
+  recordings repeat. `press.view` shows the print or the masters.
+- Experimental until M4.
+
 ## How a frame works
 1. **The sketch draws into drums.** Each drum (one ink) is a `p5.Framebuffer`, 4× MSAA by
    default. The sketch draws grayscale coverage into it with ordinary p5 calls (white = full ink),
