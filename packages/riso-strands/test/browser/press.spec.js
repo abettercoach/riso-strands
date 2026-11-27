@@ -58,6 +58,7 @@ test("nothing changed, nothing rendered; a change renders again", async ({ page 
   const r = await sketch(
     page,
     `const press = riso.createPress(p, { inks: ["blue"] });
+     press.boil = { rate: 0 };
      press.drum(0).draw(() => p.circle(0, 0, 40));
      press.print(); press.print(); press.print();
      const afterSame = press.renders;
@@ -72,7 +73,7 @@ test("nothing changed, nothing rendered; a change renders again", async ({ page 
 test("invert prints ink where nothing is drawn", async ({ page }) => {
   const r = await sketch(
     page,
-    `const press = riso.createPress(p, { inks: ["black"], screens: "solid" });
+    `const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false });
      press.drum(0).offset = [0, 0];
      press.drum(0).draw(() => { p.noStroke(); p.fill(255); p.rect(-64, -32, 64, 64); });
      press.print();
@@ -84,6 +85,132 @@ test("invert prints ink where nothing is drawn", async ({ page }) => {
   expect(r.before[1]).toBeGreaterThan(200); // paper on the right
   expect(r.after[0]).toBeGreaterThan(200);
   expect(r.after[1]).toBeLessThan(80);
+});
+
+// Red channel of every pixel, after a print.
+const RED =
+  "const red = () => { p.loadPixels(); const v = []; for (let i = 0; i < p.pixels.length; i += 4) v.push(p.pixels[i]); return v; };";
+
+test("effects texture a solid; without them it's flat", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${RED}
+     const spread = (effects) => {
+       const press = riso.createPress(p, { inks: ["blue"], screens: "solid", effects, seed: 3 });
+       press.drum(0).offset = [0, 0];
+       press.drum(0).draw(() => p.background(255));
+       press.print();
+       const v = red();
+       press.remove();
+       return Math.max(...v) - Math.min(...v);
+     };
+     return { on: spread(true), off: spread(false) };`,
+  );
+  expect(r.off).toBe(0);
+  expect(r.on).toBeGreaterThan(10);
+});
+
+test("boil: a new pull per 1/rate seconds of press.time; rate 0 holds", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${RED}
+     const press = riso.createPress(p, { inks: ["blue", "yellow"], seed: 5 });
+     press.drum(0).draw(() => p.background(255));
+     press.drum(1).draw(() => p.circle(0, 0, 50));
+     press.time = 0; press.print(); const a = red();
+     press.time = 0.01; press.print(); const same = press.renders;
+     press.time = 0.1; press.print(); const b = red();
+     press.boil = { rate: 0 }; press.time = 5; press.print();
+     press.time = 9; press.print();
+     return { same, renders: press.renders, changed: a.some((v, i) => v !== b[i]) };`,
+  );
+  expect(r.same).toBe(1); // still the first pull
+  expect(r.changed).toBe(true);
+  expect(r.renders).toBe(3); // the frozen press rendered once and then held
+});
+
+test("the same seed prints the same texture; another seed doesn't", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${RED}
+     const print = (seed) => {
+       const press = riso.createPress(p, { inks: ["blue"], seed });
+       press.time = 0;
+       press.drum(0).draw(() => p.background(255));
+       press.print();
+       const v = red();
+       press.remove();
+       return v;
+     };
+     const a = print(7), b = print(7), c = print(8);
+     return { same: a.every((v, i) => v === b[i]), differ: a.some((v, i) => v !== c[i]) };`,
+  );
+  expect(r).toEqual({ same: true, differ: true });
+});
+
+test("switching an effect off rebuilds the shader without it", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["blue"] });
+     press.print();
+     const before = press.printer.source.includes("fxPinholes");
+     press.effects.pinholes = false; press.print();
+     const after = press.printer.source.includes("fxPinholes");
+     press.effects.streaks = 0.9; press.print();
+     return { before, after, streaks: press.printer.source.includes("fxStreaks") };`,
+  );
+  expect(r).toEqual({ before: true, after: false, streaks: true });
+});
+
+test("the noise texture matches p5's noise(): mean 0.5, SD 0.207, in each channel", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["blue"] });
+     press.print();
+     const fb = press.state.noise;
+     fb.loadPixels();
+     const out = [];
+     for (let c = 0; c < 3; c++) {
+       let m = 0, q = 0, n = 0;
+       for (let i = c; i < fb.pixels.length; i += 4) { const v = fb.pixels[i] / 255; m += v; q += v * v; n++; }
+       m /= n;
+       out.push([m, Math.sqrt(q / n - m * m)]);
+     }
+     return out;`,
+  );
+  for (const [mean, sd] of r) {
+    expect(mean).toBeCloseTo(0.5, 1);
+    expect(sd).toBeGreaterThan(0.19);
+    expect(sd).toBeLessThan(0.225);
+  }
+});
+
+test("static fields are baked unless they boil", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["blue"] });
+     press.time = 0;
+     press.print();
+     const before = { baked: press.printer.source.includes("bake0"), edges: press.printer.source.includes("oEdges") };
+     press.boil = { edges: 1 }; press.print();
+     return { before, after: press.printer.source.includes("oEdges") };`,
+  );
+  expect(r).toEqual({ before: { baked: true, edges: false }, after: true });
+});
+
+test("the grain screen prints a 30% gray as about 30% ink", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${RED}
+     const press = riso.createPress(p, { inks: ["black"], screens: "grain", effects: false, dpi: 240 });
+     press.drum(0).offset = [0, 0];
+     press.drum(0).draw(() => p.background(77));
+     press.print();
+     const v = red();
+     return v.filter((x) => x < 128).length / v.length;`,
+  );
+  expect(r).toBeGreaterThan(0.25);
+  expect(r).toBeLessThan(0.36);
 });
 
 test("view.show displays one drum's master as black on white", async ({ page }) => {

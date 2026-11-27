@@ -1,33 +1,123 @@
 // Generates the print shader's p5.strands source for one build configuration (ADR-0003).
 //
-// The source is a string because the drum count and screen types are compiled in, and p5.strands
-// accepts a string as well as a function. It runs in instance mode, so every strands name has the
-// `p.` prefix, and it sees only the `p` and `state` passed in as scope: p5.strands rebuilds it
-// from source, so it can't see surrounding variables.
+// The source is a string because the drum count, screen types and effects are compiled in, and
+// p5.strands accepts a string as well as a function. It runs in instance mode, so every strands
+// name has the `p.` prefix, and it sees only the `p` and `state` passed in as scope: p5.strands
+// rebuilds it from source, so it can't see surrounding variables.
 //
-// Per pixel and per drum: misregistration → coverage from the drum → dot gain → screen.
-// Then the 2^N overlap colors are mixed with Demichel weights in Yule–Nielsen space, and encoded to
-// sRGB.
+// Per pixel and per drum: misregistration → coverage from the drum → solid detection → dot gain →
+// screen → ink-film effects. Then the 2^N overlap colors are mixed with Demichel weights in
+// Yule–Nielsen space, shaded by the paper, and encoded to sRGB.
+//
+// The texture effects follow Riso Room's shader (reference/riso-handoff/riso-room/src/engine.js)
+// and keep its constants, which work in units of 1/120 inch ("texture units", `tu`). Its noise()
+// calls are too slow to run per pixel on phones, so (spike 05):
+// - fields that stay put are baked once per size with the same noise() calls (bakeSources) and
+//   read at the pixel's own position;
+// - fields that boil are read from a tileable noise texture, moved by an offset each pull.
+
+import { NOISE_TILE } from "./noise.js";
 
 /** Screen types; a drum's type is compiled into the shader. */
-export const SCREENS = /** @type {const} */ (["dot", "line", "solid"]);
+export const SCREENS = /** @type {const} */ (["dot", "grain", "line", "solid"]);
+
+/** Texture effects; the ones a press uses are compiled into the shader. */
+export const EFFECTS = /** @type {const} */ ([
+  "edges",
+  "tooth",
+  "paperTexture",
+  "pinholes",
+  "streaks",
+  "drift",
+  "mottle",
+]);
 
 /**
+ * @typedef {(typeof EFFECTS)[number]} Effect
  * @typedef {object} PrintConfig
  * @property {number} drums 1–6.
  * @property {(typeof SCREENS)[number][]} screens One per drum.
+ * @property {Effect[]} [effects] Default none.
+ * @property {("edges" | "sheet")[]} [boiling] Static fields that boil, so aren't baked. "sheet"
+ *   is the paper's surface (tooth and paper texture).
  */
 
 /** @param {number} x */
 const lit = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(x));
+/** @param {number} x @param {number} y */
+const vec = (x, y) => `[${lit(x)}, ${lit(y)}]`;
+/** A noise field: one channel of the noise texture at noise coordinates `at`. */
+const nz = (/** @type {string} */ at, /** @type {string} */ ch) =>
+  `p.getTexture(noise, (${at}) / ${lit(NOISE_TILE)}).${ch}`;
+/** A per-cell random number in [0, 1). */
+const hash = (/** @type {string} */ at) => `p.fract(p.sin(p.dot(${at}, [12.9898, 78.233])) * 43758.5453)`;
+
+const FINE = "p.noise(pu.x * 0.6, pu.y * 0.6) * 0.5 + p.noise(pu.x * 0.9 + 31.7, pu.y * 0.09 + 12.9) * 0.5";
+
+/**
+ * The fields to bake, as p5 noise() expressions over `pu` (page position in texture units).
+ * @param {PrintConfig} config
+ * @returns {{name: string, bake: string}[]}
+ */
+function bakedFields({ drums, effects = [], boiling = [] }) {
+  const fx = new Set(effects);
+  const out = [];
+  if (!boiling.includes("sheet")) {
+    if (fx.has("tooth") || fx.has("paperTexture")) out.push({ name: "fine", bake: FINE });
+    // Cloudy formation, for shading only.
+    if (fx.has("paperTexture")) {
+      out.push({
+        name: "ph",
+        bake: `p.noise(pu.x * 0.05 + 7.1, pu.y * 0.05 + 43.3) * 0.4 + (${FINE}) * 0.6`,
+      });
+    }
+  }
+  for (let i = 0; i < drums; i++) {
+    if (fx.has("edges") && !boiling.includes("edges")) {
+      out.push({ name: `rag${i}`, bake: `p.noise(pu.x * 0.45 + ${lit(7 * i)}, pu.y * 0.45)` });
+    }
+    if (fx.has("mottle") || fx.has("pinholes")) {
+      out.push({ name: `reach${i}`, bake: `p.noise(pu.x * 0.02 + ${lit(4 * i + 0.5)}, pu.y * 0.02 + 3.7)` });
+    }
+  }
+  return out;
+}
+
+/**
+ * The bake shaders' sources: one per three fields, one field per color channel.
+ * @param {PrintConfig} config
+ */
+export function bakeSources(config) {
+  const fields = bakedFields(config);
+  const out = [];
+  for (let k = 0; k < fields.length; k += 3) {
+    const ch = fields.slice(k, k + 3).map((f) => f.bake);
+    while (ch.length < 3) ch.push("0.0");
+    out.push(`function () {
+  const tu = p.uniformFloat(() => state.tu);
+  const origin = p.uniformVector2(() => state.origin);
+  const shift = p.uniformVector2(() => state.bakeShift);
+  p.filterColor.begin();
+  const px = p.floor(p.filterColor.texCoord * p.filterColor.canvasSize) + 0.5 + origin;
+  const pu = px / tu + shift;
+  p.filterColor.set([${ch.join(", ")}, 1.0]);
+  p.filterColor.end();
+}`);
+  }
+  return out;
+}
 
 /**
  * One drum's coverage, as strands statements that define `a<i>`.
  * @param {number} i
  * @param {(typeof SCREENS)[number]} screen
+ * @param {Set<Effect>} fx
+ * @param {Map<string, string>} baked Baked field name → where to read it.
  */
-function drumSource(i, screen) {
+function drumSource(i, screen, fx, baked) {
   const d = `state.drums[${i}]`;
+  const tu = fx.size > 0 || screen === "grain";
+  const solid = fx.has("mottle") || fx.has("pinholes");
   let s = `
   const off${i} = p.uniformVector2(() => ${d}.offset);
   const rot${i} = p.uniformFloat(() => ${d}.rotation);
@@ -35,7 +125,7 @@ function drumSource(i, screen) {
   const inv${i} = p.uniformFloat(() => ${d}.invert);
   const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
 `;
-  if (screen !== "solid") {
+  if (screen === "dot" || screen === "line") {
     s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);
   const cell${i} = p.uniformFloat(() => ${d}.cell);
 `;
@@ -44,11 +134,33 @@ function drumSource(i, screen) {
   s += `  const q${i} = px - page * 0.5;
   const sp${i} = [p.cos(rot${i}) * q${i}.x - p.sin(rot${i}) * q${i}.y, p.sin(rot${i}) * q${i}.x + p.cos(rot${i}) * q${i}.y] + page * 0.5 - off${i};
   const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, page.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, page.y);
-  const raw${i} = p.getTexture(drum${i}, (sp${i} - origin) / size).r;
+  const uv${i} = (sp${i} - origin) / size;
+  const raw${i} = p.getTexture(drum${i}, uv${i}).r;
   // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
-  v${i} = p.clamp(v${i} + spread * 4.0 * v${i} * (1.0 - v${i}), 0.0, 1.0);
 `;
+  if (tu) s += `  const su${i} = sp${i} / tu;\n`;
+  if (solid) {
+    // Is this inside a big solid? Eight reads around the pixel, at a reach that wanders, so the
+    // edge of the starved area is ragged rather than a straight inset line at print resolution.
+    const tap = (/** @type {string} */ o) => `p.getTexture(drum${i}, uv${i} ${o}).r`;
+    s += `  const reach${i} = (6.0 + 6.0 * ${baked.get(`reach${i}`)}) * tu;
+  const ox${i} = [reach${i}, 0.0] / size;
+  const oy${i} = [0.0, reach${i}] / size;
+  const od${i} = [reach${i} * 0.7071, reach${i} * 0.7071] / size;
+  const oe${i} = [reach${i} * 0.7071, 0.0 - reach${i} * 0.7071] / size;
+  const near${i} = (${["+ ox", "- ox", "+ oy", "- oy", "+ od", "- od", "+ oe", "- oe"].map((o) => tap(o + i)).join(" + ")}) * 0.125;
+  const solid${i} = p.smoothstep(0.72, 0.98, p.min(p.mix(near${i}, 1.0 - near${i}, inv${i}), v${i}));
+`;
+  }
+  s += `  v${i} = p.clamp(v${i} + spread * 4.0 * v${i} * (1.0 - v${i}), 0.0, 1.0);\n`;
+  // Fiber-scale raggedness on every edge.
+  const rag = (/** @type {number} */ k) => (fx.has("edges") ? ` + rag${i} * ${lit(k)}` : "");
+  if (fx.has("edges")) {
+    const n = baked.get(`rag${i}`) ?? nz(`su${i} * 0.45 + oEdges + ${vec(7 * i, 0)}`, "r");
+    s += `  const rag${i} = (${n} - 0.5) * fxEdges;\n`;
+  }
+
   if (screen === "dot") {
     // Amplitude-modulated Euclidean dot: round → checkerboard at 50% → inverted round.
     s += `  const r${i} = [p.cos(ang${i}) * sp${i}.x - p.sin(ang${i}) * sp${i}.y, p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y] / cell${i};
@@ -57,16 +169,51 @@ function drumSource(i, screen) {
   const fb${i} = p.abs(f${i}.y);
   const spot${i} = p.mix(1.0 - (fa${i} * fa${i} + fb${i} * fb${i}), (fa${i} - 1.0) * (fa${i} - 1.0) + (fb${i} - 1.0) * (fb${i} - 1.0) - 1.0, p.step(1.0, fa${i} + fb${i}));
   const aa${i} = 2.5 / cell${i};
-  const a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, spot${i} - (1.0 - 2.0 * v${i})) * p.step(0.004, v${i}), p.step(0.996, v${i}));
+  let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, spot${i} - (1.0 - 2.0 * v${i})${rag(0.2)}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
 `;
   } else if (screen === "line") {
     s += `  const r${i} = (p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y) / cell${i};
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const aa${i} = 2.0 / cell${i};
-  const a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - p.abs(f${i})) * p.step(0.004, v${i}), p.step(0.996, v${i}));
+  let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - p.abs(f${i})${rag(0.12)}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
+`;
+  } else if (screen === "grain") {
+    // FM grain: a blue-noise threshold, one grain per texture unit, like riso's grain screen.
+    s += `  const g${i} = p.mod(p.floor(su${i}) + ${vec(17 * i, 29 * i)}, 64.0);
+  const th${i} = p.getTexture(blue, (g${i} + 0.5) / 64.0).r;
+  let a${i} = p.step(th${i}, v${i} - 0.002${rag(0.03)}) * p.step(0.004, v${i});
 `;
   } else {
-    s += `  const a${i} = v${i};\n`;
+    s += `  let a${i} = v${i};\n`;
+  }
+
+  // The ink film varies; the stencil doesn't. So these multiply the screened coverage, and a
+  // solid stays solid. Roller streaks run along the feed; density drifts slowly across the sheet.
+  if (fx.has("streaks")) {
+    s += `  a${i} = a${i} * p.clamp(1.0 - fxStreaks * p.max(${nz(`su${i} * [0.04, 0.0015] + oStreaks + ${vec(13 * i, 0)}`, "b")} - 0.45, 0.0) * 0.9, 0.0, 1.0);\n`;
+  }
+  if (fx.has("drift")) {
+    s += `  a${i} = a${i} * p.clamp(1.0 - fxDrift * p.max(0.55 - ${nz(`su${i} * 0.003 + oDrift + ${vec(5 * i, 0)}`, "g")}, 0.0) * 0.9, 0.0, 1.0);\n`;
+  }
+  if (fx.has("mottle")) {
+    // Ink starvation: mottled, lighter patches inside big solids.
+    s += `  a${i} = a${i} * (1.0 - fxMottle * solid${i} * p.smoothstep(0.3, 0.8, ${nz(`su${i} * 0.05 + oMottle + ${vec(3 * i, 0)}`, "r")}) * 0.6);\n`;
+  }
+  if (fx.has("tooth")) {
+    // Ink can't reach the valleys of uncoated paper.
+    s += `  a${i} = a${i} * (1.0 - fxTooth * p.smoothstep(0.72, 0.95, 1.0 - fine) * 0.85);\n`;
+  }
+  if (fx.has("pinholes")) {
+    // Round specks about 0.2 mm across where ink dropped out, one chance per 1.25-unit cell.
+    // Each pull re-rolls a share (pinMove) of the cells.
+    s += `  const pc${i} = p.floor(su${i} * 0.8);
+  const ps${i} = pinBase + p.step(${hash(`pc${i} + [5.3, 2.1] + pinPull * 0.37`)}, pinMove) * pinPull;
+  const pin${i} = ${hash(`pc${i} + ps${i} * 17.0 + ${lit(101 * i)}`)};
+  const pj${i} = [${hash(`pc${i} + [3.1, 7.7] + ps${i}`)}, ${hash(`pc${i} + [9.3, 1.9] + ps${i}`)}];
+  const pctr${i} = (pc${i} + 0.5 + (pj${i} - 0.5) * 0.5) / 0.8;
+  const speck${i} = p.clamp((0.45 - p.length(su${i} - pctr${i})) * tu + 0.5, 0.0, 1.0);
+  a${i} = a${i} * (1.0 - fxPinholes * speck${i} * p.step(pin${i}, 0.006 + 0.03 * solid${i}));
+`;
   }
   return s;
 }
@@ -75,10 +222,21 @@ function drumSource(i, screen) {
  * @param {PrintConfig} config
  * @returns {string} A strands function, as source.
  */
-export function printSource({ drums, screens }) {
+export function printSource(config) {
+  const { drums, screens, effects = [], boiling = [] } = config;
   if (!(drums >= 1 && drums <= 6)) throw new Error(`riso: 1 to 6 drums, got ${drums}`);
   if (screens.length !== drums) throw new Error("riso: one screen per drum");
   for (const s of screens) if (!SCREENS.includes(s)) throw new Error(`riso: unknown screen "${s}"`);
+  for (const e of effects) if (!EFFECTS.includes(e)) throw new Error(`riso: unknown effect "${e}"`);
+  const fx = new Set(effects);
+  const sheet = fx.has("tooth") || fx.has("paperTexture");
+  const fields = bakedFields(config);
+  const baked = new Map(fields.map((f, j) => [f.name, `bk${Math.floor(j / 3)}.${"rgb"[j % 3]}`]));
+  const bakes = Math.ceil(fields.length / 3);
+  const boilsSheet = sheet && boiling.includes("sheet");
+  const boilsEdges = fx.has("edges") && boiling.includes("edges");
+  // The noise texture serves the fields that boil.
+  const live = fx.has("streaks") || fx.has("drift") || fx.has("mottle") || boilsSheet || boilsEdges;
 
   let s = `function () {
   const page = p.uniformVector2(() => state.page);
@@ -87,13 +245,40 @@ export function printSource({ drums, screens }) {
   const invN = p.uniformFloat(() => 1 / state.yn);
   const nYN = p.uniformFloat(() => state.yn);
 `;
+  if (fx.size > 0 || screens.includes("grain")) s += "  const tu = p.uniformFloat(() => state.tu);\n";
+  if (live) s += "  const noise = p.uniformTexture(() => state.noise);\n";
+  for (let k = 0; k < bakes; k++) s += `  const bake${k} = p.uniformTexture(() => state.bake[${k}]);\n`;
+  if (screens.includes("grain")) s += "  const blue = p.uniformTexture(() => state.blue);\n";
+  const cap = (/** @type {string} */ n) => n[0].toUpperCase() + n.slice(1);
+  for (const e of EFFECTS) if (fx.has(e)) s += `  const fx${cap(e)} = p.uniformFloat(() => state.fx.${e});\n`;
+  for (const f of ["streaks", "drift", "mottle"]) {
+    if (fx.has(/** @type {Effect} */ (f)))
+      s += `  const o${cap(f)} = p.uniformVector2(() => state.fields.${f});\n`;
+  }
+  if (boilsEdges) s += "  const oEdges = p.uniformVector2(() => state.fields.edges);\n";
+  if (boilsSheet) s += "  const oSheet = p.uniformVector2(() => state.fields.sheet);\n";
+  if (fx.has("pinholes")) {
+    s += `  const pinBase = p.uniformFloat(() => state.pins.base);
+  const pinPull = p.uniformFloat(() => state.pins.pull);
+  const pinMove = p.uniformFloat(() => state.pins.move);
+`;
+  }
   for (let m = 0; m < 1 << drums; m++) s += `  const P${m} = p.uniformVector3(() => state.P[${m}]);\n`;
   s += `  p.filterColor.begin();
   const size = p.filterColor.canvasSize;
   // Pixel centers in page space, so tiles of an export agree exactly.
   const px = p.floor(p.filterColor.texCoord * size) + 0.5 + origin;
 `;
-  for (let i = 0; i < drums; i++) s += drumSource(i, screens[i]);
+  for (let k = 0; k < bakes; k++) s += `  const bk${k} = p.getTexture(bake${k}, p.filterColor.texCoord);\n`;
+  // The sheet's surface: fiber-scale relief (tooth) and cloudy formation (shading only).
+  if (boilsSheet) {
+    s += `  const pu = px / tu;
+  const fine = ${nz("pu * 0.6 + oSheet", "g")} * 0.5 + ${nz("[pu.x * 0.9, pu.y * 0.09] + oSheet + [31.7, 12.9]", "b")} * 0.5;
+`;
+  } else if (sheet) {
+    s += `  const fine = ${baked.get("fine")};\n`;
+  }
+  for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked);
   for (let i = 0; i < drums; i++) s += `  const b${i} = 1.0 - a${i};\n`;
   // Yule–Nielsen modified Neugebauer: Demichel weights over the 2^N overlap colors.
   s += "  const e = [invN, invN, invN];\n  let acc = [0.0, 0.0, 0.0];\n";
@@ -101,8 +286,16 @@ export function printSource({ drums, screens }) {
     const w = Array.from({ length: drums }, (_, i) => (m & (1 << i) ? `a${i}` : `b${i}`)).join(" * ");
     s += `  acc = acc + p.pow(P${m}, e) * (${w});\n`;
   }
-  s += `  const lin = p.pow(acc, [nYN, nYN, nYN]);
-  const lo = lin * 12.92;
+  s += "  let lin = p.pow(acc, [nYN, nYN, nYN]);\n";
+  if (fx.has("paperTexture")) {
+    const ph = boilsSheet
+      ? `${nz("pu * 0.05 + oSheet + [7.1, 43.3]", "r")} * 0.4 + fine * 0.6`
+      : baked.get("ph");
+    s += `  const ph = ${ph};
+  lin = lin * (1.0 + fxPaperTexture * 0.07 * (ph - 0.5));
+`;
+  }
+  s += `  const lo = lin * 12.92;
   const hi = p.pow(p.max(lin, [0.0, 0.0, 0.0]), [${lit(1 / 2.4)}, ${lit(1 / 2.4)}, ${lit(1 / 2.4)}]) * 1.055 - 0.055;
   p.filterColor.set([p.mix(lo, hi, p.step([0.0031308, 0.0031308, 0.0031308], lin)), 1.0]);
   p.filterColor.end();

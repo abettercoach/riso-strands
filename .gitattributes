@@ -1,5 +1,6 @@
 # Generated files: collapsed in GitHub diffs and left out of line counts.
 packages/riso-strands/src/color/data.js linguist-generated=true
+packages/riso-strands/src/print/blue-noise.js linguist-generated=true
 packages/riso-strands/test/fixtures/** linguist-generated=true
 tools/color-data/uv.lock linguist-generated=true
 pnpm-lock.yaml linguist-generated=true

@@ -81,6 +81,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `packages/riso-strands/` | The library: `src/` (never imports p5; adds no p5 prototype methods), `test/` (unit), `test/browser/` (Playwright) |
 | `examples/` | Example sketches, served by `just dev` |
 | `tools/color-data/` | Python reference for the color model (uv, colour-science 0.4.7): writes `src/color/data.js` and the test fixtures |
+| `tools/blue-noise.mjs` | Writes the grain screen's blue-noise map (`src/print/blue-noise.js`) |
 | `reference/riso-handoff/` | The prototype handoff bundle: HANDOFF.md, Riso Room, the prototype shader, color-data scripts, exploratory tests. **Read-only.** |
 | `spikes/` | One folder per M0 spike, each with a README (what it tried, what it showed) |
 | `docs/notes/` | Working notes, not decisions (e.g. `engines-and-options.md`) |

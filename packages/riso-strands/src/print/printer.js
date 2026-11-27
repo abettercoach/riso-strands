@@ -2,7 +2,8 @@
 // It draws a plane rather than calling filter(), which copies the canvas twice (ADR-0003).
 // The press owns a printer and fills `state` from its live properties.
 
-import { printSource } from "./source.js";
+import { drawFilter, repeat } from "./draw.js";
+import { bakeSources, printSource } from "./source.js";
 
 /**
  * @typedef {object} DrumState Live per-drum values, in device pixels and radians.
@@ -23,6 +24,16 @@ import { printSource } from "./source.js";
  * @property {number} spread Dot gain, 0 = none.
  * @property {number[]} page Page size in device pixels.
  * @property {number[]} origin Where this canvas sits on the page (export tiles).
+ * @property {number} [tu] Device pixels per texture unit (1/120 inch). Needed by effects and grain.
+ * @property {any} [noise] The noise texture (noise.js), when there are effects.
+ * @property {any} [blue] The blue-noise texture, when a drum uses the grain screen.
+ * @property {Record<string, number>} [fx] Effect strengths, 0–1.
+ * @property {Record<string, number[]>} [fields] Noise-field offsets for this pull: edges, streaks,
+ *   drift, mottle, sheet (tooth and paper texture).
+ * @property {{base: number, pull: number, move: number}} [pins] Pinhole seeds for this pull, and
+ *   the share of pinholes that move each pull.
+ * @property {number[]} [bakeShift] Where the baked fields sit in noise space (from the seed).
+ * @property {any[]} [bake] The baked fields (set by the printer).
  */
 
 /**
@@ -33,30 +44,40 @@ import { printSource } from "./source.js";
 export function createPrinter(p, config, state) {
   const source = printSource(config);
   const shader = p.buildFilterShader(source, { p, state });
+  const bakeShaders = bakeSources(config).map((src) => p.buildFilterShader(src, { p, state }));
+  // Sized with the canvas, like the drums.
+  const bakes = bakeShaders.map(() => p.createFramebuffer({ antialias: false, depth: false }));
+  let bakeKey = "";
 
   /**
    * Draws the print. With a target framebuffer, draws into it; otherwise onto the canvas.
    * @param {any} [target]
    */
   function draw(target) {
-    const w = target ? target.width : p.width;
-    const h = target ? target.height : p.height;
-    // The shader works in device pixels.
-    const pd = target ? target.density : p.pixelDensity();
-    if (target) target.begin();
-    p.push();
-    p.clear();
-    p.noStroke();
-    p.resetMatrix();
-    p.shader(shader);
-    // A filter shader expects these; ours reads only the drums.
-    shader.setUniform("tex0", state.drums[0].framebuffer);
-    shader.setUniform("canvasSize", [w * pd, h * pd]);
-    shader.setUniform("texelSize", [1 / (w * pd), 1 / (h * pd)]);
-    p.plane(w, h);
-    p.pop();
-    if (target) target.end();
+    if (state.noise) repeat(p, state.noise);
+    state.bake = bakes;
+    // Bake again when anything the fields depend on changed: size, scale, position, seed.
+    const key = JSON.stringify([
+      p.width,
+      p.height,
+      p.pixelDensity(),
+      state.tu,
+      state.origin,
+      state.bakeShift,
+    ]);
+    if (key !== bakeKey) {
+      bakeKey = key;
+      for (let k = 0; k < bakes.length; k++)
+        drawFilter(p, bakeShaders[k], bakes[k], state.drums[0].framebuffer);
+    }
+    // A filter shader expects tex0; ours reads only the drums.
+    drawFilter(p, shader, target, state.drums[0].framebuffer);
   }
 
-  return { shader, source, draw };
+  /** Frees the bake framebuffers. */
+  function remove() {
+    for (const b of bakes) b.remove();
+  }
+
+  return { shader, source, draw, remove };
 }

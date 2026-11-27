@@ -39,9 +39,11 @@ lint:
 typecheck:
     cd {{lib}} && pnpm exec tsc -p tsconfig.json --noEmit
 
-# Regenerate the ink table and the color-model fixtures from the Python reference
+# Regenerate generated data: the ink table and color-model fixtures (Python reference), and the
+# grain screen's blue noise
 fixtures:
     cd tools/color-data && uv run --frozen python gen.py
+    node tools/blue-noise.mjs
 
 # Fix formatting and safe lint issues
 fmt:

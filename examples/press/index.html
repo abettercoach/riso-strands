@@ -11,7 +11,8 @@
 <body>
 <script>
   // Three inks. A circle moves on pink, a ramp of tints sits on blue, text on yellow.
-  // Keys: 1–3 show one drum's master, 0 the print, i inverts yellow.
+  // Keys: 1–3 show one drum's master, 0 the print, i inverts yellow, e turns the texture effects
+  // off and on, b freezes the boil.
   new p5((p) => {
     let press;
 
@@ -47,6 +48,8 @@
       if (p.key >= "1" && p.key <= "3") press.view.show = Number(p.key) - 1;
       if (p.key === "0") press.view.show = "print";
       if (p.key === "i") press.drum("yellow").invert = !press.drum("yellow").invert;
+      if (p.key === "e") press.effects = press.effects.streaks === false ? {} : { edges: false, tooth: false, paperTexture: false, pinholes: false, streaks: false, drift: false, mottle: false };
+      if (p.key === "b") press.boil = { rate: press.boil.rate === 0 ? 12 : 0 };
     };
   });
 </script>
