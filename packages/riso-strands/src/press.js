@@ -32,16 +32,18 @@ const OFFSETS_MM = [
 const ROTATIONS = [0, 0.08, -0.06, 0.04, -0.03, 0.05];
 const UNITS = /** @type {const} */ (["mm", "in", "px"]);
 
-/** Effect strengths, 0–1: Riso Room's defaults. */
+// Effect strengths, 0–1. Riso Room's ink effects read as much blotchier than a real print, so
+// these are lower, and mottle is off unless asked for (`true` gives the strength here).
 const EFFECT_DEFAULTS = {
   edges: 1,
-  tooth: 0.35,
+  tooth: 0.1,
   paperTexture: 0.35,
-  pinholes: 0.5,
-  streaks: 0.3,
-  drift: 0.3,
+  pinholes: 0.15,
+  streaks: 0.08,
+  drift: 0.08,
   mottle: 0.3,
 };
+const OFF_BY_DEFAULT = new Set(["mottle"]);
 // What changes from pull to pull by default: the ink, not the paper or the stencil.
 const BOIL_DEFAULTS = {
   rate: 12,
@@ -75,7 +77,7 @@ const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
  * @property {number} [dpi] Canvas pixels (CSS) per inch. Default 96.
  * @property {number} [lpi] Default screen ruling. Default 13, Riso Room's on-screen size.
  * @property {number} [antialias] MSAA samples for the drums. Default 4.
- * @property {boolean | Effects} [effects] Texture effects: all (default), none, or strengths by
+ * @property {boolean | Effects} [effects] Texture effects: all but mottle (default), none, or strengths by
  *   name, with `false` leaving an effect out of the shader.
  * @property {number} [seed] The random seed for the print texture. Default random.
  */
@@ -244,7 +246,8 @@ export class Press {
     const out = /** @type {Record<Effect, number | false>} */ ({});
     for (const e of EFFECTS) {
       const v = this.effects[e];
-      out[e] = v === false ? false : v === undefined || v === true ? EFFECT_DEFAULTS[e] : v;
+      const off = v === false || (v === undefined && OFF_BY_DEFAULT.has(e));
+      out[e] = off ? false : v === undefined || v === true ? EFFECT_DEFAULTS[e] : v;
     }
     return out;
   }

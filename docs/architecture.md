@@ -26,7 +26,7 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
 - `press.print()` skips work when nothing changed and nothing boils. `press.time` drives boil, so
   recordings repeat. `press.view` shows the print or the masters.
 - Texture effects: `edges`, `tooth` (ink skips the paper's valleys), `paperTexture`, `pinholes`,
-  `streaks`, `drift`, `mottle`. `press.effects` holds their strengths (0–1, Riso Room's defaults);
+  `streaks`, `drift`, `mottle`. `press.effects` holds their strengths (0–1; mottle is off by default);
   `false` leaves one out of the shader. `press.boil` sets `rate` (pulls per second, default 12),
   how much each effect changes per pull, and `registration` jitter (default 0.15 mm). By default
   the ink boils (pinholes, streaks, drift, mottle) and the paper and edges don't. `press.seed`
