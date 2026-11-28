@@ -159,3 +159,63 @@ test("writes land in call order: past the sheets' room, and mixed with drum.draw
   expect(/** @type {any} */ (r).drawAfter).toBe(0);
   expect(/** @type {any} */ (r).swatchAfter).toBe(255);
 });
+
+test("translucent drawing is partial ink; a sheet reused after a direct draw keeps masks right", async ({
+  page,
+}) => {
+  await page.setContent("<!doctype html><meta charset=utf-8><body></body>");
+  await page.addScriptTag({ path: p5Path });
+  await page.addScriptTag({ path: bundlePath });
+  const r = await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const P5 = /** @type {any} */ (window).p5;
+        const riso = /** @type {any} */ (window).riso;
+        new P5((/** @type {any} */ p) => {
+          p.setup = () => {
+            try {
+              p.createCanvas(128, 64, p.WEBGL);
+              p.pixelDensity(1);
+              const press = riso.createPress(p, { inks: ["blue"], units: "px" });
+              const d = press.drum(0);
+              d.draw(() => {
+                p.noStroke();
+                p.fill(255, 64);
+                p.rect(-64, -32, 128, 64);
+              });
+              const translucent = d.framebuffer.get(32, 32)[0];
+              // The direct draws above and below leave alpha in their sheets; swatches reuse them.
+              d.draw(() => {
+                p.noStroke();
+                p.fill(255, 64);
+                p.rect(-64, -32, 128, 64);
+              });
+              d.draw(
+                () => {
+                  p.noStroke();
+                  p.fill(255, 64);
+                  p.rect(-64, -32, 128, 64);
+                },
+                { clear: false },
+              );
+              d.draw(
+                () => {
+                  p.noStroke();
+                  p.fill(255, 64);
+                  p.rect(-64, -32, 128, 64);
+                },
+                { clear: false },
+              );
+              press.clear();
+              press.swatch({ blue: 0.5 }).draw(() => p.rect(-64, -32, 128, 64));
+              resolve({ translucent, swatch: d.framebuffer.get(32, 32)[0] });
+            } catch (e) {
+              reject(String(e));
+            }
+          };
+        });
+      }),
+  );
+  near(/** @type {any} */ (r).translucent, 64);
+  near(/** @type {any} */ (r).swatch, 128);
+});

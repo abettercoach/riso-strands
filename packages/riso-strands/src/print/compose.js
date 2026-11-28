@@ -14,7 +14,7 @@
 //   cover   d = mix(d, a, m)
 //   add     d = max(d, a·m)
 //   invert  d = mix(d, 1 − d, a·m)
-//   over    d = d·(1 − alpha) + red    (a direct draw)
+//   over    d = mix(d, gray, alpha)    (a direct draw: what was drawn, by its coverage)
 
 import { drawFilter, fit } from "./draw.js";
 
@@ -87,9 +87,14 @@ export function createComposer(press) {
     const gl = p._renderer.GL;
     fb.begin();
     const c = slot.channel;
-    if (c < 3) gl.colorMask(c === 0, c === 1, c === 2, false);
     gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    // A sheet's first slot clears all of it: alpha left from a direct draw would otherwise scale
+    // the swatch masks (getTexture divides by alpha).
+    if (c === 0 || c === 3) gl.clear(gl.COLOR_BUFFER_BIT);
+    if (c < 3) {
+      gl.colorMask(c === 0, c === 1, c === 2, false);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
     p.push();
     if (c < 3) {
       p.noStroke();
@@ -162,7 +167,8 @@ function source(fresh, writes) {
   for (const i of used) s += `  const t${i} = p.getTexture(sheet${i}, uv);\n`;
   writes.forEach((w, j) => {
     if (w.channel === 3) {
-      s += `  d = d * (1.0 - t${w.sheet}.a) + t${w.sheet}.r;\n`;
+      // getTexture un-premultiplies, so this is the drawn gray over the drum by its coverage.
+      s += `  d = p.mix(d, t${w.sheet}.r, t${w.sheet}.a);\n`;
       return;
     }
     const c = CH[w.channel];
