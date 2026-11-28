@@ -226,7 +226,9 @@ test("view.show displays one drum's master as black on white", async ({ page }) 
   expect(r[1]).toEqual([255, 255, 255]);
 });
 
-test("fast quality prints at 2× at most and scales the print to the canvas", async ({ page }) => {
+test("fast quality: the print at 2× at most, drums at 1×; full: both at the canvas's density", async ({
+  page,
+}) => {
   const r = await sketch(
     page,
     `p.pixelDensity(3);
@@ -247,7 +249,7 @@ test("fast quality prints at 2× at most and scales the print to the canvas", as
      try { press.print(); } catch (e) { error = e.message; }
      return { fast, full, canvas: p.pixelDensity(), resized, error };`,
   );
-  expect(r.fast.drum).toBe(2);
+  expect(r.fast.drum).toBe(1);
   expect(r.fast.print).toBe(2);
   expect(r.fast.ink).toBeLessThan(r.fast.paper - 50);
   expect(r.full).toBe(3);

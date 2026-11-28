@@ -32,8 +32,8 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   the ink boils (pinholes, streaks, drift, mottle) and the paper and edges don't. `press.seed`
   makes the texture repeatable.
 - `press.quality`: `"fast"` (default) prints at no more than 2× pixel density and scales the
-  print up to the canvas; `"full"` prints at the canvas's density. On a 3× phone, 3× doesn't hold
-  60 fps.
+  print up to the canvas, and draws shapes into the drums at no more than 1× (ADR-0008);
+  `"full"` uses the canvas's density for both. On a 3× phone, 3× doesn't hold 60 fps.
 - Experimental until M4.
 
 ## How a frame works

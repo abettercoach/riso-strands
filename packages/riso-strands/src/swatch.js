@@ -62,7 +62,8 @@ export class Swatch {
     } finally {
       c.end();
     }
-    const reach = this.overlap * press.pxPerUnit();
+    // In drum pixels.
+    const reach = (this.overlap * press.pxPerUnit() * press.drumDensity()) / press.density();
     const mode = MODES.indexOf(this.mode);
     for (const drum of press.drums) {
       const amount = this.amountFor(drum);

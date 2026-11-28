@@ -82,7 +82,7 @@ const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
  * @property {number} [lpi] Default screen ruling. Default 13, Riso Room's on-screen size.
  * @property {number} [antialias] MSAA samples for shapes drawn into the drums. Default 4.
  * @property {"fast" | "full"} [quality] "fast" (default) prints at no more than 2× pixel density
- *   and scales the print up to the canvas; "full" prints at the canvas's density.
+ *   and draws shapes into the drums at no more than 1×; "full" uses the canvas's density for both.
  * @property {boolean | Effects} [effects] Texture effects: all but mottle (default), none, or strengths by
  *   name, with `false` leaving an effect out of the shader.
  * @property {number} [seed] The random seed for the print texture. Default random.
@@ -163,8 +163,9 @@ export class Press {
      */
     this.boil = {};
     /**
-     * "fast" prints at no more than 2× pixel density and scales the print up to the canvas; "full"
-     * prints at the canvas's density. On a 3× phone, 3× costs more than a frame has.
+     * "fast" prints at no more than 2× pixel density (scaled up to the canvas) and draws shapes into
+     * the drums at no more than 1×; "full" uses the canvas's density for both. Measured on an
+     * iPhone 15, 3× doesn't hold 60 fps, nor do 2× drums when shapes change every frame.
      * @type {"fast" | "full"}
      */
     this.quality = options.quality ?? "fast";
@@ -344,6 +345,15 @@ export class Press {
     if (this.quality === "full") return pd;
     if (this.quality !== "fast") throw new Error(`riso: quality is "fast" or "full", got "${this.quality}"`);
     return Math.min(pd, 2);
+  }
+
+  /**
+   * The pixel density of the drums and the sheets shapes are drawn into. "fast" keeps them at 1×
+   * at most: the print samples them smoothly and draws the dots and texture at its own density,
+   * and a quarter of the pixels is what holds a 3× phone at 60 fps when shapes change every frame.
+   */
+  drumDensity() {
+    return this.quality === "full" ? this.density() : Math.min(this.density(), 1);
   }
 
   /** Recomputes the overlap colors when inks, density, order or paper change. */
@@ -570,7 +580,7 @@ export class Drum {
   /** Keeps both buffers at the canvas's size and the press's density. */
   fit() {
     const p = this.press.p;
-    const d = this.press.density();
+    const d = this.press.drumDensity();
     fit(p, this.current, d);
     fit(p, this.other, d);
   }
