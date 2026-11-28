@@ -85,7 +85,7 @@ function bakedFields({ drums, effects = [], boiling = [] }) {
     if (fx.has("edges") && !boiling.includes("edges")) {
       out.push({ name: `rag${i}`, bake: `p.noise(pu.x * 0.45 + ${lit(7 * i)}, pu.y * 0.45)` });
     }
-    if (fx.has("mottle") || fx.has("pinholes")) {
+    if (fx.has("mottle")) {
       out.push({ name: `reach${i}`, bake: `p.noise(pu.x * 0.02 + ${lit(4 * i + 0.5)}, pu.y * 0.02 + 3.7)` });
     }
   }
@@ -126,7 +126,7 @@ export function bakeSources(config) {
 function drumSource(i, screen, fx, baked) {
   const d = `state.drums[${i}]`;
   const tu = fx.size > 0 || screen === "grain";
-  const solid = fx.has("mottle") || fx.has("pinholes");
+  const solid = fx.has("mottle");
   let s = `
   const off${i} = p.uniformVector2(() => ${d}.offset);
   const rot${i} = p.uniformFloat(() => ${d}.rotation);
@@ -271,7 +271,9 @@ function drumSource(i, screen, fx, baked) {
     s += `  a${i} = a${i} * (1.0 - fxTooth * p.smoothstep(0.72, 0.95, 1.0 - fine) * 0.85);\n`;
   }
   if (fx.has("pinholes")) {
-    // Round specks about 0.2 mm across where ink dropped out, one chance per 1.25-unit cell.
+    // Round specks about 0.2 mm across where ink dropped out, a 3% chance per 1.25-unit cell.
+    // Even across the sheet: in tints most land on paper anyway, so they show in solids, without
+    // the eight reads per pixel that finding solids takes.
     // Each pull re-rolls a share (pinMove) of the cells.
     s += `  const pc${i} = p.floor(su${i} * 0.8);
   const ps${i} = pinBase + p.step(${hash(`pc${i} + [5.3, 2.1] + pinPull * 0.37`)}, pinMove) * pinPull;
@@ -279,7 +281,7 @@ function drumSource(i, screen, fx, baked) {
   const pj${i} = [${hash(`pc${i} + [3.1, 7.7] + ps${i}`)}, ${hash(`pc${i} + [9.3, 1.9] + ps${i}`)}];
   const pctr${i} = (pc${i} + 0.5 + (pj${i} - 0.5) * 0.5) / 0.8;
   const speck${i} = p.clamp((0.45 - p.length(su${i} - pctr${i})) * tu + 0.5, 0.0, 1.0);
-  a${i} = a${i} * (1.0 - fxPinholes * speck${i} * p.step(pin${i}, 0.006 + 0.03 * solid${i}));
+  a${i} = a${i} * (1.0 - fxPinholes * speck${i} * p.step(pin${i}, 0.03));
 `;
   }
   return s;
