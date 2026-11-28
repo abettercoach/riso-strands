@@ -78,8 +78,8 @@ const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
  * @property {number} [dpi] Canvas pixels (CSS) per inch. Default 96.
  * @property {number} [lpi] Default screen ruling. Default 13, Riso Room's on-screen size.
  * @property {number} [antialias] MSAA samples for the drums. Default 4.
- * @property {"fast" | "full"} [quality] "fast" (default) draws the drums at no more than 2×
- *   pixel density; the print itself is always at the canvas's full density.
+ * @property {"fast" | "full"} [quality] "fast" (default) prints at no more than 2× pixel density
+ *   and scales the print up to the canvas; "full" prints at the canvas's density.
  * @property {boolean | Effects} [effects] Texture effects: all but mottle (default), none, or strengths by
  *   name, with `false` leaving an effect out of the shader.
  * @property {number} [seed] The random seed for the print texture. Default random.
@@ -160,8 +160,8 @@ export class Press {
      */
     this.boil = {};
     /**
-     * "fast" draws the drums at no more than 2× pixel density, "full" at the canvas's. On a 3×
-     * phone, full-density drums with antialiasing cost more than the rest of the frame.
+     * "fast" prints at no more than 2× pixel density and scales the print up to the canvas; "full"
+     * prints at the canvas's density. On a 3× phone, 3× costs more than a frame has.
      * @type {"fast" | "full"}
      */
     this.quality = options.quality ?? "fast";
@@ -235,9 +235,9 @@ export class Press {
     for (const d of this.drums) d.draw(() => {});
   }
 
-  /** Device pixels per unit of `units`. */
+  /** Print pixels (at the press's density) per unit of `units`. */
   pxPerUnit() {
-    const pd = this.p.pixelDensity();
+    const pd = this.density();
     if (this.units === "px") return pd;
     return (this.units === "mm" ? this.dpi / 25.4 : this.dpi) * pd;
   }
@@ -330,8 +330,8 @@ export class Press {
     return { jitter, boiling };
   }
 
-  /** The pixel density the drums are drawn at. */
-  drumDensity() {
+  /** The pixel density the drums and the print are drawn at; the print is then scaled to the canvas. */
+  density() {
     const pd = this.p.pixelDensity();
     if (this.quality === "full") return pd;
     if (this.quality !== "fast") throw new Error(`riso: quality is "fast" or "full", got "${this.quality}"`);
@@ -362,8 +362,9 @@ export class Press {
   print(target) {
     const p = this.p;
     const k = this.pxPerUnit();
-    const pd = p.pixelDensity();
+    const pd = this.density();
     for (const d of this.drums) d.fit();
+    fit(p, this.cache, pd);
     this.state.page = [p.width * pd, p.height * pd];
     const show = this.view.show;
     const fx = this.effectStrengths();
@@ -527,7 +528,7 @@ export class Drum {
 
   /** Keeps the framebuffer at the canvas's size and the press's drum density. */
   fit() {
-    fit(this.press.p, this.framebuffer, this.press.drumDensity());
+    fit(this.press.p, this.framebuffer, this.press.density());
   }
 
   /** Marks the drum changed, after drawing into `drum.framebuffer` directly. */

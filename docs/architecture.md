@@ -31,8 +31,9 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   how much each effect changes per pull, and `registration` jitter (default 0.15 mm). By default
   the ink boils (pinholes, streaks, drift, mottle) and the paper and edges don't. `press.seed`
   makes the texture repeatable.
-- `press.quality`: `"fast"` (default) draws the drums at no more than 2× pixel density, `"full"`
-  at the canvas's. The print is always at full density. On a 3× phone this is what holds 60 fps.
+- `press.quality`: `"fast"` (default) prints at no more than 2× pixel density and scales the
+  print up to the canvas; `"full"` prints at the canvas's density. On a 3× phone, 3× doesn't hold
+  60 fps.
 - Experimental until M4.
 
 ## How a frame works

@@ -2,7 +2,7 @@
 // It draws a plane rather than calling filter(), which copies the canvas twice (ADR-0003).
 // The press owns a printer and fills `state` from its live properties.
 
-import { drawFilter, repeat } from "./draw.js";
+import { drawFilter, fit, repeat } from "./draw.js";
 import { bakeSources, printSource } from "./source.js";
 
 /**
@@ -50,21 +50,16 @@ export function createPrinter(p, config, state) {
   let bakeKey = "";
 
   /**
-   * Draws the print. With a target framebuffer, draws into it; otherwise onto the canvas.
+   * Draws the print into a framebuffer at its density, or onto the canvas.
    * @param {any} [target]
    */
   function draw(target) {
     if (state.noise) repeat(p, state.noise);
     state.bake = bakes;
+    const pd = target ? target.density : p.pixelDensity();
+    for (const b of bakes) fit(p, b, pd);
     // Bake again when anything the fields depend on changed: size, scale, position, seed.
-    const key = JSON.stringify([
-      p.width,
-      p.height,
-      p.pixelDensity(),
-      state.tu,
-      state.origin,
-      state.bakeShift,
-    ]);
+    const key = JSON.stringify([p.width, p.height, pd, state.tu, state.origin, state.bakeShift]);
     if (key !== bakeKey) {
       bakeKey = key;
       for (let k = 0; k < bakes.length; k++)

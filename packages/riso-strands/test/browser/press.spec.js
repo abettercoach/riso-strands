@@ -226,7 +226,7 @@ test("view.show displays one drum's master as black on white", async ({ page }) 
   expect(r[1]).toEqual([255, 255, 255]);
 });
 
-test("fast quality caps the drums at 2×; the print keeps the canvas's density", async ({ page }) => {
+test("fast quality prints at 2× at most and scales the print to the canvas", async ({ page }) => {
   const r = await sketch(
     page,
     `p.pixelDensity(3);
@@ -235,7 +235,7 @@ test("fast quality caps the drums at 2×; the print keeps the canvas's density",
      const shape = () => { p.noStroke(); p.fill(255); p.rect(-64, -32, 64, 64); };
      press.drum(0).draw(shape);
      press.print();
-     const fast = { drum: press.drum(0).framebuffer.density, ink: p.get(20, 32)[0], paper: p.get(100, 32)[0] };
+     const fast = { drum: press.drum(0).framebuffer.density, print: press.cache.density, ink: p.get(20, 32)[0], paper: p.get(100, 32)[0] };
      press.quality = "full";
      press.drum(0).draw(shape);
      const full = press.drum(0).framebuffer.density;
@@ -248,6 +248,7 @@ test("fast quality caps the drums at 2×; the print keeps the canvas's density",
      return { fast, full, canvas: p.pixelDensity(), resized, error };`,
   );
   expect(r.fast.drum).toBe(2);
+  expect(r.fast.print).toBe(2);
   expect(r.fast.ink).toBeLessThan(r.fast.paper - 50);
   expect(r.full).toBe(3);
   expect(r.canvas).toBe(3);

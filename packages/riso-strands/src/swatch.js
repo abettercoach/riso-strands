@@ -82,8 +82,8 @@ export class Swatch {
     const p = press.p;
     const c = compositor(press);
     for (const d of press.drums) d.fit();
-    fit(p, c.mask, press.drumDensity());
-    fit(p, c.prev, press.drumDensity());
+    fit(p, c.mask, press.density());
+    fit(p, c.prev, press.density());
     c.mask.begin();
     p.push();
     p.background(0);
@@ -95,7 +95,7 @@ export class Swatch {
       p.pop();
       c.mask.end();
     }
-    const reach = (this.overlap * press.pxPerUnit() * press.drumDensity()) / p.pixelDensity();
+    const reach = this.overlap * press.pxPerUnit();
     for (const drum of press.drums) {
       const amount = this.amountFor(drum);
       if (amount === undefined) {
