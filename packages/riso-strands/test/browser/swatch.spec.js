@@ -104,3 +104,58 @@ test("overlap shrinks the knocked-out hole", async ({ page }) => {
 test("unknown drum names fail early", async ({ page }) => {
   await expect(run(page, `{ teal: 1 }`)).rejects.toThrow(/no drum with ink "teal"/);
 });
+
+test("writes land in call order: past the sheets' room, and mixed with drum.draw", async ({ page }) => {
+  await page.setContent("<!doctype html><meta charset=utf-8><body></body>");
+  await page.addScriptTag({ path: p5Path });
+  await page.addScriptTag({ path: bundlePath });
+  const r = await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const P5 = /** @type {any} */ (window).p5;
+        const riso = /** @type {any} */ (window).riso;
+        new P5((/** @type {any} */ p) => {
+          p.setup = () => {
+            try {
+              p.createCanvas(128, 64, p.WEBGL);
+              p.pixelDensity(1);
+              const press = riso.createPress(p, { inks: ["blue", "yellow"], units: "px" });
+              const d = press.drum(0);
+              const at = () => d.framebuffer.get(32, 32)[0];
+              // 12 swatches: more than the sheets hold at once, so the drums catch up midway.
+              for (let i = 1; i <= 12; i++)
+                press.swatch({ blue: i === 12 ? 0.5 : i / 12 }).draw(() => p.rect(-64, -32, 128, 64));
+              const last = at();
+              const full = press.swatch({ blue: 1 });
+              full.draw(() => p.rect(-64, -32, 128, 64));
+              d.draw(
+                () => {
+                  p.noStroke();
+                  p.fill(0);
+                  p.rect(-64, -32, 64, 64);
+                },
+                { clear: false },
+              );
+              const drawAfter = at();
+              d.draw(
+                () => {
+                  p.noStroke();
+                  p.fill(0);
+                  p.rect(-64, -32, 64, 64);
+                },
+                { clear: false },
+              );
+              full.draw(() => p.rect(-64, -32, 128, 64));
+              const swatchAfter = at();
+              resolve({ last, drawAfter, swatchAfter });
+            } catch (e) {
+              reject(String(e));
+            }
+          };
+        });
+      }),
+  );
+  near(/** @type {any} */ (r).last, 128);
+  expect(/** @type {any} */ (r).drawAfter).toBe(0);
+  expect(/** @type {any} */ (r).swatchAfter).toBe(255);
+});

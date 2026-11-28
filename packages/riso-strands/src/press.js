@@ -2,6 +2,7 @@
 // overlap colors current, and prints through the generated shader.
 
 import { getInk, MAX_DRUMS, neugebauerPrimaries } from "./color/model.js";
+import { createComposer } from "./print/compose.js";
 import { fit } from "./print/draw.js";
 import { blueNoiseTexture, NOISE_TILE, noiseTexture } from "./print/noise.js";
 import { createPrinter } from "./print/printer.js";
@@ -77,7 +78,7 @@ const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
  * @property {"mm" | "in" | "px"} [units] For offsets. Default "mm".
  * @property {number} [dpi] Canvas pixels (CSS) per inch. Default 96.
  * @property {number} [lpi] Default screen ruling. Default 13, Riso Room's on-screen size.
- * @property {number} [antialias] MSAA samples for the drums. Default 4.
+ * @property {number} [antialias] MSAA samples for shapes drawn into the drums. Default 4.
  * @property {"fast" | "full"} [quality] "fast" (default) prints at no more than 2× pixel density
  *   and scales the print up to the canvas; "full" prints at the canvas's density.
  * @property {boolean | Effects} [effects] Texture effects: all but mottle (default), none, or strengths by
@@ -168,13 +169,16 @@ export class Press {
     /** The random seed for the print texture. Set it for repeatable prints. */
     this.seed = options.seed ?? Math.floor(Math.random() * 1000);
 
+    /** MSAA samples for the sheets that shapes are drawn into. */
+    this.antialias = options.antialias ?? 4;
+    this.composer = createComposer(this);
+
     const mmToUnits = { mm: 1, in: 1 / 25.4, px: 96 / 25.4 }[units];
     this.registrationDefault = REGISTRATION_MM * mmToUnits;
     /** @type {Drum[]} */
     this.drums = options.inks.map(
       (ink, i) =>
         new Drum(this, i, ink, {
-          antialias: options.antialias ?? 4,
           lpi: options.lpi ?? 13,
           angle: ANGLES[i],
           offset: OFFSETS_MM[i].map((v) => v * mmToUnits),
@@ -232,7 +236,7 @@ export class Press {
 
   /** Clears every drum to no ink. */
   clear() {
-    for (const d of this.drums) d.draw(() => {});
+    for (const d of this.drums) d.clear();
   }
 
   /** Print pixels (at the press's density) per unit of `units`. */
@@ -364,6 +368,7 @@ export class Press {
     const k = this.pxPerUnit();
     const pd = this.density();
     for (const d of this.drums) d.fit();
+    this.composer.flush();
     fit(p, this.cache, pd);
     this.state.page = [p.width * pd, p.height * pd];
     const show = this.view.show;
@@ -434,7 +439,8 @@ export class Press {
   /** Frees the drums and the print cache. */
   remove() {
     this.printer?.remove();
-    for (const d of this.drums) d.framebuffer.remove();
+    for (const d of this.drums) d.remove();
+    this.composer.remove();
     this.cache.remove();
   }
 }
@@ -444,7 +450,7 @@ export class Drum {
    * @param {Press} press
    * @param {number} index
    * @param {InkSpec} ink
-   * @param {{antialias: number, lpi: number, angle: number, offset: number[], rotation: number}} init
+   * @param {{lpi: number, angle: number, offset: number[], rotation: number}} init
    */
   constructor(press, index, ink, init) {
     this.press = press;
@@ -464,12 +470,22 @@ export class Drum {
     this.visible = true;
     /** Print the drum as its negative. */
     this.invert = false;
-    this.framebuffer = press.p.createFramebuffer({ antialias: init.antialias, depth: false });
+    // Two buffers: a pass that reads the drum writes the other one, and they swap (compose.js).
+    const fb = () => press.p.createFramebuffer({ antialias: false, depth: false });
+    this.current = fb();
+    this.other = fb();
+    /**
+     * Writes waiting for the drum's next pass, in call order.
+     * @type {import("./print/compose.js").Write[]}
+     */
+    this.writes = [];
+    /** Cleared since the last pass, so the pass starts from no ink. */
+    this.fresh = true;
     /** Bumped whenever the drum's content changes. */
     this.version = 0;
     /** @type {import("./print/printer.js").DrumState} */
     this.uniforms = {
-      framebuffer: this.framebuffer,
+      framebuffer: this.current,
       offset: [0, 0],
       rotation: 0,
       angle: 0,
@@ -477,7 +493,15 @@ export class Drum {
       visible: 1,
       invert: 0,
     };
-    this.draw(() => {});
+  }
+
+  /**
+   * The drum's coverage as a p5.Framebuffer (red channel, white = full ink), with every waiting
+   * write applied. Get it right before drawing into it directly, then call touch().
+   */
+  get framebuffer() {
+    this.press.composer.flush();
+    return this.current;
   }
 
   /**
@@ -500,40 +524,66 @@ export class Drum {
    * @param {{clear?: boolean}} [options]
    */
   draw(fn, options) {
-    const p = this.press.p;
-    this.fit();
-    this.framebuffer.begin();
-    p.push();
-    if (options?.clear !== false) p.background(0);
+    if (options?.clear !== false) this.clear();
+    this.begin();
     try {
       fn();
     } finally {
-      p.pop();
-      this.framebuffer.end();
-      this.version++;
+      this.end();
     }
   }
 
   /** Starts drawing into the drum, like p5.Framebuffer.begin(). Doesn't clear. */
   begin() {
-    this.fit();
-    this.framebuffer.begin();
+    const c = this.press.composer;
+    this._slot = c.take("layer");
+    c.begin(this._slot);
   }
 
   /** Ends drawing into the drum. */
   end() {
-    this.framebuffer.end();
+    this.press.composer.end();
+    const slot = /** @type {{sheet: number, channel: number}} */ (this._slot);
+    this.write({ ...slot, mode: 0, amount: 1, reach: 0 });
+  }
+
+  /** Clears the drum to no ink. */
+  clear() {
+    this.writes = [];
+    this.fresh = true;
     this.version++;
   }
 
-  /** Keeps the framebuffer at the canvas's size and the press's drum density. */
+  /**
+   * Queues a write for the drum's next pass.
+   * @param {import("./print/compose.js").Write} w
+   */
+  write(w) {
+    this.writes.push(w);
+    this.version++;
+  }
+
+  /** Keeps both buffers at the canvas's size and the press's density. */
   fit() {
-    fit(this.press.p, this.framebuffer, this.press.density());
+    const p = this.press.p;
+    const d = this.press.density();
+    fit(p, this.current, d);
+    fit(p, this.other, d);
+  }
+
+  swap() {
+    [this.current, this.other] = [this.other, this.current];
+    this.uniforms.framebuffer = this.current;
   }
 
   /** Marks the drum changed, after drawing into `drum.framebuffer` directly. */
   touch() {
     this.version++;
+  }
+
+  remove() {
+    this.current.remove();
+    this.other.remove();
   }
 
   /**
