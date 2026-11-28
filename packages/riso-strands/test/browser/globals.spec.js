@@ -18,5 +18,5 @@ test("the single-file build adds only `riso`", async ({ page }) => {
     before,
   );
   expect(added).toEqual(["riso"]);
-  expect(await page.evaluate(() => window.riso.VERSION)).toMatch(/^\d+\.\d+\.\d+$/);
+  expect(await page.evaluate(() => window.riso.VERSION)).toMatch(/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/);
 });

@@ -15,4 +15,4 @@ export const LINE = "line";
 export const SOLID = "solid";
 
 /** The library version. */
-export const VERSION = "0.0.0";
+export const VERSION = "0.1.0-alpha.0";
