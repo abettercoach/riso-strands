@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>riso.strands: screens</title>
+  <script src="../../node_modules/p5/lib/p5.min.js"></script>
+  <script src="../../packages/riso-strands/dist/riso-strands.js"></script>
+  <script src="../shared/perf.js"></script>
+  <style>
+    body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; font: 14px system-ui; }
+    main { display: grid; grid-template-columns: auto auto; gap: 0 12px; align-items: stretch; }
+    ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-rows: repeat(6, 1fr); }
+    li { display: flex; align-items: center; justify-content: flex-end; font-family: ui-monospace, Menlo, monospace; }
+  </style>
+</head>
+<body>
+<main>
+  <ol><li>dot</li><li>square</li><li>elliptical</li><li>line</li><li>grain</li><li>bayer</li></ol>
+  <div id="sketch"></div>
+</main>
+<script>
+  // Every screen, one per drum, each printing a ramp from 0 to 100% and a circle. Keys: up/down
+  // change every drum's lpi (the bayer dither's size follows it; grain is fixed at 1/120 inch).
+  const SCREENS = ["dot", "square", "elliptical", "line", "grain", "bayer"];
+  const INKS = ["black", "fluorescentPink", "blue", "teal", "fluorescentOrange", "purple"];
+
+  new p5((p) => {
+    let press;
+    let lpi = 13;
+
+    p.setup = () => {
+      p.createCanvas(720, 540, p.WEBGL);
+      press = riso.createPress(p, { inks: INKS, screens: SCREENS, paper: "natural", seed: 2 });
+      perfMeter(p, press);
+      press.boil = { rate: 0 };
+      SCREENS.forEach((_, i) => {
+        const d = press.drum(i);
+        d.offset = [0, 0];
+        d.draw(() => {
+          p.noStroke();
+          const y = -270 + i * 90;
+          for (let x = 0; x < 540; x++) {
+            p.fill((x / 539) * 255);
+            p.rect(-360 + x, y + 12, 1, 66);
+          }
+          p.fill(255);
+          p.circle(250, y + 45, 66);
+          p.fill(128);
+          p.circle(320, y + 45, 66);
+        });
+      });
+    };
+
+    p.keyPressed = () => {
+      if (p.keyCode === p.UP_ARROW) lpi = Math.min(60, lpi + 2);
+      if (p.keyCode === p.DOWN_ARROW) lpi = Math.max(3, lpi - 2);
+    };
+
+    p.draw = () => {
+      for (const d of press.drums) d.screen.lpi = lpi;
+      press.print();
+    };
+  }, document.getElementById("sketch"));
+</script>
+</body>
+</html>

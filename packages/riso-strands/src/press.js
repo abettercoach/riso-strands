@@ -75,7 +75,8 @@ const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
  * @typedef {object} PressOptions
  * @property {InkSpec[]} inks One drum per ink, 1–6.
  * @property {string | number[]} [paper] A paper name or [r, g, b]. Default "natural".
- * @property {ScreenType | ScreenType[]} [screens] Per drum, or one for all. Default "dot".
+ * @property {ScreenType | ScreenType[]} [screens] Per drum, or one for all: "dot" (default),
+ *   "square", "elliptical", "line", "grain", "bayer" or "solid".
  * @property {"mm" | "in" | "px"} [units] For offsets. Default "mm".
  * @property {number} [dpi] Canvas pixels (CSS) per inch. Default 96.
  * @property {number} [lpi] Default screen ruling. Default 13, Riso Room's on-screen size.

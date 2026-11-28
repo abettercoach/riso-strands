@@ -135,9 +135,8 @@ function drumSource(i, screen, fx, baked) {
   const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
 `;
   if (screen !== "grain" && screen !== "solid") {
-    s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);
-  const cell${i} = p.uniformFloat(() => ${d}.cell);
-`;
+    if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);\n`;
+    s += `  const cell${i} = p.uniformFloat(() => ${d}.cell);\n`;
   }
   // Misregistration: this pass's sheet sits rotated about the page center and shifted.
   s += `  const q${i} = px - page * 0.5;
@@ -232,11 +231,12 @@ function drumSource(i, screen, fx, baked) {
 `;
   } else if (screen === "bayer") {
     // Ordered dither: an 8×8 Bayer threshold matrix, one square dither dot per screen cell, so
-    // lpi sets how coarse the pattern is.
-    s += `  const r${i} = [p.cos(ang${i}) * sp${i}.x - p.sin(ang${i}) * sp${i}.y, p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y] / cell${i};
-  const bc${i} = p.mod(p.floor(r${i}) + ${vec(3 * i, 5 * i)}, 8.0);
+    // lpi sets how coarse the pattern is. Square to the sheet, as a 1-bit master is: the screen
+    // angle doesn't apply, nor ragged edges (dither dots are pixels). Each drum's matrix is
+    // offset so overprints don't line up dot for dot.
+    s += `  const bc${i} = p.mod(p.floor(sp${i} / cell${i}) + ${vec(3 * i, 5 * i)}, 8.0);
   const th${i} = p.getTexture(bayer, (bc${i} + 0.5) / 8.0).r;
-  let a${i} = p.step(th${i}, v${i}${rag(0.03)}) * p.step(0.004, v${i});
+  let a${i} = p.step(th${i}, v${i}) * p.step(0.004, v${i});
 `;
   } else if (screen === "line") {
     s += `  const r${i} = (p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y) / cell${i};

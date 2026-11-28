@@ -36,6 +36,9 @@ Start with `reference/riso-handoff/HANDOFF.md` (everything learned while prototy
    (interfaces, the public API, the look, ink data, schemas, new dependencies, process changes).
 9. Don't push, open or close issues, or change GitHub settings unless the task says to.
 10. **project-seed changes only as a PR**, and never merge one. The owner reviews and merges.
+11. **Public names are riso names.** Every option, screen, effect and property must make sense to
+    someone who prints riso for real: check what printers, Riso machines and riso tools call it,
+    and say where a name comes from in its ADR.
 
 ## Workflow
 - Work is tracked in **GitHub Issues** (milestones = roadmap phases). One issue → one branch

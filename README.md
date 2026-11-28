@@ -43,9 +43,26 @@ As a module: `import { createPress } from "riso-strands"`. In global mode, leave
 
 ## What you can change
 **Build options** (`createPress(p, options)`; changing one rebuilds the shader):
-`inks` (1–6 of the 77 measured inks in `riso.inks`, or custom), `screens` (`"dot"`, `"line"`,
-`"grain"` or `"solid"`, per drum), `effects`, `quality` (`"fast"` or `"full"`), `antialias`,
+`inks` (1–6 of the 77 measured inks in `riso.inks`, or custom), `screens` (per drum, below),
+`effects`, `quality` (`"fast"` or `"full"`), `antialias`,
 `units` (`"mm"`, `"in"`, `"px"`), `dpi`, `lpi`, `seed`.
+
+**Screens**, the way each drum turns grays into ink (`examples/screens` shows them all):
+
+| Screen | What prints |
+|---|---|
+| `"dot"` (default) | Round dots that meet at 50% and turn into round holes |
+| `"square"` | Square dots, corners meeting at 50% in a checkerboard |
+| `"elliptical"` | Elliptical (chain) dots, linking into chains at 40% and 60% |
+| `"line"` | Lines that thicken with the tone |
+| `"grain"` | Riso's grain screen: fine scattered dots, one per 1/120 inch |
+| `"bayer"` | Ordered dither: a Bayer 8×8 pattern of square dots, one per screen cell, square to the sheet |
+| `"solid"` | No screen: grays print as flat tints |
+
+`drum.screen.lpi` sets the size of every screen but grain (fixed, like the machine's), and
+`drum.screen.angle` turns the halftones (bayer is printed square). Every screen inks exactly the
+area its gray asks for. Ordered dither on several drums interlocks rather than overlapping at
+random, as dithered separations do on a press.
 
 **Live**, any frame:
 - `press.paper` (a name from `riso.papers` or `[r, g, b]`), `press.order` (print order),
