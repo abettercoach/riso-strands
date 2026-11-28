@@ -9,6 +9,8 @@
 // (knocked-out drums, or amount 0 in cover mode) the mask is eroded by `overlap`, so inks overlap a
 // little and hide the paper gaps that misregistration opens.
 
+import { fit } from "./print/draw.js";
+
 const MODES = /** @type {const} */ (["cover", "add", "invert"]);
 
 const COMPOSITE = `function () {
@@ -79,6 +81,9 @@ export class Swatch {
     const press = this.press;
     const p = press.p;
     const c = compositor(press);
+    for (const d of press.drums) d.fit();
+    fit(p, c.mask, press.drumDensity());
+    fit(p, c.prev, press.drumDensity());
     c.mask.begin();
     p.push();
     p.background(0);
@@ -90,7 +95,7 @@ export class Swatch {
       p.pop();
       c.mask.end();
     }
-    const reach = this.overlap * press.pxPerUnit();
+    const reach = (this.overlap * press.pxPerUnit() * press.drumDensity()) / p.pixelDensity();
     for (const drum of press.drums) {
       const amount = this.amountFor(drum);
       if (amount === undefined) {
@@ -158,5 +163,5 @@ function makeCompositor(press) {
     drum.touch();
   }
 
-  return { mask, apply };
+  return { mask, prev, apply };
 }

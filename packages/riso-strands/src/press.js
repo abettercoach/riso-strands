@@ -2,6 +2,7 @@
 // overlap colors current, and prints through the generated shader.
 
 import { getInk, MAX_DRUMS, neugebauerPrimaries } from "./color/model.js";
+import { fit } from "./print/draw.js";
 import { blueNoiseTexture, NOISE_TILE, noiseTexture } from "./print/noise.js";
 import { createPrinter } from "./print/printer.js";
 import { EFFECTS, SCREENS } from "./print/source.js";
@@ -77,6 +78,8 @@ const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
  * @property {number} [dpi] Canvas pixels (CSS) per inch. Default 96.
  * @property {number} [lpi] Default screen ruling. Default 13, Riso Room's on-screen size.
  * @property {number} [antialias] MSAA samples for the drums. Default 4.
+ * @property {"fast" | "full"} [quality] "fast" (default) draws the drums at no more than 2×
+ *   pixel density; the print itself is always at the canvas's full density.
  * @property {boolean | Effects} [effects] Texture effects: all but mottle (default), none, or strengths by
  *   name, with `false` leaving an effect out of the shader.
  * @property {number} [seed] The random seed for the print texture. Default random.
@@ -156,6 +159,12 @@ export class Press {
      * @type {Boil}
      */
     this.boil = {};
+    /**
+     * "fast" draws the drums at no more than 2× pixel density, "full" at the canvas's. On a 3×
+     * phone, full-density drums with antialiasing cost more than the rest of the frame.
+     * @type {"fast" | "full"}
+     */
+    this.quality = options.quality ?? "fast";
     /** The random seed for the print texture. Set it for repeatable prints. */
     this.seed = options.seed ?? Math.floor(Math.random() * 1000);
 
@@ -321,6 +330,14 @@ export class Press {
     return { jitter, boiling };
   }
 
+  /** The pixel density the drums are drawn at. */
+  drumDensity() {
+    const pd = this.p.pixelDensity();
+    if (this.quality === "full") return pd;
+    if (this.quality !== "fast") throw new Error(`riso: quality is "fast" or "full", got "${this.quality}"`);
+    return Math.min(pd, 2);
+  }
+
   /** Recomputes the overlap colors when inks, density, order or paper change. */
   updateColors() {
     const inks = this.drums.map((d) => /** @type {import("./color/types.js").Ink} */ (d.ink));
@@ -346,6 +363,7 @@ export class Press {
     const p = this.p;
     const k = this.pxPerUnit();
     const pd = p.pixelDensity();
+    for (const d of this.drums) d.fit();
     this.state.page = [p.width * pd, p.height * pd];
     const show = this.view.show;
     const fx = this.effectStrengths();
@@ -482,6 +500,7 @@ export class Drum {
    */
   draw(fn, options) {
     const p = this.press.p;
+    this.fit();
     this.framebuffer.begin();
     p.push();
     if (options?.clear !== false) p.background(0);
@@ -496,6 +515,7 @@ export class Drum {
 
   /** Starts drawing into the drum, like p5.Framebuffer.begin(). Doesn't clear. */
   begin() {
+    this.fit();
     this.framebuffer.begin();
   }
 
@@ -503,6 +523,11 @@ export class Drum {
   end() {
     this.framebuffer.end();
     this.version++;
+  }
+
+  /** Keeps the framebuffer at the canvas's size and the press's drum density. */
+  fit() {
+    fit(this.press.p, this.framebuffer, this.press.drumDensity());
   }
 
   /** Marks the drum changed, after drawing into `drum.framebuffer` directly. */

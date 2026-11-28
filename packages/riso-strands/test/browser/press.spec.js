@@ -226,6 +226,35 @@ test("view.show displays one drum's master as black on white", async ({ page }) 
   expect(r[1]).toEqual([255, 255, 255]);
 });
 
+test("fast quality caps the drums at 2×; the print keeps the canvas's density", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `p.pixelDensity(3);
+     const press = riso.createPress(p, { inks: ["blue"], screens: "solid", effects: false });
+     press.drum(0).offset = [0, 0];
+     const shape = () => { p.noStroke(); p.fill(255); p.rect(-64, -32, 64, 64); };
+     press.drum(0).draw(shape);
+     press.print();
+     const fast = { drum: press.drum(0).framebuffer.density, ink: p.get(20, 32)[0], paper: p.get(100, 32)[0] };
+     press.quality = "full";
+     press.drum(0).draw(shape);
+     const full = press.drum(0).framebuffer.density;
+     p.resizeCanvas(64, 32);
+     press.print();
+     const resized = [press.drum(0).framebuffer.width, press.drum(0).framebuffer.density];
+     press.quality = "best";
+     let error = "";
+     try { press.print(); } catch (e) { error = e.message; }
+     return { fast, full, canvas: p.pixelDensity(), resized, error };`,
+  );
+  expect(r.fast.drum).toBe(2);
+  expect(r.fast.ink).toBeLessThan(r.fast.paper - 50);
+  expect(r.full).toBe(3);
+  expect(r.canvas).toBe(3);
+  expect(r.resized).toEqual([64, 3]);
+  expect(r.error).toContain('"fast" or "full"');
+});
+
 test("helpful errors", async ({ page }) => {
   const r = await sketch(
     page,
