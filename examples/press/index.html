@@ -6,6 +6,7 @@
   <title>riso.strands: press</title>
   <script src="../../node_modules/p5/lib/p5.min.js"></script>
   <script src="../../packages/riso-strands/dist/riso-strands.js"></script>
+  <script src="../shared/perf.js"></script>
   <style>body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; font: 14px system-ui; }</style>
 </head>
 <body>
@@ -19,6 +20,7 @@
     p.setup = () => {
       p.createCanvas(600, 400, p.WEBGL);
       press = riso.createPress(p, { inks: ["fluorescentPink", "blue", "yellow"], paper: "natural" });
+      perfMeter(p, press);
     };
 
     p.draw = () => {
