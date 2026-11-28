@@ -162,14 +162,25 @@ function drumSource(i, screen, fx, baked) {
   }
 
   if (screen === "dot") {
-    // Amplitude-modulated Euclidean dot: round → checkerboard at 50% → inverted round.
+    // Euclidean dot: round dots that touch at 50%, then round holes. Each pixel gets its rank:
+    // the share of the cell a dot covers when its edge reaches this pixel. Ink goes where rank <
+    // tone, so the inked area equals the tone. (Thresholding the distance instead gives a 25%
+    // tone 39% ink and flattens the midtones.) Per quarter cell, a dot of squared radius s covers
+    // πs/4, less the part past the cell's diagonal once s > 1/2.
     s += `  const r${i} = [p.cos(ang${i}) * sp${i}.x - p.sin(ang${i}) * sp${i}.y, p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y] / cell${i};
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const fa${i} = p.abs(f${i}.x);
   const fb${i} = p.abs(f${i}.y);
-  const spot${i} = p.mix(1.0 - (fa${i} * fa${i} + fb${i} * fb${i}), (fa${i} - 1.0) * (fa${i} - 1.0) + (fb${i} - 1.0) * (fb${i} - 1.0) - 1.0, p.step(1.0, fa${i} + fb${i}));
-  const aa${i} = 2.5 / cell${i};
-  let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, spot${i} - (1.0 - 2.0 * v${i})${rag(0.2)}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
+  const hole${i} = p.step(1.0, fa${i} + fb${i});
+  const s${i} = p.mix(fa${i} * fa${i} + fb${i} * fb${i}, (1.0 - fa${i}) * (1.0 - fa${i}) + (1.0 - fb${i}) * (1.0 - fb${i}), hole${i});
+  const cut${i} = p.acos(p.sqrt(0.5 / p.max(s${i}, 0.5)));
+  const area${i} = 0.7853982 * s${i} - s${i} * cut${i} + 0.7071068 * p.sqrt(p.max(s${i} - 0.5, 0.0));
+  const rank${i} = p.mix(area${i}, 1.0 - area${i}, hole${i});
+  // How fast rank changes across the dot's edge (per unit of s), so antialiasing and ragged
+  // edges keep the width they had in distance.
+  const k${i} = p.max(0.7853982 - cut${i}, 0.02);
+  const aa${i} = k${i} * 2.5 / cell${i};
+  let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - rank${i}${fx.has("edges") ? ` + rag${i} * 0.2 * k${i}` : ""}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
 `;
   } else if (screen === "line") {
     s += `  const r${i} = (p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y) / cell${i};
