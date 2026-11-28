@@ -83,8 +83,9 @@ The full design: [`docs/architecture.md`](docs/architecture.md); the API decisio
 
 ## Speed
 The print is one shader pass; swatches and drum drawing cost one pass per drum per frame.
-`quality: "fast"` (the default) prints at no more than 2× pixel density, which is what keeps a 3×
-phone at 60 fps. The examples show a perf meter (`?perf=0` hides it).
+`quality: "fast"` (the default) prints at no more than 2× pixel density and draws shapes into the
+drums at no more than 1×, which is what keeps a 3× phone at 60 fps; `"full"` uses the screen's
+full density for both. The examples show a perf meter (`?perf=0` hides it).
 
 ## Using it from another repo (while private)
 Each release on GitHub has `riso-strands.js` (one file, global `riso`), `riso-strands.esm.js`
