@@ -38,3 +38,16 @@ export function repeat(p, tex) {
   const t = p._renderer.getTexture(tex);
   if (t.wrapS !== p.REPEAT || t.wrapT !== p.REPEAT) t.setWrapMode(p.REPEAT, p.REPEAT);
 }
+
+/**
+ * Sizes a framebuffer to the canvas at a given pixel density. p5's autosizing always uses the
+ * canvas's density, so framebuffers drawn at less are kept in step here.
+ * @param {any} p
+ * @param {any} fb A p5.Framebuffer.
+ * @param {number} density
+ */
+export function fit(p, fb, density) {
+  if (fb.width === p.width && fb.height === p.height && fb.density === density) return;
+  fb.resize(p.width, p.height);
+  fb.pixelDensity(density);
+}
