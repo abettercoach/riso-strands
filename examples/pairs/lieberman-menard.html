@@ -49,11 +49,17 @@
         p.noStroke();
         p.fill(255);
         p.circle(120 + 20 * Math.cos(a), -150 + 14 * Math.sin(2 * a), 210);
-        // The ground fades from a light tint to a heavier one, in chain dots.
-        for (let x = -300; x < 300; x += 4) {
-          p.fill(70 + ((x + 300) / 600) * 120);
-          p.rect(x, 190, 4, 110);
-        }
+        // The ground fades from a light tint to a heavier one, in chain dots: one shape with a
+        // gray per corner.
+        p.beginShape(p.QUADS);
+        p.fill(70);
+        p.vertex(-300, 190);
+        p.fill(190);
+        p.vertex(300, 190);
+        p.vertex(300, 300);
+        p.fill(70);
+        p.vertex(-300, 300);
+        p.endShape();
       });
       // String art between two circles turning at different rates.
       press.drum("risofederalBlue").draw(() => {

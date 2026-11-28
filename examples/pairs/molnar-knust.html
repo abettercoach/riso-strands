@@ -14,7 +14,7 @@
   // Vera Molnár × Knust/Extrapool: a grid of concentric squares with a little disorder, on two
   // stencil drums. Mouse x sets the disorder of the drawing (1% at the left), mouse y the disorder
   // of the press: how far the red drum slips and turns out of register. Left alone, both breathe.
-  // The red cells knock the black out under them, with a little overlap. Click for a new grid.
+  // The red cells overprint the black lines. Click for a new grid.
   // The pairing and sources: README.md in this folder.
 
   function rng(seed) {
@@ -46,7 +46,7 @@
       perfMeter(p, press);
       press.boil = { rate: 3 };
       press.drum("fluorescentRed").screen.lpi = 9;
-      red = press.swatch({ fluorescentRed: 0.55 }, { knockout: true, overlap: 0.25 });
+      red = press.swatch({ fluorescentRed: 0.55 });
     };
     p.mousePressed = () => {
       if (p.mouseX >= 0 && p.mouseX <= p.width && p.mouseY >= 0 && p.mouseY <= p.height) seed++;
