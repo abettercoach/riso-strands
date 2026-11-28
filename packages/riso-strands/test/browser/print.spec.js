@@ -1,5 +1,5 @@
 // The print shader against the CPU color model (#25): every overlap of 3 drums, as solids and
-// through the dot screen at full coverage, plus misregistration.
+// through the dot screen at full coverage, misregistration, and the 125-patch chart of tints.
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -146,3 +146,120 @@ test("misregistration shifts a drum by its offset", async ({ page }) => {
   expectClose([r.probe[0]], [r.want[0]], 2);
   expectClose([r.probe[1]], [r.want[1]], 2);
 });
+
+/**
+ * Prints the 125-patch chart (every mix of 0, 25, 50, 75 and 100% on 3 drums) and returns the ΔE2000
+ * of each patch's mean color against the color model. A halftone patch is a mosaic of the overlap
+ * colors, so its mean is the overlaps mixed by area: Demichel weights, linear light. Yule–Nielsen
+ * is off (n = 1): it only acts on antialiased edge pixels, so it would test the pixel size, not
+ * the screen.
+ * @param {import("@playwright/test").Page} page
+ * @param {string[]} screens
+ */
+async function chart(page, screens) {
+  await page.setContent("<!doctype html><meta charset=utf-8><body></body>");
+  await page.addScriptTag({ path: p5Path });
+  await page.addScriptTag({ content: bundle });
+  return page.evaluate(async (screens) => {
+    const T = /** @type {any} */ (window).__risoTest;
+    const P5 = /** @type {any} */ (window).p5;
+    const TONES = [0, 0.25, 0.5, 0.75, 1];
+    const S = 64; // patch size: 10 cells of the screen
+    const COLS = 25;
+    const W = COLS * S;
+    const H = 5 * S;
+    const tone = (/** @type {number} */ n, /** @type {number} */ k) => TONES[Math.floor(n / 5 ** k) % 5];
+    // sRGB (D65) linear RGB to XYZ, and its white.
+    const toLab = (/** @type {number[]} */ c) => {
+      const xyz = [
+        0.4124 * c[0] + 0.3576 * c[1] + 0.1805 * c[2],
+        0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2],
+        0.0193 * c[0] + 0.1192 * c[1] + 0.9505 * c[2],
+      ];
+      const wp = [0.9505, 1, 1.089];
+      const f = (/** @type {number} */ t) =>
+        t > (6 / 29) ** 3 ? Math.cbrt(t) : t / (3 * (6 / 29) ** 2) + 4 / 29;
+      const [fx, fy, fz] = xyz.map((v, i) => f(v / wp[i]));
+      return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+    };
+    return await new Promise((resolve, reject) => {
+      new P5((/** @type {any} */ p) => {
+        p.setup = () => {
+          try {
+            p.createCanvas(W, H, p.WEBGL);
+            p.pixelDensity(1);
+            const prim = T.neugebauerPrimaries({
+              inks: ["fluorescentPink", "blue", "yellow"],
+              order: [0, 1, 2],
+            });
+            const P = Array.from({ length: 8 }, (_, m) => [prim[3 * m], prim[3 * m + 1], prim[3 * m + 2]]);
+            const angles = [15, 75, 0];
+            const drums = [0, 1, 2].map((k) => {
+              const fb = p.createFramebuffer({ antialias: false, density: 1 });
+              fb.begin();
+              p.background(0);
+              p.noStroke();
+              for (let n = 0; n < 125; n++) {
+                p.fill(Math.round(tone(n, k) * 255));
+                p.rect(-W / 2 + (n % COLS) * S, -H / 2 + Math.floor(n / COLS) * S, S, S);
+              }
+              fb.end();
+              return {
+                framebuffer: fb,
+                offset: [0, 0],
+                rotation: 0,
+                angle: (angles[k] * Math.PI) / 180,
+                cell: 6.4,
+                visible: 1,
+                invert: 0,
+              };
+            });
+            const state = { drums, P, yn: 1, spread: 0, page: [W, H], origin: [0, 0] };
+            T.createPrinter(p, { drums: 3, screens }, state).draw();
+            p.loadPixels();
+            const dE = [];
+            for (let n = 0; n < 125; n++) {
+              const x0 = (n % COLS) * S;
+              const y0 = Math.floor(n / COLS) * S;
+              const sum = [0, 0, 0];
+              let count = 0;
+              // The interior: patch edges mix with the neighbors.
+              for (let y = y0 + 6; y < y0 + S - 6; y++) {
+                for (let x = x0 + 6; x < x0 + S - 6; x++) {
+                  const i = 4 * (y * W + x);
+                  for (let c = 0; c < 3; c++) sum[c] += T.srgb8ToLinear(p.pixels[i + c]);
+                  count++;
+                }
+              }
+              const want = [0, 0, 0];
+              for (let m = 0; m < 8; m++) {
+                let w = 1;
+                for (let k = 0; k < 3; k++) w *= m & (1 << k) ? tone(n, k) : 1 - tone(n, k);
+                for (let c = 0; c < 3; c++) want[c] += w * P[m][c];
+              }
+              dE.push(T.deltaE2000(toLab(sum.map((v) => v / count)), toLab(want)));
+            }
+            resolve(dE);
+          } catch (e) {
+            reject(String(e));
+          }
+        };
+      });
+    });
+  }, screens);
+}
+
+for (const screens of [
+  ["dot", "dot", "dot"],
+  ["line", "line", "line"],
+  ["dot", "line", "dot"],
+]) {
+  test(`125-patch chart, ${screens.join("/")} screens: each patch prints its tones`, async ({ page }) => {
+    const dE = await chart(page, screens);
+    const sorted = [...dE].sort((a, b) => a - b);
+    const mean = dE.reduce((a, b) => a + b) / dE.length;
+    // ΔE 1 is about the smallest visible difference.
+    expect(mean).toBeLessThan(1);
+    expect(sorted.at(-1)).toBeLessThan(2.5);
+  });
+}
