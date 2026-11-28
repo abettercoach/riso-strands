@@ -1,17 +1,84 @@
 # riso-strands
 
 **riso.strands**: a p5.js 2.x library, built with p5.strands, that gives sketches a real-time
-risograph look on the GPU. It aims to do everything p5.riso does and more: measured ink color
-with print order and trapping, misregistration, paper and ink texture, physical units, 600 dpi
-export, and riso parameters you can animate every frame.
+risograph look on the GPU: measured ink color with print order and trapping, misregistration,
+halftone screens, paper and ink texture, physical units, and riso parameters you can animate
+every frame.
 
-**Status: M0 (Foundation).** Nothing usable yet. Spikes and ADRs are settling the architecture.
-The repo is private until the license check is done.
+**Status: 0.1.0-alpha.0.** Usable and measured (60 fps on an iPhone 15 in the examples), but
+names can still change before 1.0. Not yet: 600 dpi export, the masters view, image separation.
+The repo is private until the license check (#8) is done.
 
-- Agents and contributors: start with [`AGENTS.md`](AGENTS.md)
-- Prototype background: [`reference/riso-handoff/HANDOFF.md`](reference/riso-handoff/HANDOFF.md)
-- Roadmap: the GitHub milestones (M0 Foundation → M1 Core → M2 p5.riso parity →
-  M3 Beyond p5.riso → M4 Public release)
+## A sketch
+```html
+<script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+<script src="riso-strands.js"></script>
+<script>
+  new p5((p) => {
+    let press, plum;
+
+    p.setup = () => {
+      p.createCanvas(600, 400, p.WEBGL); // the press prints onto a WEBGL canvas
+      press = riso.createPress(p, { inks: ["fluorescentPink", "blue", "yellow"], paper: "natural" });
+      plum = press.swatch({ fluorescentPink: 0.8, blue: 0.5 }); // a color made of ink amounts
+    };
+
+    p.draw = () => {
+      press.clear();
+      // Straight onto one drum: white is full ink, grays are tints.
+      press.drum("yellow").draw(() => {
+        p.noStroke();
+        p.fill(255);
+        p.rect(-260, -180, 520, 90);
+      });
+      // A swatch: drawn once, written into each drum it names.
+      plum.draw(() => p.circle(Math.sin(p.millis() / 1000) * 150, 40, 200));
+      press.print();
+    };
+  });
+</script>
+```
+As a module: `import { createPress } from "riso-strands"`. In global mode, leave out `p`:
+`riso.createPress({ inks: [...] })`.
+
+## What you can change
+**Build options** (`createPress(p, options)`; changing one rebuilds the shader):
+`inks` (1–6 of the 77 measured inks in `riso.inks`, or custom), `screens` (`"dot"`, `"line"`,
+`"grain"` or `"solid"`, per drum), `effects`, `quality` (`"fast"` or `"full"`), `antialias`,
+`units` (`"mm"`, `"in"`, `"px"`), `dpi`, `lpi`, `seed`.
+
+**Live**, any frame:
+- `press.paper` (a name from `riso.papers` or `[r, g, b]`), `press.order` (print order),
+  `press.seed`, `press.time` (drives the boil, for recordings), `press.view.show` (`"print"` or
+  one drum's master).
+- Per drum (`press.drum(i | inkName)`): `ink`, `density`, `offset` and `rotation`
+  (misregistration), `screen.angle`, `screen.lpi`, `visible`, `invert`.
+- Swatches (`press.swatch(amounts, { mode, knockout, overlap })`): modes `cover`, `add`,
+  `invert`; `knockout` clears the other inks under the shape; `overlap` hides the paper gaps
+  misregistration opens. `swatch.amounts` can change between draws.
+- `press.effects`: strengths 0–1 for `edges`, `tooth`, `paperTexture`, `pinholes`, `streaks`,
+  `drift`, `mottle` (off by default); `false` leaves one out of the shader.
+- `press.boil`: `rate` (new pulls per second, default 12, 0 freezes), which effects change per
+  pull, and `registration` jitter.
+
+The full design: [`docs/architecture.md`](docs/architecture.md); the API decisions:
+[ADR-0005](docs/decisions/0005-press-api.md) and [ADR-0006](docs/decisions/0006-press-api-at-alpha.md).
+
+## Speed
+The print is one shader pass; swatches and drum drawing cost one pass per drum per frame.
+`quality: "fast"` (the default) prints at no more than 2× pixel density, which is what keeps a 3×
+phone at 60 fps. The examples show a perf meter (`?perf=0` hides it).
+
+## Using it from another repo (while private)
+Each release on GitHub has `riso-strands.js` (one file, global `riso`), `riso-strands.esm.js`
+and `riso-strands.min.js` attached. Copy the one you need into your project, next to p5 2.4.0
+or later. To build it yourself: `just setup && just build`, then look in
+`packages/riso-strands/dist/`.
+
+## Working on it
+`just dev` serves the examples at http://localhost:8000/examples/; `just check` runs lint,
+types and all tests. Agents and contributors: start with [`AGENTS.md`](AGENTS.md).
+Prototype background: [`reference/riso-handoff/HANDOFF.md`](reference/riso-handoff/HANDOFF.md).
 
 ## Credits
 Inspired by [p5.riso](https://antiboredom.github.io/p5.riso/). riso.strands contains no p5.riso

@@ -1,6 +1,6 @@
 {
   "name": "riso-strands",
-  "version": "0.0.0",
+  "version": "0.1.0-alpha.0",
   "private": true,
   "description": "Real-time risograph prints for p5.js 2.x, on the GPU with p5.strands.",
   "type": "module",
