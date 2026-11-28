@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>riso.strands: Zach Lieberman × Nicolas Ménard</title>
+  <script src="../../node_modules/p5/lib/p5.min.js"></script>
+  <script src="../../packages/riso-strands/dist/riso-strands.js"></script>
+  <script src="../shared/perf.js"></script>
+  <style>body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; }</style>
+</head>
+<body>
+<script>
+  // Zach Lieberman × Nicolas Ménard: an animated loop where every frame is a fresh pull: the
+  // texture and registration jump at 12 pulls a second, like printed animation frames.
+  // The pairing and sources: README.md in this folder.
+
+  new p5((p) => {
+    let press;
+    let body;
+    let shadow;
+    let speed = 1;
+    p.setup = () => {
+      p.createCanvas(600, 600, p.WEBGL);
+      press = riso.createPress(p, { inks: ["yellow", "fluorescentPink", "risofederalBlue"], paper: "cream", seed: 9 });
+      perfMeter(p, press);
+      press.boil = { rate: 12, registration: 0.35 };
+      body = press.swatch({ fluorescentPink: 1 });
+      shadow = press.swatch({ risofederalBlue: 0.3 });
+    };
+    p.mousePressed = () => {
+      if (p.mouseX >= 0 && p.mouseX <= p.width && p.mouseY >= 0 && p.mouseY <= p.height) speed = speed === 1 ? 0.35 : 1;
+    };
+    p.draw = () => {
+      const T = (p.millis() / 1000) * speed;
+      const loop = (T % 4) / 4; // a 4-second loop
+      const a = loop * Math.PI * 2;
+      press.clear();
+      press.drum("yellow").draw(() => {
+        p.noStroke();
+        p.fill(255);
+        p.circle(120 + 20 * Math.cos(a), -150 + 14 * Math.sin(2 * a), 210);
+        p.fill(110);
+        p.rect(-300, 190, 600, 110);
+      });
+      // String art between two circles turning at different rates.
+      press.drum("risofederalBlue").draw(() => {
+        p.stroke(255);
+        p.strokeWeight(1.4);
+        for (let i = 0; i < 60; i++) {
+          const u = (i / 60) * Math.PI * 2;
+          const x1 = -150 + 120 * Math.cos(u + a);
+          const y1 = -140 + 120 * Math.sin(u + a);
+          const x2 = 160 + 90 * Math.cos(3 * u - 2 * a);
+          const y2 = 60 + 90 * Math.sin(3 * u - 2 * a);
+          p.line(x1, y1, x2, y2);
+        }
+      });
+      // A creature: a spine of circles riding a travelling wave, with legs.
+      const spine = [];
+      for (let i = 0; i < 14; i++) {
+        const u = i / 13;
+        spine.push({
+          x: -230 + u * 380,
+          y: 120 - 60 * Math.sin(a * 1 + u * 5) * Math.sin(Math.PI * u) - 30 * Math.sin(2 * a + u * 9),
+          r: 70 * Math.sin(Math.PI * (0.15 + 0.85 * u)) + 14,
+        });
+      }
+      shadow.draw(() => {
+        for (const s of spine) p.ellipse(s.x + 14, 212, s.r * 1.3, 26);
+      });
+      body.draw(() => {
+        for (const s of spine) p.circle(s.x, s.y, s.r);
+        p.stroke(255);
+        p.strokeWeight(7);
+        for (let i = 2; i < 13; i += 3) {
+          const s = spine[i];
+          const kick = 26 * Math.sin(2 * a + i);
+          p.line(s.x, s.y, s.x + kick, 200);
+        }
+        const head = spine[13];
+        p.noStroke();
+        p.fill(0);
+        p.circle(head.x + 8, head.y - 6, 9); // a gap in the ink: the eye
+      });
+      press.print();
+    };
+  });
+</script>
+</body>
+</html>
