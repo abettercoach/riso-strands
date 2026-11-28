@@ -214,7 +214,16 @@ async function chart(page, screens) {
                 invert: 0,
               };
             });
-            const state = { drums, P, yn: 1, spread: 0, page: [W, H], origin: [0, 0] };
+            const state = {
+              drums,
+              P,
+              yn: 1,
+              spread: 0,
+              page: [W, H],
+              origin: [0, 0],
+              elliptical: T.ellipticalTexture(p),
+              bayer: T.bayerTexture(p),
+            };
             T.createPrinter(p, { drums: 3, screens }, state).draw();
             p.loadPixels();
             const dE = [];
@@ -253,6 +262,10 @@ for (const screens of [
   ["dot", "dot", "dot"],
   ["line", "line", "line"],
   ["dot", "line", "dot"],
+  ["square", "square", "square"],
+  ["elliptical", "elliptical", "elliptical"],
+  ["bayer", "bayer", "bayer"],
+  ["elliptical", "square", "bayer"],
 ]) {
   test(`125-patch chart, ${screens.join("/")} screens: each patch prints its tones`, async ({ page }) => {
     const dE = await chart(page, screens);

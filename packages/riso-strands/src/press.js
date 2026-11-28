@@ -6,6 +6,7 @@ import { createComposer } from "./print/compose.js";
 import { fit } from "./print/draw.js";
 import { blueNoiseTexture, NOISE_TILE, noiseTexture } from "./print/noise.js";
 import { createPrinter } from "./print/printer.js";
+import { bayerTexture, ellipticalTexture } from "./print/screens.js";
 import { EFFECTS, SCREENS } from "./print/source.js";
 import { Swatch } from "./swatch.js";
 
@@ -200,6 +201,8 @@ export class Press {
       pins: { base: 0, pull: 0, move: 0 },
     };
     if (screens.includes("grain")) this.state.blue = blueNoiseTexture(p);
+    if (screens.includes("elliptical")) this.state.elliptical = ellipticalTexture(p);
+    if (screens.includes("bayer")) this.state.bayer = bayerTexture(p);
     /** @type {ReturnType<typeof createPrinter> | null} */
     this.printer = null;
     this.printerKey = "";
