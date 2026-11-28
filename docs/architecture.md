@@ -68,7 +68,7 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
 | Color model | JS (no p5) | Ink spectra → overlap colors (Neugebauer); later a spectral-12 path for >6 drums | ADR-0003 |
 | Shader generator | JS + p5.strands | Builds the print and bake shaders per configuration (drum count, screens, effects, what boils) | ADR-0003 |
 | Drums | p5 | One `p5.Framebuffer` per ink, drawn by the sketch | ADR-0003 |
-| Texture fields | p5.strands | Bake pass for static fields; GPU-generated noise texture for animated ones; precomputed blue noise for the grain screen | ADR-0003 |
+| Texture fields | p5.strands | Bake pass for static fields; GPU-generated noise texture for animated ones; precomputed blue noise for the grain screen; tables for the elliptical dot and bayer dither (`src/print/screens.js`) | ADR-0003 |
 | Export | JS | Tiled render + readback | ADR-0003 |
 | Color-data scripts | Python (colour-science 0.4.7) | Produce the ink spectra (`reference/riso-handoff/color-data/`) | handoff |
 

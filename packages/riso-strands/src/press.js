@@ -6,6 +6,7 @@ import { createComposer } from "./print/compose.js";
 import { fit } from "./print/draw.js";
 import { blueNoiseTexture, NOISE_TILE, noiseTexture } from "./print/noise.js";
 import { createPrinter } from "./print/printer.js";
+import { bayerTexture, ellipticalTexture } from "./print/screens.js";
 import { EFFECTS, SCREENS } from "./print/source.js";
 import { Swatch } from "./swatch.js";
 
@@ -74,7 +75,8 @@ const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
  * @typedef {object} PressOptions
  * @property {InkSpec[]} inks One drum per ink, 1–6.
  * @property {string | number[]} [paper] A paper name or [r, g, b]. Default "natural".
- * @property {ScreenType | ScreenType[]} [screens] Per drum, or one for all. Default "dot".
+ * @property {ScreenType | ScreenType[]} [screens] Per drum, or one for all: "dot" (default),
+ *   "square", "elliptical", "line", "grain", "bayer" or "solid".
  * @property {"mm" | "in" | "px"} [units] For offsets. Default "mm".
  * @property {number} [dpi] Canvas pixels (CSS) per inch. Default 96.
  * @property {number} [lpi] Default screen ruling. Default 13, Riso Room's on-screen size.
@@ -200,6 +202,8 @@ export class Press {
       pins: { base: 0, pull: 0, move: 0 },
     };
     if (screens.includes("grain")) this.state.blue = blueNoiseTexture(p);
+    if (screens.includes("elliptical")) this.state.elliptical = ellipticalTexture(p);
+    if (screens.includes("bayer")) this.state.bayer = bayerTexture(p);
     /** @type {ReturnType<typeof createPrinter> | null} */
     this.printer = null;
     this.printerKey = "";

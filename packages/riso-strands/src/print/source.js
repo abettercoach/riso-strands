@@ -17,9 +17,18 @@
 // - fields that boil are read from a tileable noise texture, moved by an offset each pull.
 
 import { NOISE_TILE } from "./noise.js";
+import { LUT_SIZE, STRETCH } from "./screens.js";
 
 /** Screen types; a drum's type is compiled into the shader. */
-export const SCREENS = /** @type {const} */ (["dot", "grain", "line", "solid"]);
+export const SCREENS = /** @type {const} */ ([
+  "dot",
+  "square",
+  "elliptical",
+  "line",
+  "grain",
+  "bayer",
+  "solid",
+]);
 
 /** Texture effects; the ones a press uses are compiled into the shader. */
 export const EFFECTS = /** @type {const} */ ([
@@ -125,10 +134,9 @@ function drumSource(i, screen, fx, baked) {
   const inv${i} = p.uniformFloat(() => ${d}.invert);
   const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
 `;
-  if (screen === "dot" || screen === "line") {
-    s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);
-  const cell${i} = p.uniformFloat(() => ${d}.cell);
-`;
+  if (screen !== "grain" && screen !== "solid") {
+    if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);\n`;
+    s += `  const cell${i} = p.uniformFloat(() => ${d}.cell);\n`;
   }
   // Misregistration: this pass's sheet sits rotated about the page center and shifted.
   s += `  const q${i} = px - page * 0.5;
@@ -181,6 +189,54 @@ function drumSource(i, screen, fx, baked) {
   const k${i} = p.max(0.7853982 - cut${i}, 0.02);
   const aa${i} = k${i} * 2.5 / cell${i};
   let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - rank${i}${fx.has("edges") ? ` + rag${i} * 0.2 * k${i}` : ""}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
+`;
+  } else if (screen === "square" || screen === "elliptical") {
+    // Like the round dot, ink covers exactly the tone's area. Here the spot value has no jumps,
+    // and the edge is antialiased by how fast it changes per pixel. Square: diamonds in the cell
+    // grid (|x| + |y|), corners meeting at 50% in a checkerboard, then square holes; the
+    // threshold is exact. Elliptical: chain dots; the threshold comes from a table (screens.js).
+    s += `  const r${i} = [p.cos(ang${i}) * sp${i}.x - p.sin(ang${i}) * sp${i}.y, p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y] / cell${i};
+  const f${i} = p.fract(r${i}) * 2.0 - 1.0;
+  const fa${i} = p.abs(f${i}.x);
+  const fb${i} = p.abs(f${i}.y);
+`;
+    if (screen === "square") {
+      s += `  const spot${i} = fa${i} + fb${i};
+  const th${i} = p.mix(p.sqrt(2.0 * v${i}), 2.0 - p.sqrt(2.0 - 2.0 * v${i}), p.step(0.5, v${i}));
+  // Spot units per device pixel.
+  const slope${i} = 2.8284271 / cell${i};
+`;
+    } else {
+      const E = lit(STRETCH);
+      const hi = lit((255 * 256) / 65535);
+      const lo = lit(255 / 65535);
+      s += `  const ca${i} = 1.0 - fa${i};
+  const cb${i} = 1.0 - fb${i};
+  const d${i} = p.max(p.sqrt(fa${i} * fa${i} + fb${i} * fb${i} * ${E}), 0.0001);
+  const c${i} = p.max(p.sqrt(ca${i} * ca${i} + cb${i} * cb${i} * ${E}), 0.0001);
+  const spot${i} = 0.5 + 0.5 * (d${i} - c${i}) / (d${i} + c${i});
+  // How fast the spot changes per device pixel: |c∇d − d∇c| / (d + c)², with f at 2 / cell per pixel.
+  const gx${i} = c${i} * fa${i} / d${i} + d${i} * ca${i} / c${i};
+  const gy${i} = (c${i} * fb${i} / d${i} + d${i} * cb${i} / c${i}) * ${E};
+  const slope${i} = p.sqrt(gx${i} * gx${i} + gy${i} * gy${i}) / ((d${i} + c${i}) * (d${i} + c${i})) * 2.0 / cell${i};
+  const lq${i} = v${i} * ${lit(LUT_SIZE - 1)};
+  const k${i} = p.min(p.floor(lq${i}), ${lit(LUT_SIZE - 2)});
+  const l0${i} = p.getTexture(lut, [(k${i} + 0.5) / ${lit(LUT_SIZE)}, 0.5]);
+  const l1${i} = p.getTexture(lut, [(k${i} + 1.5) / ${lit(LUT_SIZE)}, 0.5]);
+  const th${i} = p.mix(l0${i}.r * ${hi} + l0${i}.g * ${lo}, l1${i}.r * ${hi} + l1${i}.g * ${lo}, lq${i} - k${i});
+`;
+    }
+    s += `  const w${i} = slope${i} * 0.7;
+  let a${i} = p.max(p.smoothstep(0.0 - w${i}, w${i}, th${i} - spot${i}${fx.has("edges") ? ` + rag${i} * 0.05 * cell${i} * slope${i}` : ""}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
+`;
+  } else if (screen === "bayer") {
+    // Ordered dither: an 8×8 Bayer threshold matrix, one square dither dot per screen cell, so
+    // lpi sets how coarse the pattern is. Square to the sheet, as a 1-bit master is: the screen
+    // angle doesn't apply, nor ragged edges (dither dots are pixels). Each drum's matrix is
+    // offset so overprints don't line up dot for dot.
+    s += `  const bc${i} = p.mod(p.floor(sp${i} / cell${i}) + ${vec(3 * i, 5 * i)}, 8.0);
+  const th${i} = p.getTexture(bayer, (bc${i} + 0.5) / 8.0).r;
+  let a${i} = p.step(th${i}, v${i}) * p.step(0.004, v${i});
 `;
   } else if (screen === "line") {
     s += `  const r${i} = (p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y) / cell${i};
@@ -260,6 +316,8 @@ export function printSource(config) {
   if (live) s += "  const noise = p.uniformTexture(() => state.noise);\n";
   for (let k = 0; k < bakes; k++) s += `  const bake${k} = p.uniformTexture(() => state.bake[${k}]);\n`;
   if (screens.includes("grain")) s += "  const blue = p.uniformTexture(() => state.blue);\n";
+  if (screens.includes("elliptical")) s += "  const lut = p.uniformTexture(() => state.elliptical);\n";
+  if (screens.includes("bayer")) s += "  const bayer = p.uniformTexture(() => state.bayer);\n";
   const cap = (/** @type {string} */ n) => n[0].toUpperCase() + n.slice(1);
   for (const e of EFFECTS) if (fx.has(e)) s += `  const fx${cap(e)} = p.uniformFloat(() => state.fx.${e});\n`;
   for (const f of ["streaks", "drift", "mottle"]) {

@@ -147,6 +147,10 @@ test("misregistration shifts a drum by its offset", async ({ page }) => {
   expectClose([r.probe[1]], [r.want[1]], 2);
 });
 
+// Bayer appears once per chart: ordered dithers on several drums interlock instead of overlapping
+// at random (two 50% checkerboards side by side), as dithered separations do on a real press, so
+// the mixing model doesn't apply to them.
+
 /**
  * Prints the 125-patch chart (every mix of 0, 25, 50, 75 and 100% on 3 drums) and returns the ΔE2000
  * of each patch's mean color against the color model. A halftone patch is a mosaic of the overlap
@@ -214,7 +218,16 @@ async function chart(page, screens) {
                 invert: 0,
               };
             });
-            const state = { drums, P, yn: 1, spread: 0, page: [W, H], origin: [0, 0] };
+            const state = {
+              drums,
+              P,
+              yn: 1,
+              spread: 0,
+              page: [W, H],
+              origin: [0, 0],
+              elliptical: T.ellipticalTexture(p),
+              bayer: T.bayerTexture(p),
+            };
             T.createPrinter(p, { drums: 3, screens }, state).draw();
             p.loadPixels();
             const dE = [];
@@ -253,6 +266,10 @@ for (const screens of [
   ["dot", "dot", "dot"],
   ["line", "line", "line"],
   ["dot", "line", "dot"],
+  ["square", "square", "square"],
+  ["elliptical", "elliptical", "elliptical"],
+  ["bayer", "dot", "line"],
+  ["elliptical", "square", "bayer"],
 ]) {
   test(`125-patch chart, ${screens.join("/")} screens: each patch prints its tones`, async ({ page }) => {
     const dE = await chart(page, screens);

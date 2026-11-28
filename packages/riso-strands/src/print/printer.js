@@ -27,6 +27,8 @@ import { bakeSources, printSource } from "./source.js";
  * @property {number} [tu] Device pixels per texture unit (1/120 inch). Needed by effects and grain.
  * @property {any} [noise] The noise texture (noise.js), when there are effects.
  * @property {any} [blue] The blue-noise texture, when a drum uses the grain screen.
+ * @property {any} [elliptical] The elliptical dot's rank table (screens.js), when a drum uses it.
+ * @property {any} [bayer] The 8×8 Bayer matrix, when a drum uses the bayer screen.
  * @property {Record<string, number>} [fx] Effect strengths, 0–1.
  * @property {Record<string, number[]>} [fields] Noise-field offsets for this pull: edges, streaks,
  *   drift, mottle, sheet (tooth and paper texture).
