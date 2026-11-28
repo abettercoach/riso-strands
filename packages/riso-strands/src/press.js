@@ -168,6 +168,8 @@ export class Press {
      * @type {"fast" | "full"}
      */
     this.quality = options.quality ?? "fast";
+    /** Experimental: drum resolution relative to the print's (see drumDensity). */
+    this.drumScale = 1;
     /** The random seed for the print texture. Set it for repeatable prints. */
     this.seed = options.seed ?? Math.floor(Math.random() * 1000);
 
@@ -344,6 +346,14 @@ export class Press {
     if (this.quality === "full") return pd;
     if (this.quality !== "fast") throw new Error(`riso: quality is "fast" or "full", got "${this.quality}"`);
     return Math.min(pd, 2);
+  }
+
+  /**
+   * The pixel density the drums and the sheets shapes are drawn into use. Experimental:
+   * `drumScale` below 1 draws them coarser than the print, which samples them smoothly.
+   */
+  drumDensity() {
+    return this.density() * this.drumScale;
   }
 
   /** Recomputes the overlap colors when inks, density, order or paper change. */
@@ -570,7 +580,7 @@ export class Drum {
   /** Keeps both buffers at the canvas's size and the press's density. */
   fit() {
     const p = this.press.p;
-    const d = this.press.density();
+    const d = this.press.drumDensity();
     fit(p, this.current, d);
     fit(p, this.other, d);
   }

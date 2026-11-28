@@ -47,7 +47,7 @@ export function createComposer(press) {
       sheets[i] = p.createFramebuffer({ antialias: press.antialias, depth: false });
       use[i] = "free";
     }
-    fit(p, sheets[i], press.density());
+    fit(p, sheets[i], press.drumDensity());
     return sheets[i];
   }
 
