@@ -12,7 +12,9 @@
 <body>
 <script>
   // Vera Molnár × Knust/Extrapool: a grid of concentric squares with a little disorder, on two
-  // stencil drums. Mouse x sets the disorder (1% at the left); left alone, it breathes.
+  // stencil drums. Mouse x sets the disorder of the drawing (1% at the left), mouse y the disorder
+  // of the press: how far the red drum slips and turns out of register. Left alone, both breathe.
+  // The red cells overprint the black lines. Click for a new grid.
   // The pairing and sources: README.md in this folder.
 
   function rng(seed) {
@@ -29,13 +31,22 @@
 
   new p5((p) => {
     let press;
+    let red;
     let seed = 7;
     let last = "";
     p.setup = () => {
       p.createCanvas(600, 600, p.WEBGL);
-      press = riso.createPress(p, { inks: ["black", "fluorescentRed"], paper: "natural", seed: 3 });
+      press = riso.createPress(p, {
+        inks: ["black", "fluorescentRed"],
+        screens: ["solid", "square"],
+        paper: "newsprint",
+        effects: { streaks: 0.35 },
+        seed: 3,
+      });
       perfMeter(p, press);
       press.boil = { rate: 3 };
+      press.drum("fluorescentRed").screen.lpi = 9;
+      red = press.swatch({ fluorescentRed: 0.55 });
     };
     p.mousePressed = () => {
       if (p.mouseX >= 0 && p.mouseX <= p.width && p.mouseY >= 0 && p.mouseY <= p.height) seed++;
@@ -43,9 +54,12 @@
     p.draw = () => {
       const t = p.millis() / 1000;
       const inside = p.mouseX > 0 && p.mouseX < p.width && p.mouseY > 0 && p.mouseY < p.height;
-      const dis = inside ? 0.01 + 0.25 * (p.mouseX / p.width) : 0.01 + 0.12 * (0.5 - 0.5 * Math.cos(t * 0.3));
+      const breathe = 0.5 - 0.5 * Math.cos(t * 0.3);
+      const dis = inside ? 0.01 + 0.25 * (p.mouseX / p.width) : 0.01 + 0.12 * breathe;
+      const slip = inside ? p.mouseY / p.height : 0.15 + 0.3 * (0.5 - 0.5 * Math.cos(t * 0.21));
       const tick = Math.floor(t * 2);
-      const key = `${seed}|${tick}|${dis.toFixed(3)}`;
+      // Redraw only when the disorder moves visibly; the press redraws the paper every frame.
+      const key = `${seed}|${tick}|${dis.toFixed(2)}`;
       if (key !== last) {
         last = key;
         const N = 7;
@@ -55,8 +69,8 @@
         for (let j = 0; j < N; j++) {
           for (let i = 0; i < N; i++) {
             const gone = fixed() < 0.1;
-            const red = fixed() < 0.12;
-            cells.push({ x: (i - (N - 1) / 2) * cell, y: (j - (N - 1) / 2) * cell, gone, red });
+            const isRed = fixed() < 0.12;
+            cells.push({ x: (i - (N - 1) / 2) * cell, y: (j - (N - 1) / 2) * cell, gone, red: isRed });
           }
         }
         const jitter = rng(seed * 977 + tick);
@@ -78,13 +92,15 @@
             for (let k = 1; k <= 5; k++) square(c, (cell * 0.46 * k) / 5);
           }
         });
-        press.drum("fluorescentRed").draw(() => {
-          p.noStroke();
-          p.fill(170);
+        press.drum("fluorescentRed").clear();
+        red.draw(() => {
           for (const c of cells) if (c.red && !c.gone) square(c, cell * 0.42);
         });
       }
-      press.drum("fluorescentRed").offset = [0.25 * Math.sin(t * 0.4), 0.2 * Math.cos(t * 0.3)];
+      // Misregistration in mm: the red drum slips and turns about the page center.
+      const d = press.drum("fluorescentRed");
+      d.offset = [1.2 * slip * Math.sin(t * 0.4), 0.9 * slip * Math.cos(t * 0.3)];
+      d.rotation = 1.5 * slip * Math.sin(t * 0.17);
       press.print();
     };
   });

@@ -8,6 +8,10 @@
 //   print   how many of the last 60 frames ran the print shader (the rest reused the last print)
 //
 // The bars are the last 120 frame intervals; the line is 60 fps.
+//
+// #bench at the end of the URL times 60 frames back to back, each waited on until the GPU has
+// finished, and shows ms per frame: what the device can do, whatever the display or the browser
+// caps (Safari holds iframes nobody has touched to 30 fps).
 
 // biome-ignore lint/correctness/noUnusedVariables: a global for the example pages
 function perfMeter(p, press) {
@@ -41,6 +45,26 @@ function perfMeter(p, press) {
   let drawMs = 0;
   let shown = 0;
   let renders = press ? press.renders : 0;
+
+  if (location.hash === "#bench") setTimeout(bench, 1500);
+
+  async function bench() {
+    p.noLoop();
+    const px = new Uint8Array(4);
+    const frame = async () => {
+      await p.redraw();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    };
+    for (let i = 0; i < 10; i++) await frame();
+    const t0 = performance.now();
+    for (let i = 0; i < 60; i++) await frame();
+    const ms = (performance.now() - t0) / 60;
+    p.loop();
+    const result = document.createElement("div");
+    result.textContent = `bench ${ms.toFixed(1)} ms/frame (${Math.min(999, 1000 / ms).toFixed(0)} fps possible)`;
+    result.style.cssText = "color:#ffd45a";
+    box.prepend(result);
+  }
 
   const draw = p.draw;
   p.draw = function () {

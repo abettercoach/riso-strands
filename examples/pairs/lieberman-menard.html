@@ -12,7 +12,9 @@
 <body>
 <script>
   // Zach Lieberman × Nicolas Ménard: an animated loop where every frame is a fresh pull: the
-  // texture and registration jump at 12 pulls a second, like printed animation frames.
+  // texture and registration jump at 12 pulls a second, like printed animation frames. The
+  // creature is shaded in ordered dither (Somewhere's 8-bit heart), the ground in chain dots, and
+  // the ink is uneven, mottled and pinholed like a quick zine run. Click to slow it down.
   // The pairing and sources: README.md in this folder.
 
   new p5((p) => {
@@ -22,9 +24,16 @@
     let speed = 1;
     p.setup = () => {
       p.createCanvas(600, 600, p.WEBGL);
-      press = riso.createPress(p, { inks: ["yellow", "fluorescentPink", "risofederalBlue"], paper: "cream", seed: 9 });
+      press = riso.createPress(p, {
+        inks: ["yellow", "fluorescentPink", "risofederalBlue"],
+        screens: ["elliptical", "bayer", "dot"],
+        paper: "cream",
+        effects: { mottle: 0.45, pinholes: 0.6, streaks: 0.2 },
+        seed: 9,
+      });
       perfMeter(p, press);
       press.boil = { rate: 12, registration: 0.35 };
+      press.drum("fluorescentPink").screen.lpi = 22;
       body = press.swatch({ fluorescentPink: 1 });
       shadow = press.swatch({ risofederalBlue: 0.3 });
     };
@@ -40,8 +49,17 @@
         p.noStroke();
         p.fill(255);
         p.circle(120 + 20 * Math.cos(a), -150 + 14 * Math.sin(2 * a), 210);
-        p.fill(110);
-        p.rect(-300, 190, 600, 110);
+        // The ground fades from a light tint to a heavier one, in chain dots: one shape with a
+        // gray per corner.
+        p.beginShape(p.QUADS);
+        p.fill(70);
+        p.vertex(-300, 190);
+        p.fill(190);
+        p.vertex(300, 190);
+        p.vertex(300, 300);
+        p.fill(70);
+        p.vertex(-300, 300);
+        p.endShape();
       });
       // String art between two circles turning at different rates.
       press.drum("risofederalBlue").draw(() => {
@@ -62,7 +80,7 @@
         const u = i / 13;
         spine.push({
           x: -230 + u * 380,
-          y: 120 - 60 * Math.sin(a * 1 + u * 5) * Math.sin(Math.PI * u) - 30 * Math.sin(2 * a + u * 9),
+          y: 120 - 60 * Math.sin(a + u * 5) * Math.sin(Math.PI * u) - 30 * Math.sin(2 * a + u * 9),
           r: 70 * Math.sin(Math.PI * (0.15 + 0.85 * u)) + 14,
         });
       }
@@ -70,7 +88,14 @@
         for (const s of spine) p.ellipse(s.x + 14, 212, s.r * 1.3, 26);
       });
       body.draw(() => {
-        for (const s of spine) p.circle(s.x, s.y, s.r);
+        // Lit from the upper right: each circle from a mid tint at its far side to full ink, so
+        // the dither shows in the shading.
+        for (const s of spine) {
+          for (let k = 0; k < 6; k++) {
+            p.fill(120 + k * 27);
+            p.circle(s.x + k * 2, s.y - k * 2, s.r * (1 - k * 0.12));
+          }
+        }
         p.stroke(255);
         p.strokeWeight(7);
         for (let i = 2; i < 13; i += 3) {
