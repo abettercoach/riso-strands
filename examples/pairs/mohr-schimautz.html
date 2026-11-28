@@ -12,8 +12,9 @@
 <body>
 <script>
   // Manfred Mohr × Julia Schimautz: a hypercube turning in four dimensions. Black edges on one
-  // drum; a few of its faces, picked anew every two seconds, as flat fluorescent shapes that
-  // overprint where they cross.
+  // drum; a few of its faces, picked anew every two seconds. The pink faces print solid in invert
+  // mode, each on its own, so where two cross they cancel: a binary sign. The yellow ones add,
+  // hatched in a coarse line screen. Click for a different set of heavy edges and faces.
   // The pairing and sources: README.md in this folder.
 
   function rng(seed) {
@@ -50,13 +51,15 @@
       p.createCanvas(600, 600, p.WEBGL);
       press = riso.createPress(p, {
         inks: ["black", "fluorescentPink", "fluorescentYellow"],
+        screens: ["solid", "solid", "line"],
         paper: "brightWhite",
         seed: 4,
       });
+      press.drum("fluorescentYellow").screen = { angle: -30, lpi: 14 };
       perfMeter(p, press);
       press.boil = { rate: 8 };
-      pink = press.swatch({ fluorescentPink: 0.9 }, { mode: "add" });
-      yellow = press.swatch({ fluorescentYellow: 1 }, { mode: "add" });
+      pink = press.swatch({ fluorescentPink: 1 }, { mode: "invert" });
+      yellow = press.swatch({ fluorescentYellow: 0.7 }, { mode: "add" });
     };
     p.mousePressed = () => {
       if (p.mouseX >= 0 && p.mouseX <= p.width && p.mouseY >= 0 && p.mouseY <= p.height) seed++;
@@ -87,9 +90,7 @@
         p.endShape(p.CLOSE);
       };
       press.clear();
-      pink.draw(() => {
-        for (const f of faces.slice(0, 3)) quad(f);
-      });
+      for (const f of faces.slice(0, 3)) pink.draw(() => quad(f));
       yellow.draw(() => {
         for (const f of faces.slice(3, 6)) quad(f);
       });
