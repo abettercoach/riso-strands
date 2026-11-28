@@ -2,8 +2,9 @@
 // overlap colors current, and prints through the generated shader.
 
 import { getInk, MAX_DRUMS, neugebauerPrimaries } from "./color/model.js";
+import { blueNoiseTexture, NOISE_TILE, noiseTexture } from "./print/noise.js";
 import { createPrinter } from "./print/printer.js";
-import { SCREENS } from "./print/source.js";
+import { EFFECTS, SCREENS } from "./print/source.js";
 import { Swatch } from "./swatch.js";
 
 /** Paper colors (sRGB), as in Riso Room. */
@@ -31,10 +32,40 @@ const OFFSETS_MM = [
 const ROTATIONS = [0, 0.08, -0.06, 0.04, -0.03, 0.05];
 const UNITS = /** @type {const} */ (["mm", "in", "px"]);
 
+// Effect strengths, 0–1. Riso Room's ink effects read as much blotchier than a real print, so
+// these are lower, and mottle is off unless asked for (`true` gives the strength here).
+const EFFECT_DEFAULTS = {
+  edges: 1,
+  tooth: 0.1,
+  paperTexture: 0.35,
+  pinholes: 0.15,
+  streaks: 0.08,
+  drift: 0.08,
+  mottle: 0.3,
+};
+const OFF_BY_DEFAULT = new Set(["mottle"]);
+// What changes from pull to pull by default: the ink, not the paper or the stencil.
+const BOIL_DEFAULTS = {
+  rate: 12,
+  edges: 0,
+  tooth: 0,
+  paperTexture: 0,
+  pinholes: 1,
+  streaks: 1,
+  drift: 1,
+  mottle: 1,
+};
+const REGISTRATION_MM = 0.15;
+// Noise fields that move with boil; tooth and paper texture share the sheet.
+const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
+
 /**
  * @typedef {import("./color/data.js").InkName | import("./color/types.js").Ink} InkSpec
  * @typedef {(typeof SCREENS)[number]} ScreenType
  * @typedef {"print" | number | string} ViewShow
+ * @typedef {import("./print/source.js").Effect} Effect
+ * @typedef {Partial<Record<Effect, number | boolean>>} Effects
+ * @typedef {Partial<Record<Effect, number | boolean>> & {rate?: number, registration?: number}} Boil
  */
 
 /**
@@ -46,6 +77,9 @@ const UNITS = /** @type {const} */ (["mm", "in", "px"]);
  * @property {number} [dpi] Canvas pixels (CSS) per inch. Default 96.
  * @property {number} [lpi] Default screen ruling. Default 13, Riso Room's on-screen size.
  * @property {number} [antialias] MSAA samples for the drums. Default 4.
+ * @property {boolean | Effects} [effects] Texture effects: all but mottle (default), none, or strengths by
+ *   name, with `false` leaving an effect out of the shader.
+ * @property {number} [seed] The random seed for the print texture. Default random.
  */
 
 /**
@@ -106,8 +140,27 @@ export class Press {
     this.time = /** @type {number | null} */ (null);
     /** @type {{ show: ViewShow }} */
     this.view = { show: "print" };
+    /**
+     * Effect strengths (0–1), live. `false` leaves an effect out of the shader, so switching it
+     * on or off rebuilds the shader.
+     * @type {Effects}
+     */
+    this.effects =
+      options.effects === false
+        ? Object.fromEntries(EFFECTS.map((e) => [e, false]))
+        : { ...(options.effects === true ? {} : options.effects) };
+    /**
+     * How the print changes from pull to pull: `rate` pulls per second (0 freezes it), and per
+     * effect true, false or an amount 0–1. `registration` moves each drum by up to that many
+     * units per pull.
+     * @type {Boil}
+     */
+    this.boil = {};
+    /** The random seed for the print texture. Set it for repeatable prints. */
+    this.seed = options.seed ?? Math.floor(Math.random() * 1000);
 
     const mmToUnits = { mm: 1, in: 1 / 25.4, px: 96 / 25.4 }[units];
+    this.registrationDefault = REGISTRATION_MM * mmToUnits;
     /** @type {Drum[]} */
     this.drums = options.inks.map(
       (ink, i) =>
@@ -128,8 +181,15 @@ export class Press {
       spread: 0.05,
       page: [1, 1],
       origin: [0, 0],
+      tu: 1,
+      fx: {},
+      fields: {},
+      pins: { base: 0, pull: 0, move: 0 },
     };
-    this.printer = createPrinter(p, { drums: n, screens }, this.state);
+    if (screens.includes("grain")) this.state.blue = blueNoiseTexture(p);
+    /** @type {ReturnType<typeof createPrinter> | null} */
+    this.printer = null;
+    this.printerKey = "";
     this.cache = p.createFramebuffer({ antialias: false, depth: false });
     this.lastKey = "";
     this.primariesKey = "";
@@ -178,6 +238,89 @@ export class Press {
     return this.time ?? this.p.millis() / 1000;
   }
 
+  /**
+   * The effect strengths in use, with defaults filled in; `false` for effects left out.
+   * @returns {Record<Effect, number | false>}
+   */
+  effectStrengths() {
+    const out = /** @type {Record<Effect, number | false>} */ ({});
+    for (const e of EFFECTS) {
+      const v = this.effects[e];
+      const off = v === false || (v === undefined && OFF_BY_DEFAULT.has(e));
+      out[e] = off ? false : v === undefined || v === true ? EFFECT_DEFAULTS[e] : v;
+    }
+    return out;
+  }
+
+  /**
+   * Builds the print shader, or rebuilds it when the effects in it, or which of the static ones
+   * boil, changed.
+   * @param {Record<Effect, number | false>} fx
+   * @param {("edges" | "sheet")[]} boiling
+   */
+  ensurePrinter(fx, boiling) {
+    const effects = EFFECTS.filter((e) => fx[e] !== false);
+    const key = `${effects}|${boiling}`;
+    if (this.printer && key === this.printerKey) return;
+    if (effects.length > 0) this.state.noise = noiseTexture(this.p);
+    this.printer?.remove();
+    this.printer = createPrinter(
+      this.p,
+      { drums: this.drums.length, screens: this.screens, effects, boiling },
+      this.state,
+    );
+    this.printerKey = key;
+  }
+
+  /**
+   * Fills the boil uniforms for the current pull.
+   * @param {Record<Effect, number | false>} fx
+   * @returns {{jitter: number[][], boiling: ("edges" | "sheet")[]}} The registration jitter per
+   *   drum ([x, y] in units), and which static fields boil.
+   */
+  updatePull(fx) {
+    const b = { rate: BOIL_DEFAULTS.rate, registration: this.registrationDefault, ...this.boil };
+    /** @param {Effect} e */
+    const amount = (e) => {
+      if (fx[e] === false) return 0;
+      const v = b[e] ?? BOIL_DEFAULTS[e];
+      return v === true ? 1 : v === false ? 0 : v;
+    };
+    const reg = b.registration ?? 0;
+    const boils = (b.rate ?? 0) > 0 && (reg > 0 || EFFECTS.some((e) => amount(e) > 0));
+    const pull = boils ? Math.floor(this.now() * /** @type {number} */ (b.rate)) % 100003 : 0;
+    const seed = Math.round(this.seed);
+    const st = this.state;
+    const sheet = Math.max(amount("tooth"), amount("paperTexture"));
+    /** @type {("edges" | "sheet")[]} */
+    const boiling = [];
+    if (boils && amount("edges") > 0) boiling.push("edges");
+    if (boils && sheet > 0) boiling.push("sheet");
+    st.bakeShift = [rand(seed, 98, 0) * 500, rand(seed, 98, 1) * 500];
+
+    FIELDS.forEach((f, k) => {
+      const a = f === "sheet" ? sheet : amount(/** @type {Effect} */ (f));
+      // Each pull moves the field around its base position: by up to 2 noise units at amount 1
+      // (an unrelated pattern), less for a gentler change.
+      const s = boils ? 4 * a : 0;
+      /** @type {Record<string, number[]>} */ (st.fields)[f] = [
+        rand(seed, k, 0) * NOISE_TILE + (rand(seed, k, pull + 1) - 0.5) * s,
+        rand(seed, k, 1) * NOISE_TILE + (rand(seed, k + 7, pull + 1) - 0.5) * s,
+      ];
+    });
+    st.pins = { base: rand(seed, 99, 0) * 100, pull: boils ? (pull % 997) + 1 : 0, move: amount("pinholes") };
+
+    // The first drum in print order is the reference; the others land a little differently on
+    // each pull.
+    const jitter = this.drums.map((d) => {
+      if (!boils || reg <= 0 || d.index === this.order[0]) return [0, 0];
+      const t = rand(seed, 50 + d.index, pull) * 2 * Math.PI;
+      const r = Math.sqrt(rand(seed, 60 + d.index, pull)) * reg;
+      return [r * Math.cos(t), r * Math.sin(t)];
+    });
+    return { jitter, boiling };
+  }
+
   /** Recomputes the overlap colors when inks, density, order or paper change. */
   updateColors() {
     const inks = this.drums.map((d) => /** @type {import("./color/types.js").Ink} */ (d.ink));
@@ -205,15 +348,26 @@ export class Press {
     const pd = p.pixelDensity();
     this.state.page = [p.width * pd, p.height * pd];
     const show = this.view.show;
-    for (const d of this.drums) d.updateUniforms(k, pd);
+    const fx = this.effectStrengths();
+    // The master view shows the stencil, so no ink or paper texture.
+    this.state.fx = Object.fromEntries(EFFECTS.map((e) => [e, show === "print" ? fx[e] || 0 : 0]));
+    this.state.tu = (this.dpi * pd) / 120;
+    const { jitter, boiling } = this.updatePull(fx);
+    this.ensurePrinter(fx, boiling);
+    for (const d of this.drums) d.updateUniforms(k, pd, jitter[d.index]);
     if (show === "print") {
       this.updateColors();
     } else {
       this.masterView(this.drum(/** @type {number | string} */ (show)).index);
     }
     const key = JSON.stringify([
+      this.printerKey,
       this.state.page,
       this.state.P,
+      this.state.fx,
+      this.state.fields,
+      this.state.pins,
+      this.state.bakeShift,
       this.drums.map((d) => [
         d.version,
         d.uniforms.offset,
@@ -226,7 +380,7 @@ export class Press {
     ]);
     if (key !== this.lastKey) {
       this.lastKey = key;
-      this.printer.draw(this.cache);
+      /** @type {NonNullable<Press["printer"]>} */ (this.printer).draw(this.cache);
       this.renders++;
     }
     if (show !== "print") this.primariesKey = "";
@@ -260,6 +414,7 @@ export class Press {
 
   /** Frees the drums and the print cache. */
   remove() {
+    this.printer?.remove();
     for (const d of this.drums) d.framebuffer.remove();
     this.cache.remove();
   }
@@ -359,15 +514,29 @@ export class Drum {
    * Converts the live properties into shader units.
    * @param {number} k Device pixels per unit.
    * @param {number} pd Pixel density.
+   * @param {number[]} [jitter] Registration jitter for this pull, in units.
    */
-  updateUniforms(k, pd) {
+  updateUniforms(k, pd, jitter = [0, 0]) {
     const u = this.uniforms;
     const rad = Math.PI / 180;
-    u.offset = [this.offset[0] * k, this.offset[1] * k];
+    u.offset = [(this.offset[0] + jitter[0]) * k, (this.offset[1] + jitter[1]) * k];
     u.rotation = this.rotation * rad;
     u.angle = this.screen.angle * rad;
     u.cell = (this.press.dpi * pd) / this.screen.lpi;
     u.visible = this.visible ? 1 : 0;
     u.invert = this.invert ? 1 : 0;
   }
+}
+
+/**
+ * A repeatable random number in [0, 1) from three integers.
+ * @param {number} a
+ * @param {number} b
+ * @param {number} c
+ */
+function rand(a, b, c) {
+  let h = Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul(b | 0, 0x165667b1) ^ Math.imul(c | 0, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }

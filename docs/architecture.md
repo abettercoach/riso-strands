@@ -25,6 +25,12 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   and overprint or knockout (with `overlap`).
 - `press.print()` skips work when nothing changed and nothing boils. `press.time` drives boil, so
   recordings repeat. `press.view` shows the print or the masters.
+- Texture effects: `edges`, `tooth` (ink skips the paper's valleys), `paperTexture`, `pinholes`,
+  `streaks`, `drift`, `mottle`. `press.effects` holds their strengths (0–1; mottle is off by default);
+  `false` leaves one out of the shader. `press.boil` sets `rate` (pulls per second, default 12),
+  how much each effect changes per pull, and `registration` jitter (default 0.15 mm). By default
+  the ink boils (pinholes, streaks, drift, mottle) and the paper and edges don't. `press.seed`
+  makes the texture repeatable.
 - Experimental until M4.
 
 ## How a frame works
@@ -40,9 +46,12 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
    - applies the texture effects
    - blends the overlap colors by coverage, with Yule–Nielsen
    *(ADR-0003)*
-4. **Texture effects come from textures, not `noise()`.** Fields that don't change are baked
-   once per size, zoom or export tile. Animated fields ("boil") read a shipped tileable noise
-   texture, shifted by the seed. The boil controls (#15) decide which is which. *(ADR-0003)*
+4. **Texture effects come from textures, not `noise()`.** Fields that don't boil are baked with
+   p5's `noise()` once per size, seed or export tile. Fields that boil read a tileable noise
+   texture (generated on the GPU at startup), moved each pull. A static effect set to boil moves
+   from the bake to the noise texture, which costs a rebuild and about 3× the shader time.
+   3 drums at 1080p with every effect: 0.38 ms on the M5 Pro (no effects: 0.17 ms).
+   *(ADR-0003, spike 05)*
 5. **Export renders in tiles** sized from the device's limits, read back per tile. *(ADR-0003)*
 
 ## Pieces
@@ -50,9 +59,9 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
 | Piece | Language | Role | Decided in |
 |---|---|---|---|
 | Color model | JS (no p5) | Ink spectra → overlap colors (Neugebauer); later a spectral-12 path for >6 drums | ADR-0003 |
-| Shader generator | JS + p5.strands | Builds the print shader per configuration (drum count, screen modes) | ADR-0003 |
+| Shader generator | JS + p5.strands | Builds the print and bake shaders per configuration (drum count, screens, effects, what boils) | ADR-0003 |
 | Drums | p5 | One `p5.Framebuffer` per ink, drawn by the sketch | ADR-0003 |
-| Texture fields | p5.strands + asset | Bake pass for static fields; shipped noise texture for animated ones | ADR-0003 |
+| Texture fields | p5.strands | Bake pass for static fields; GPU-generated noise texture for animated ones; precomputed blue noise for the grain screen | ADR-0003 |
 | Export | JS | Tiled render + readback | ADR-0003 |
 | Color-data scripts | Python (colour-science 0.4.7) | Produce the ink spectra (`reference/riso-handoff/color-data/`) | handoff |
 

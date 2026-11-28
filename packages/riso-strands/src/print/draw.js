@@ -1,0 +1,40 @@
+// Helpers for the shader passes: the print, the bakes and the noise texture.
+
+/**
+ * Draws a filter shader over a whole target (or the canvas) as a plane, in device pixels.
+ * Writes the shader's output with no blending. p5's filter shader multiplies RGB by alpha, so
+ * passes that store data use RGB and leave alpha at 1.
+ * @param {any} p
+ * @param {any} shader
+ * @param {any} [target] A p5.Framebuffer.
+ * @param {any} [tex0] What the filter's own input texture is bound to.
+ */
+export function drawFilter(p, shader, target, tex0) {
+  const w = target ? target.width : p.width;
+  const h = target ? target.height : p.height;
+  const pd = target ? target.density : p.pixelDensity();
+  if (target) target.begin();
+  p.push();
+  p.clear();
+  p.noStroke();
+  p.resetMatrix();
+  p.blendMode(p.REPLACE);
+  p.shader(shader);
+  if (tex0) shader.setUniform("tex0", tex0);
+  shader.setUniform("canvasSize", [w * pd, h * pd]);
+  shader.setUniform("texelSize", [1 / (w * pd), 1 / (h * pd)]);
+  p.plane(w, h);
+  p.pop();
+  if (target) target.end();
+}
+
+/**
+ * The texture must wrap. A sketch's textureWrap() call resets every texture, so this is
+ * re-applied before each print (a cheap check when nothing changed).
+ * @param {any} p
+ * @param {any} tex A p5.Image or p5.Framebuffer.
+ */
+export function repeat(p, tex) {
+  const t = p._renderer.getTexture(tex);
+  if (t.wrapS !== p.REPEAT || t.wrapT !== p.REPEAT) t.setWrapMode(p.REPEAT, p.REPEAT);
+}
