@@ -22,7 +22,9 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   uniforms, free to change every frame.
 - The sketch draws into drums (`drum.draw(fn)`, `begin()` / `end()`) or with swatches: a shape
   drawn once, written into several drums at set amounts, with a mode (`cover`, `add`, `invert`)
-  and overprint or knockout (with `overlap`).
+  and overprint or knockout (with `overlap`). An ink's amount can be a gradient
+  (`riso.gradient(from, to, { angle | radial })`) across the swatch's `over` area: a box, the
+  sheet, or `"drawn"` (measured by a GPU readback; for occasional drawing). *(ADR-0010)*
 - `press.print()` skips work when nothing changed and nothing boils. `press.time` drives boil, so
   recordings repeat. `press.view` shows the print or the masters.
 - **The view and the sheet** *(ADR-0009)*: `press.view.x`, `y` (sheet position at the canvas's
