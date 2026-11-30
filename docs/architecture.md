@@ -30,6 +30,9 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   and the texture is anchored to the sheet. Zoomed out, rulings finer than about 3.5 device pixels
   per line coarsen for display and sub-pixel texture fades, unless `press.view.exact`. The `sheet`
   option (`[width, height]`) is what misregistration turns about and what export covers.
+  Drawing with `pinned: true` stays put on the screen, its halftone and texture anchored to the
+  canvas, in the same print and drawing order. No sheet edge; `maxDensity` caps the press's pixel
+  density for low-memory devices.
 - **The color it prints** *(ADR-0009)*: `press.color(...inks)` is the p5 color of one ink or an
   overprint at the current densities, order and paper; `press.lightness(...inks)` its L\*.
 - Texture effects: `edges`, `tooth` (ink skips the paper's valleys), `paperTexture`, `pinholes`,
