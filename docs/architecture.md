@@ -25,6 +25,13 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   and overprint or knockout (with `overlap`).
 - `press.print()` skips work when nothing changed and nothing boils. `press.time` drives boil, so
   recordings repeat. `press.view` shows the print or the masters.
+- **The view and the sheet** *(ADR-0009)*: `press.view.x`, `y` (sheet position at the canvas's
+  top-left, in the press's units) and `zoom` pan and zoom the print; drawing stays in sheet units
+  and the texture is anchored to the sheet. Zoomed out, rulings finer than about 3.5 device pixels
+  per line coarsen for display and sub-pixel texture fades, unless `press.view.exact`. The `sheet`
+  option (`[width, height]`) is what misregistration turns about and what export covers.
+- **The color it prints** *(ADR-0009)*: `press.color(...inks)` is the p5 color of one ink or an
+  overprint at the current densities, order and paper; `press.lightness(...inks)` its L\*.
 - Texture effects: `edges`, `tooth` (ink skips the paper's valleys), `paperTexture`, `pinholes`,
   `streaks`, `drift`, `mottle`. `press.effects` holds their strengths (0–1; mottle is off by default);
   `false` leaves one out of the shader. `press.boil` sets `rate` (pulls per second, default 12),
