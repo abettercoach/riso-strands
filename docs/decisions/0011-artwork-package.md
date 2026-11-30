@@ -3,7 +3,6 @@
 - **Status:** Accepted, 2026-11-30 (the data schema follows as its own document before the build)
 - **Deciders:** Owner
 - **Issues:** #50; decides #10 and absorbs #12; builds on spike #53 (`spikes/06-instancing/`)
-- **Number:** provisional (ADR-0009 and ADR-0010 are on other branches); renumber at merge.
 
 ## Context
 Apps built on the library print many objects at once: cards with shapes, type and patterns,
@@ -45,11 +44,14 @@ any zoom (the prototype's text atlas). This covers #12's limits without a WOFF2 
 absorbed here rather than a separate library.
 
 **In scope:** rectangles (corner radius), ellipses, triangles, lines and arrows, freehand strokes;
-fill or outline; type as above, straight or along an arc; solid, gradient and cut-pattern fills (lines, crosshatch, contour,
+fill or outline; type as above, straight or along an arc (a curve amount bends the baseline into
+a circle's arc, up or down, letter by letter, with the same inks, outline and knockout; type along
+any drawn line is left for later); solid, gradient and cut-pattern fills (lines, crosshatch, contour,
 stipple, wood grain, weave, topographic, fingerprint, brick, rings, rays, ripple, spiral, waves);
 swatches with modes (cover, add, invert), knockout and trap on shapes, type and pattern strands;
 frames that clip (rounded, turned with the frame); masks, several per group, clipping to their
-union; groups; drawing order; hit testing (which object is under a point, respecting clips and
+union; groups; drawing order; objects and groups pinned to the screen (ADR-0009), in the same
+drawing order as the rest; hit testing (which object is under a point, respecting clips and
 masks).
 
 **Out of scope (the app's):** editing, selection, interface, cursors, multiplayer, color that
@@ -70,6 +72,3 @@ makes masters of it and prints them.
 - Follow-up issues: the schema document; the package skeleton and build; shapes and fills;
   patterns; type; frames, masks and groups; knockout and trap; hit testing; the 8-bit fallback;
   Riso Room on artwork.
-- Curved type: type can be set along an arc (a curve amount: the baseline bends into a circle's arc,
-  up or down), letter by letter, with the same inks, outline and knockout. Type along any drawn line
-  is left for later. Owner's choice, 2026-11-30.
