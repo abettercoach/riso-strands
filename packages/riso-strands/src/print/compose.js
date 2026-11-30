@@ -15,6 +15,10 @@
 //   add     d = max(d, a·m)
 //   invert  d = mix(d, 1 − d, a·m)
 //   over    d = mix(d, gray, alpha)    (a direct draw: what was drawn, by its coverage)
+//
+// The drum's red channel is its coverage. Its green channel marks pinned drawing (ADR-0009): each
+// write sets it to 1 (pinned) or 0 (on the sheet) under its mask, so the mark follows whatever was
+// drawn last at a pixel, and the print anchors that pixel's screen and texture to the canvas.
 
 import { drawFilter, fit } from "./draw.js";
 
@@ -28,6 +32,7 @@ const SHEETS = 3;
  * @property {number} mode 0 cover, 1 add, 2 invert (swatches).
  * @property {number} amount
  * @property {number} reach Erosion in device pixels.
+ * @property {boolean} [pinned] Drawn in canvas pixels, its screen and texture anchored to the canvas.
  */
 
 /** @param {any} press */
@@ -79,10 +84,12 @@ export function createComposer(press) {
   }
 
   /**
-   * Starts drawing into a slot: a cleared channel (white, no stroke), or a cleared sheet.
+   * Starts drawing into a slot: a cleared channel (white, no stroke), or a cleared sheet. Sheet
+   * drawing gets the press's view; pinned drawing is in canvas pixels.
    * @param {{sheet: number, channel: number}} slot
+   * @param {boolean} [pinned]
    */
-  function begin(slot) {
+  function begin(slot, pinned = false) {
     const fb = sheets[slot.sheet];
     const gl = p._renderer.GL;
     fb.begin();
@@ -96,7 +103,7 @@ export function createComposer(press) {
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
     p.push();
-    press.applyView();
+    if (!pinned) press.applyView();
     if (c < 3) {
       p.noStroke();
       p.fill(255);
@@ -111,7 +118,7 @@ export function createComposer(press) {
 
   /** The shader for one drum's list of writes. */
   function shaderFor(/** @type {boolean} */ fresh, /** @type {Write[]} */ writes) {
-    const key = `${fresh}|${writes.map((w) => `${w.sheet}${w.channel}${w.mode}${w.reach > 0 ? "e" : ""}`)}`;
+    const key = `${fresh}|${writes.map((w) => `${w.sheet}${w.channel}${w.mode}${w.reach > 0 ? "e" : ""}${w.pinned ? "p" : ""}`)}`;
     let sh = shaders.get(key);
     if (!sh) {
       sh = p.buildFilterShader(source(fresh, writes), { p, st });
@@ -151,6 +158,13 @@ export function createComposer(press) {
 const CH = ["r", "g", "b"];
 
 /**
+ * a over b by t, as b·(1 − t) + a·t. Not mix(): GPUs compute that as b + (a − b)·t, so a full
+ * cover (t = 1) could land a level off depending on what was underneath.
+ */
+const over = (/** @type {string} */ b, /** @type {string} */ a, /** @type {string} */ t) =>
+  `${b} * (1.0 - ${t}) + ${a} * ${t}`;
+
+/**
  * @param {boolean} fresh Start from a cleared drum instead of reading it.
  * @param {Write[]} writes
  */
@@ -164,12 +178,15 @@ function source(fresh, writes) {
     if (w.reach > 0) s += `  const reach${j} = p.uniformFloat(() => st.writes[${j}].reach);\n`;
   });
   s += "  p.filterColor.begin();\n  const uv = p.filterColor.texCoord;\n";
-  s += fresh ? "  let d = 0.0;\n" : "  let d = p.getTexture(prev, uv).r;\n";
+  s += fresh
+    ? "  let d = 0.0;\n  let f = 0.0;\n"
+    : "  const pv = p.getTexture(prev, uv);\n  let d = pv.r;\n  let f = pv.g;\n";
   for (const i of used) s += `  const t${i} = p.getTexture(sheet${i}, uv);\n`;
   writes.forEach((w, j) => {
     if (w.channel === 3) {
       // getTexture un-premultiplies, so this is the drawn gray over the drum by its coverage.
-      s += `  d = p.mix(d, t${w.sheet}.r, t${w.sheet}.a);\n`;
+      s += `  d = ${over("d", `t${w.sheet}.r`, `t${w.sheet}.a`)};\n`;
+      s += `  f = ${over("f", w.pinned ? "1.0" : "0.0", `t${w.sheet}.a`)};\n`;
       return;
     }
     const c = CH[w.channel];
@@ -192,10 +209,11 @@ function source(fresh, writes) {
       }
     }
     const a = `amount${j}`;
-    if (w.mode === 0) s += `  d = p.mix(d, ${a}, m${j});\n`;
+    if (w.mode === 0) s += `  d = ${over("d", a, `m${j}`)};\n`;
     else if (w.mode === 1) s += `  d = p.max(d, ${a} * m${j});\n`;
-    else s += `  d = p.mix(d, 1.0 - d, ${a} * m${j});\n`;
+    else s += `  d = ${over("d", "(1.0 - d)", `${a} * m${j}`)};\n`;
+    s += `  f = ${over("f", w.pinned ? "1.0" : "0.0", `m${j}`)};\n`;
   });
-  s += "  p.filterColor.set([d, d, d, 1.0]);\n  p.filterColor.end();\n}";
+  s += "  p.filterColor.set([d, f, d, 1.0]);\n  p.filterColor.end();\n}";
   return s;
 }

@@ -34,7 +34,9 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   option (`[width, height]`) is what misregistration turns about and what export covers; outside
   the sheet each drum keeps the shift it has at the sheet's edge.
   Drawing with `pinned: true` stays put on the screen, its halftone and texture anchored to the
-  canvas, in the same print and drawing order. No sheet edge; `maxDensity` caps the press's pixel
+  canvas, in the same print and drawing order. Each write marks its pixels pinned or not in the
+  drum's green channel; the print takes the canvas's screen and texture where any drum's mark is
+  set, and reads still texture there from the noise texture (the bakes are in sheet space). No sheet edge; `maxDensity` caps the press's pixel
   density for low-memory devices.
 - **The color it prints** *(ADR-0009)*: `press.color(...inks)` is the p5 color of one ink or an
   overprint at the current densities, order and paper; `press.lightness(...inks)` its L\*.

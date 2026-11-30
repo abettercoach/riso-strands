@@ -163,3 +163,87 @@ test("maxDensity caps the print's and the drums' density", async ({ page }) => {
   expect(r.print).toBe(1.5);
   expect(r.drum).toBe(1.5);
 });
+
+// Pinned drawing (ADR-0009): a card in canvas pixels, over a sheet that pans and zooms.
+const PINNED = `
+  const press = riso.createPress(p, { inks: ["blue", "fluorescentPink"], units: "px", seed: 5,
+    effects: { mottle: true } });
+  press.boil.rate = 0;
+  const sheet = press.swatch({ blue: 0.4, fluorescentPink: 0.3 });
+  const card = press.swatch({ blue: 0.55, fluorescentPink: 0.8 }, { pinned: true, knockout: true });
+  const at = (x, y, zoom) => {
+    Object.assign(press.view, { x, y, zoom });
+    press.clear();
+    sheet.draw(() => p.rect(-400, -300, 800, 600));
+    card.draw(() => p.rect(-24, -24, 48, 48));
+    press.print();
+    return read();
+  };`;
+
+/** The canvas's RGBA inside [x0, x1) × [y0, y1), rows counted from the top. */
+function region(/** @type {number[]} */ px, x0 = 44, x1 = 84, y0 = 12, y1 = 52) {
+  const out = [];
+  for (let y = y0; y < y1; y++) {
+    const row = 63 - y;
+    for (let x = x0; x < x1; x++) out.push(...px.slice((row * 128 + x) * 4, (row * 128 + x) * 4 + 3));
+  }
+  return out;
+}
+
+test("a pinned card prints the same at every zoom and pan", async ({ page }) => {
+  const r = /** @type {number[][]} */ (
+    await sketch(
+      page,
+      `${PINNED} return [at(0, 0, 1), at(37, 11, 0.5), at(-500, 300, 3), at(1e6, 2e5, 0.1)];`,
+    )
+  );
+  // Inside the card, every print is the same. Inset by mottle's reach (up to 12 texture units,
+  // about 10 px): whether ink starves depends on the ink around it, here the sheet's.
+  const inside = r.map((px) => region(px, 52, 76, 20, 44));
+  for (const k of [1, 2, 3]) expect(inside[k]).toEqual(inside[0]);
+  // Outside it, the sheet changes with the view.
+  const outside = r.map((px) => region(px, 2, 30, 2, 60));
+  expect(outside[2]).not.toEqual(outside[0]);
+});
+
+test("pinned drawing is in canvas pixels; the view doesn't move it", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["blue"], screens: "solid", effects: false, units: "px" });
+     press.drum(0).offset = [0, 0];
+     press.view.zoom = 3;
+     press.view.x = 40;
+     // 10 canvas pixels square at the canvas's top-left.
+     press.drum(0).draw(() => { p.fill(255); p.rect(-64, -32, 10, 10); }, { pinned: true });
+     press.print();
+     return { in: p.get(8, 8)[0], out: p.get(14, 14)[0], paper: p.get(100, 50)[0] };`,
+  );
+  expect(r.in).toBeLessThan(r.paper - 50);
+  expect(r.out).toBe(r.paper);
+});
+
+test("the pin follows drawing order: sheet drawing over a pinned card is anchored to the sheet", async ({
+  page,
+}) => {
+  const r = /** @type {number[][]} */ (
+    await sketch(
+      page,
+      `${PINNED}
+       const top = press.swatch({ blue: 0.5 });
+       const over = (x, y, zoom) => {
+         Object.assign(press.view, { x, y, zoom });
+         press.clear();
+         sheet.draw(() => p.rect(-400, -300, 800, 600));
+         card.draw(() => p.rect(-24, -24, 48, 48));
+         // A sheet rectangle drawn after the card, covering the card's right half on screen.
+         top.draw(() => { const k = 1 / zoom; p.translate(-64 + x, -32 + y); p.scale(k); p.translate(64, 32); p.rect(0, -24, 24, 48); });
+         press.print();
+         return read();
+       };
+       return [over(0, 0, 1), over(-500, 300, 3)];`,
+    )
+  );
+  // The card's left half stays put; its right half, now sheet drawing, follows the view.
+  expect(region(r[1], 52, 58, 20, 44)).toEqual(region(r[0], 52, 58, 20, 44));
+  expect(region(r[1], 68, 84)).not.toEqual(region(r[0], 68, 84));
+});

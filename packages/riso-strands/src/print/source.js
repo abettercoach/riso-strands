@@ -54,6 +54,8 @@ export const EFFECTS = /** @type {const} */ ([
  * @property {Effect[]} [effects] Default none.
  * @property {("edges" | "sheet")[]} [boiling] Static fields that boil, so aren't baked. "sheet"
  *   is the paper's surface (tooth and paper texture).
+ * @property {boolean} [pinned] Some drawing is pinned to the canvas (ADR-0009): read the drums'
+ *   pinned mark and anchor those pixels' screen and texture to the canvas.
  */
 
 /** @param {number} x */
@@ -120,13 +122,31 @@ export function bakeSources(config) {
 }
 
 /**
+ * A uniform that depends on where the print is anchored. With pinned drawing, it's the sheet's
+ * value or the canvas's, per pixel (`pin`, 0 or 1). Not mix(): GPUs compute it as x + (y − x)·t,
+ * which loses the canvas's value when the sheet's is large.
+ * @param {boolean} pinned
+ * @param {string} name
+ * @param {string} kind p5 uniform kind: Float, Vector2, Vector4.
+ * @param {string} sheet Path to the sheet's value.
+ * @param {string} canvas Path to the canvas's value.
+ */
+function anchored(pinned, name, kind, sheet, canvas) {
+  if (!pinned) return `  const ${name} = p.uniform${kind}(() => ${sheet});\n`;
+  return `  const ${name}S = p.uniform${kind}(() => ${sheet});
+  const ${name}P = p.uniform${kind}(() => ${canvas});
+  const ${name} = ${name}S * (1.0 - pin) + ${name}P * pin;
+`;
+}
+
+/**
  * One drum's coverage, as strands statements that define `a<i>`.
  * @param {number} i
  * @param {(typeof SCREENS)[number]} screen
  * @param {Set<Effect>} fx
  * @param {Map<string, string>} baked Baked field name → where to read it.
  */
-function drumSource(i, screen, fx, baked) {
+function drumSource(i, screen, fx, baked, pinned = false) {
   const d = `state.drums[${i}]`;
   const tu = fx.size > 0 || screen === "grain";
   const solid = fx.has("mottle");
@@ -138,10 +158,10 @@ function drumSource(i, screen, fx, baked) {
 `;
   if (screen !== "grain" && screen !== "solid") {
     if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);\n`;
-    s += `  const cell${i} = p.uniformFloat(() => ${d}.cellShown);\n`;
-    // Where the screen's cells fall at this canvas's corner: fractional phase (and for bayer, the
-    // whole cell index mod 8).
-    s += `  const ph${i} = p.uniformVector4(() => ${d}.phase);\n`;
+    // The cell on screen, and where the screen's cells fall at this canvas's corner: fractional
+    // phase (and for bayer, the whole cell index mod 8). Pinned pixels use the canvas's.
+    s += anchored(pinned, `cell${i}`, "Float", `${d}.cellShown`, `${d}.cellPin`);
+    s += anchored(pinned, `ph${i}`, "Vector4", `${d}.phase`, `${d}.phasePin`);
   }
   // Misregistration: this pass's sheet sits rotated about the sheet's center and shifted. A rotation
   // is a shift that grows with the distance from the center, (R − I)(S − C): outside the sheet it
@@ -317,45 +337,45 @@ export function printSource(config) {
   const boilsSheet = sheet && boiling.includes("sheet");
   const boilsEdges = fx.has("edges") && boiling.includes("edges");
   // The noise texture serves the fields that boil.
-  const live = fx.has("streaks") || fx.has("drift") || fx.has("mottle") || boilsSheet || boilsEdges;
+  const pinned = !!config.pinned;
+  // Pinned pixels read the still fields from the noise texture (the bakes are in sheet space).
+  const live =
+    fx.has("streaks") ||
+    fx.has("drift") ||
+    fx.has("mottle") ||
+    boilsSheet ||
+    boilsEdges ||
+    (pinned && fields.length > 0);
+  if (pinned) {
+    const alt = (/** @type {string} */ name) => {
+      if (name === "fine")
+        return `${nz("pu * 0.6 + [oSheet.x, oSheet.y]", "g")} * 0.5 + ${nz("[pu.x * 0.9, pu.y * 0.09] + [oSheet.z, oSheet.w]", "b")} * 0.5`;
+      if (name === "ph") return `${nz("pu * 0.05 + oSheetPh", "r")} * 0.4 + fine * 0.6`;
+      const i = name.replace(/\D/g, "");
+      if (name.startsWith("rag")) return nz(`su${i} * 0.45 + oEdges${i}`, "r");
+      return nz(`su${i} * 0.02 + oReach${i}`, "g");
+    };
+    for (const [name, at] of baked) baked.set(name, `(${at} * (1.0 - pin) + (${alt(name)}) * pin)`);
+  }
+  /** @param {string} name @param {string} kind @param {string} path Under state.at / state.atPin. */
+  const view = (name, kind, path) => anchored(pinned, name, kind, `state.at.${path}`, `state.atPin.${path}`);
 
   let s = `function () {
-  const sheetQ = p.uniformVector2(() => state.at.sheetQ);
-  const sheetH = p.uniformVector2(() => state.at.sheetH);
-  const zoom = p.uniformFloat(() => state.at.zoom);
   const spread = p.uniformFloat(() => state.spread);
   const invN = p.uniformFloat(() => 1 / state.yn);
   const nYN = p.uniformFloat(() => state.yn);
 `;
-  if (fx.size > 0 || screens.includes("grain")) s += "  const tu = p.uniformFloat(() => state.at.tu);\n";
   if (live) s += "  const noise = p.uniformTexture(() => state.noise);\n";
   for (let k = 0; k < bakes; k++) s += `  const bake${k} = p.uniformTexture(() => state.bake[${k}]);\n`;
   // Where this canvas falls in the baked fields: bake pixel = local pixel × xf.x + xf.yz.
   if (bakes > 0)
     s +=
       "  const bxf = p.uniformVector3(() => state.bakeAt.xf);\n  const bsz = p.uniformVector2(() => state.bakeAt.size);\n";
-  if (screens.includes("grain")) s += "  const grain = p.uniformVector4(() => state.at.grain);\n";
   if (screens.includes("grain")) s += "  const blue = p.uniformTexture(() => state.blue);\n";
   if (screens.includes("elliptical")) s += "  const lut = p.uniformTexture(() => state.elliptical);\n";
   if (screens.includes("bayer")) s += "  const bayer = p.uniformTexture(() => state.bayer);\n";
-  const cap = (/** @type {string} */ n) => n[0].toUpperCase() + n.slice(1);
-  for (const e of EFFECTS)
-    if (fx.has(e)) s += `  const fx${cap(e)} = p.uniformFloat(() => state.at.fx.${e});\n`;
-  // Noise-field offsets, per drum: the pull's offset plus where the canvas sits (state.at).
-  for (const f of ["streaks", "drift", "mottle"]) {
-    if (!fx.has(/** @type {Effect} */ (f))) continue;
-    for (let i = 0; i < drums; i++)
-      s += `  const o${cap(f)}${i} = p.uniformVector2(() => state.at.${f}[${i}]);\n`;
-  }
-  if (boilsEdges)
-    for (let i = 0; i < drums; i++)
-      s += `  const oEdges${i} = p.uniformVector2(() => state.at.edges[${i}]);\n`;
-  if (boilsSheet)
-    s +=
-      "  const oSheet = p.uniformVector4(() => state.at.sheet);\n  const oSheetPh = p.uniformVector2(() => state.at.sheetPh);\n";
   if (fx.has("pinholes")) {
-    s += `  const pinAt = p.uniformVector4(() => state.at.pins);
-  const pinBase = p.uniformFloat(() => state.pins.base);
+    s += `  const pinBase = p.uniformFloat(() => state.pins.base);
   const pinPull = p.uniformFloat(() => state.pins.pull);
   const pinMove = p.uniformFloat(() => state.pins.move);
 `;
@@ -366,17 +386,46 @@ export function printSource(config) {
   // Pixel centers, local to the canvas.
   const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
+  if (pinned) {
+    // Pinned where any drum's last drawing at this pixel was pinned (the drums' green channel).
+    s += "  let pin = 0.0;\n";
+    for (let i = 0; i < drums; i++) {
+      s += `  const pd${i} = p.uniformTexture(() => state.drums[${i}].framebuffer);
+  pin = p.max(pin, p.getTexture(pd${i}, px / size).g);
+`;
+    }
+    s += "  pin = p.step(0.5, pin);\n";
+  }
+  // Where the print is anchored: the sheet through the view, or (pinned) the canvas.
+  s +=
+    view("sheetQ", "Vector2", "sheetQ") + view("sheetH", "Vector2", "sheetH") + view("zoom", "Float", "zoom");
+  if (fx.size > 0 || screens.includes("grain")) s += view("tu", "Float", "tu");
+  if (screens.includes("grain")) s += view("grain", "Vector4", "grain");
+  const cap = (/** @type {string} */ n) => n[0].toUpperCase() + n.slice(1);
+  for (const e of EFFECTS) if (fx.has(e)) s += view(`fx${cap(e)}`, "Float", `fx.${e}`);
+  // Noise-field offsets, per drum: the pull's offset plus where the canvas sits.
+  for (const f of ["streaks", "drift", "mottle"]) {
+    if (!fx.has(/** @type {Effect} */ (f))) continue;
+    for (let i = 0; i < drums; i++) s += view(`o${cap(f)}${i}`, "Vector2", `${f}[${i}]`);
+  }
+  if (boilsEdges || (pinned && fx.has("edges")))
+    for (let i = 0; i < drums; i++) s += view(`oEdges${i}`, "Vector2", `edges[${i}]`);
+  if (pinned && fx.has("mottle"))
+    for (let i = 0; i < drums; i++) s += view(`oReach${i}`, "Vector2", `reach[${i}]`);
+  if (boilsSheet || (pinned && sheet))
+    s += view("oSheet", "Vector4", "sheet") + view("oSheetPh", "Vector2", "sheetPh");
+  if (fx.has("pinholes")) s += view("pinAt", "Vector4", "pins");
   if (bakes > 0) s += "  const buv = (px * bxf.x + [bxf.y, bxf.z]) / bsz;\n";
   for (let k = 0; k < bakes; k++) s += `  const bk${k} = p.getTexture(bake${k}, buv);\n`;
   // The sheet's surface: fiber-scale relief (tooth) and cloudy formation (shading only).
+  if (sheet && (boilsSheet || pinned)) s += "  const pu = px / tu;\n";
   if (boilsSheet) {
-    s += `  const pu = px / tu;
-  const fine = ${nz("pu * 0.6 + [oSheet.x, oSheet.y]", "g")} * 0.5 + ${nz("[pu.x * 0.9, pu.y * 0.09] + [oSheet.z, oSheet.w]", "b")} * 0.5;
+    s += `  const fine = ${nz("pu * 0.6 + [oSheet.x, oSheet.y]", "g")} * 0.5 + ${nz("[pu.x * 0.9, pu.y * 0.09] + [oSheet.z, oSheet.w]", "b")} * 0.5;
 `;
   } else if (sheet) {
     s += `  const fine = ${baked.get("fine")};\n`;
   }
-  for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked);
+  for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked, pinned);
   for (let i = 0; i < drums; i++) s += `  const b${i} = 1.0 - a${i};\n`;
   // Yule–Nielsen modified Neugebauer: Demichel weights over the 2^N overlap colors.
   s += "  const e = [invN, invN, invN];\n  let acc = [0.0, 0.0, 0.0];\n";
