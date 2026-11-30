@@ -230,6 +230,12 @@
       sh = p.buildColorShader(objectShader, { p, st });
       quad = p.buildGeometry(() => p.plane(1, 1));
       makeBoard(opt.n);
+      window.probe = () => {
+        const pr = window.spike.press;
+        if (!pr) return null;
+        const d = pr.drum(0);
+        return { pd: p.pixelDensity(), cache: [pr.cache.width, pr.cache.height, pr.cache.density], drum: [d.current.width, d.current.height, d.current.density], cell: d.uniforms.cell, dpi: pr.dpi, lpi: d.screen.lpi };
+      };
       window.spike = { p, press, st, opt, shader: sh, get dataFb() { return dataFb; }, makeBoard };
       if (location.hash === "#bench") {
         p.noLoop();
@@ -280,6 +286,7 @@
         ["1,000 objects → 3 drums, direct, instances().rect()", () => set({ drums: 3, path: "direct", prim: "rect" })],
         ["4,000 objects → 3 drums, direct", () => (makeBoard(4000), set({ drums: 3, path: "direct", prim: "model" }))],
         ["10,000 objects → 3 drums, direct", () => (makeBoard(10000), set({ drums: 3, path: "direct", prim: "model" }))],
+        ["print only again (the first test can include warm-up)", () => (st.mode = "print")],
         ["for comparison: 1,000 ordinary rect()/ellipse() calls → 3 drums, drum.draw(), solid", () => (makeBoard(1000), (st.mode = "plain"), set({ drums: 3 }))],
       ];
       for (const [name, prep] of tests) {

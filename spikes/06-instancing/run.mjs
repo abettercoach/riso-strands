@@ -32,7 +32,7 @@ await ctx.route("**/*", async (route) => {
   let file;
   if (url.hostname === "cdn.jsdelivr.net" && url.pathname.startsWith("/npm/p5@2.4.0/lib/"))
     file = join(p5dir, url.pathname.split("/lib/")[1]);
-  else if (url.hostname === "spike.local") file = join(here, url.pathname);
+  else if (url.hostname === "localhost") file = join(here, url.pathname);
   else return route.abort();
   try {
     const body = await readFile(file);
@@ -44,7 +44,17 @@ await ctx.route("**/*", async (route) => {
 const tab = await ctx.newPage();
 tab.on("console", (m) => console.error(`[console.${m.type()}] ${m.text()}`));
 tab.on("pageerror", (e) => console.error(`[pageerror] ${e.message}`));
-await tab.goto(`http://spike.local/${page}${query}#bench`);
+// --probe: load without the bench, wait 8 s, print the page's log and what `window.probe()` returns.
+if (args.includes("--probe")) {
+  await tab.goto(`http://localhost/${page}${query}`);
+  await tab.waitForTimeout(8000);
+  console.log(await tab.evaluate(() => document.getElementById("log")?.textContent));
+  console.log(JSON.stringify(await tab.evaluate(() => window.probe?.()), null, 2));
+  await tab.screenshot({ path: join(here, `${page}.png`) });
+  await browser.close();
+  process.exit(0);
+}
+await tab.goto(`http://localhost/${page}${query}#bench`);
 const result = await tab.waitForFunction(() => window.benchResult, null, { timeout: 600000, polling: 500 });
 console.log(JSON.stringify(await result.jsonValue(), null, 2));
 if (args.includes("--shot")) await tab.screenshot({ path: join(here, `${page}.png`) });
