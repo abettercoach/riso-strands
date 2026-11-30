@@ -45,7 +45,7 @@ any zoom (the prototype's text atlas). This covers #12's limits without a WOFF2 
 absorbed here rather than a separate library.
 
 **In scope:** rectangles (corner radius), ellipses, triangles, lines and arrows, freehand strokes;
-fill or outline; type as above; solid, gradient and cut-pattern fills (lines, crosshatch, contour,
+fill or outline; type as above, straight or along an arc; solid, gradient and cut-pattern fills (lines, crosshatch, contour,
 stipple, wood grain, weave, topographic, fingerprint, brick, rings, rays, ripple, spiral, waves);
 swatches with modes (cover, add, invert), knockout and trap on shapes, type and pattern strands;
 frames that clip (rounded, turned with the frame); masks, several per group, clipping to their
@@ -70,5 +70,6 @@ makes masters of it and prints them.
 - Follow-up issues: the schema document; the package skeleton and build; shapes and fills;
   patterns; type; frames, masks and groups; knockout and trap; hit testing; the 8-bit fallback;
   Riso Room on artwork.
-- Open: curved type (along an arc, or along a drawn line) is a likely addition, pending the owner's
-  choice.
+- Curved type: type can be set along an arc (a curve amount: the baseline bends into a circle's arc,
+  up or down), letter by letter, with the same inks, outline and knockout. Type along any drawn line
+  is left for later. Owner's choice, 2026-11-30.
