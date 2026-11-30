@@ -3,8 +3,6 @@
 - **Status:** Accepted, 2026-11-30
 - **Deciders:** Owner
 - **Issue:** #48
-- **Number:** provisional; ADR-0009 (the press's view) is on another branch. Renumber at merge if
-  they land in the other order.
 
 ## Context
 A swatch draws a shape once and writes it into several drums, each at a fixed amount. Its mask is
@@ -34,7 +32,8 @@ sky.draw(() => p.rect(x, y, w, h));
   for one from the center of the area out to its edge. Two values for now; more stops later if
   needed, without breaking this form.
 - `over`, a swatch option, is the area the gradients run across:
-  - `[x, y, w, h]` in the press's units (sheet units, ADR-0009);
+  - `[x, y, w, h]` in the press's units (sheet units, ADR-0009), or canvas pixels for a pinned
+    swatch;
   - omitted: the whole sheet;
   - `"drawn"`: the box of what `draw()` actually drew. Measuring it reads the drawn mask back from
     the GPU, which stalls the frame until the GPU catches up: roughly a millisecond or more per
