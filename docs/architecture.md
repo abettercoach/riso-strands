@@ -7,7 +7,7 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
 
 ## Packaging *(ADR-0004)*
 - npm package **`riso-strands`** (`packages/riso-strands/`, private until M4), in a pnpm workspace
-  that will also hold the text library (#12).
+  with **`riso-strands-artwork`** (`packages/artwork/`, ADR-0011), which also covers type (#12).
 - JS (ESM) + JSDoc types. Builds: `dist/riso-strands.esm.js` for npm, and
   `dist/riso-strands.js` / `.min.js` as one file for the p5 web editor, exposing the global `riso`.
 - p5 is a peer dependency (`>=2.4.0 <3`), never imported. The library attaches with
@@ -82,6 +82,7 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
 | Drums | p5 | One `p5.Framebuffer` per ink, drawn by the sketch | ADR-0003 |
 | Texture fields | p5.strands | Bake pass for static fields; GPU-generated noise texture for animated ones; precomputed blue noise for the grain screen; tables for the elliptical dot and bayer dither (`src/print/screens.js`) | ADR-0003 |
 | Export | JS | Tiled render + readback | ADR-0003 |
+| Artwork | JS + p5.strands | Objects as data (shapes, type, patterns, gradients, frames, masks, knockout and trap) drawn into the drums with p5 instancing; type via the 2D canvas | ADR-0011 |
 | Color-data scripts | Python (colour-science 0.4.7) | Produce the ink spectra (`reference/riso-handoff/color-data/`) | handoff |
 
 ## Data
