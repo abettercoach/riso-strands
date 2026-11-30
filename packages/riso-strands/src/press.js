@@ -66,6 +66,13 @@ const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
  * @typedef {import("./color/data.js").InkName | import("./color/types.js").Ink} InkSpec
  * @typedef {(typeof SCREENS)[number]} ScreenType
  * @typedef {"print" | number | string} ViewShow
+ * @typedef {object} PressView What the canvas shows (ADR-0009).
+ * @property {ViewShow} show The print, or one drum's master.
+ * @property {number} x The sheet position at the canvas's left edge, in the press's units.
+ * @property {number} y ... and at its top edge.
+ * @property {number} zoom 1 = actual size (units at the press's dpi).
+ * @property {boolean} exact Keep the set ruling and fine texture at any zoom (no coarsening when
+ *   zoomed out).
  * @typedef {import("./print/source.js").Effect} Effect
  * @typedef {Partial<Record<Effect, number | boolean>>} Effects
  * @typedef {Partial<Record<Effect, number | boolean>> & {rate?: number, registration?: number}} Boil
@@ -86,6 +93,10 @@ const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
  * @property {boolean | Effects} [effects] Texture effects: all but mottle (default), none, or strengths by
  *   name, with `false` leaving an effect out of the shader.
  * @property {number} [seed] The random seed for the print texture. Default random.
+ * @property {number[]} [sheet] [width, height] in the press's units: misregistration turns about its
+ *   center. Default: the canvas at zoom 1.
+ * @property {number} [maxDensity] Caps the pixel density of the print and the drums, below what
+ *   `quality` picks, for devices short on GPU memory.
  */
 
 /**
@@ -144,8 +155,12 @@ export class Press {
     this.order = options.inks.map((_, i) => i);
     /** Set to a number of seconds to drive time yourself (e.g. when recording). */
     this.time = /** @type {number | null} */ (null);
-    /** @type {{ show: ViewShow }} */
-    this.view = { show: "print" };
+    /** @type {PressView} */
+    this.view = { show: "print", x: 0, y: 0, zoom: 1, exact: false };
+    /** @type {number[] | undefined} */
+    this.sheet = options.sheet;
+    /** @type {number | undefined} */
+    this.maxDensity = options.maxDensity;
     /**
      * Effect strengths (0–1), live. `false` leaves an effect out of the shader, so switching it
      * on or off rebuilds the shader.
@@ -195,8 +210,6 @@ export class Press {
       P: [],
       yn: 1.6,
       spread: 0.05,
-      page: [1, 1],
-      origin: [0, 0],
       tu: 1,
       fx: {},
       fields: {},
@@ -242,6 +255,21 @@ export class Press {
   /** Clears every drum to no ink. */
   clear() {
     for (const d of this.drums) d.clear();
+  }
+
+  /**
+   * Applies the view to drawing into the drums, so the sketch draws in sheet coordinates: p5's
+   * WEBGL coordinates (origin at the canvas center) at the view's top-left are the sheet's at the
+   * default view.
+   */
+  applyView() {
+    const v = this.view;
+    if (v.x === 0 && v.y === 0 && v.zoom === 1) return;
+    const p = this.p;
+    const k = this.pxPerUnit() / this.density();
+    p.translate(-p.width / 2, -p.height / 2);
+    p.scale(v.zoom);
+    p.translate(p.width / 2 - v.x * k, p.height / 2 - v.y * k);
   }
 
   /** Print pixels (at the press's density) per unit of `units`. */
@@ -341,7 +369,7 @@ export class Press {
 
   /** The pixel density the drums and the print are drawn at; the print is then scaled to the canvas. */
   density() {
-    const pd = this.p.pixelDensity();
+    const pd = Math.min(this.p.pixelDensity(), this.maxDensity ?? Infinity);
     if (this.quality === "full") return pd;
     if (this.quality !== "fast") throw new Error(`riso: quality is "fast" or "full", got "${this.quality}"`);
     return Math.min(pd, 2);
@@ -384,7 +412,10 @@ export class Press {
     for (const d of this.drums) d.fit();
     this.composer.flush();
     fit(p, this.cache, pd);
-    this.state.page = [p.width * pd, p.height * pd];
+    const v = this.view;
+    if (!(v.zoom > 0)) throw new Error(`riso: view.zoom must be above 0, got ${v.zoom}`);
+    this.state.view = { at: [v.x * k, v.y * k], zoom: v.zoom, exact: v.exact };
+    this.state.sheet = this.sheet && [this.sheet[0] * k, this.sheet[1] * k];
     const show = this.view.show;
     const fx = this.effectStrengths();
     // The master view shows the stencil, so no ink or paper texture.
@@ -400,7 +431,9 @@ export class Press {
     }
     const key = JSON.stringify([
       this.printerKey,
-      this.state.page,
+      [p.width, p.height, pd],
+      this.state.view,
+      this.state.sheet,
       this.state.P,
       this.state.fx,
       this.state.fields,

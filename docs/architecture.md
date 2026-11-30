@@ -31,7 +31,8 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   top-left, in the press's units) and `zoom` pan and zoom the print; drawing stays in sheet units
   and the texture is anchored to the sheet. Zoomed out, rulings finer than about 3.5 device pixels
   per line coarsen for display and sub-pixel texture fades, unless `press.view.exact`. The `sheet`
-  option (`[width, height]`) is what misregistration turns about and what export covers.
+  option (`[width, height]`) is what misregistration turns about and what export covers; outside
+  the sheet each drum keeps the shift it has at the sheet's edge.
   Drawing with `pinned: true` stays put on the screen, its halftone and texture anchored to the
   canvas, in the same print and drawing order. No sheet edge; `maxDensity` caps the press's pixel
   density for low-memory devices.
@@ -66,7 +67,11 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
    - blends the overlap colors by coverage, with Yule–Nielsen
    *(ADR-0003)*
 4. **Texture effects come from textures, not `noise()`.** Fields that don't boil are baked with
-   p5's `noise()` once per size, seed or export tile. Fields that boil read a tileable noise
+   p5's `noise()` in sheet space, at a power-of-two scale at or below the view's zoom, over the
+   view plus a margin; they're baked again when the view leaves that area, crosses a zoom step,
+   or the seed changes. Everything that depends on where the canvas sits on the sheet (screen
+   phases, noise offsets, misregistration) is folded into uniforms on the CPU in double precision,
+   so the print is the same far from the origin as near it. Fields that boil read a tileable noise
    texture (generated on the GPU at startup), moved each pull. A static effect set to boil moves
    from the bake to the noise texture, which costs a rebuild and about 3× the shader time.
    3 drums at 1080p with every effect: 0.38 ms on the M5 Pro (no effects: 0.17 ms).

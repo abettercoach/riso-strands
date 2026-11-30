@@ -96,6 +96,7 @@ export function createComposer(press) {
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
     p.push();
+    press.applyView();
     if (c < 3) {
       p.noStroke();
       p.fill(255);

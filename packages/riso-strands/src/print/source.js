@@ -9,6 +9,11 @@
 // screen → ink-film effects. Then the 2^N overlap colors are mixed with Demichel weights in
 // Yule–Nielsen space, shaded by the paper, and encoded to sRGB.
 //
+// Coordinates: the shader works in local device pixels (0 at the canvas's top-left). Everything that
+// depends on where the canvas sits on the sheet (the view, misregistration about the sheet's
+// center, screen phases, noise-field offsets) is folded into per-drum uniforms on the CPU in
+// double precision, so the print keeps its precision anywhere on the sheet (ADR-0009).
+//
 // The texture effects follow Riso Room's shader (reference/riso-handoff/riso-room/src/engine.js)
 // and keep its constants, which work in units of 1/120 inch ("texture units", `tu`). Its noise()
 // calls are too slow to run per pixel on phones, so (spike 05):
@@ -103,12 +108,10 @@ export function bakeSources(config) {
     const ch = fields.slice(k, k + 3).map((f) => f.bake);
     while (ch.length < 3) ch.push("0.0");
     out.push(`function () {
-  const tu = p.uniformFloat(() => state.tu);
-  const origin = p.uniformVector2(() => state.origin);
-  const shift = p.uniformVector2(() => state.bakeShift);
+  const tu = p.uniformFloat(() => state.bakeAt.tu);
+  const puo = p.uniformVector2(() => state.bakeAt.pu);
   p.filterColor.begin();
-  const px = p.floor(p.filterColor.texCoord * p.filterColor.canvasSize) + 0.5 + origin;
-  const pu = px / tu + shift;
+  const pu = (p.floor(p.filterColor.texCoord * p.filterColor.canvasSize) + 0.5) / tu + puo;
   p.filterColor.set([${ch.join(", ")}, 1.0]);
   p.filterColor.end();
 }`);
@@ -128,25 +131,30 @@ function drumSource(i, screen, fx, baked) {
   const tu = fx.size > 0 || screen === "grain";
   const solid = fx.has("mottle");
   let s = `
-  const off${i} = p.uniformVector2(() => ${d}.offset);
-  const rot${i} = p.uniformFloat(() => ${d}.rotation);
+  const mr${i} = p.uniformVector4(() => ${d}.misregister);
   const vis${i} = p.uniformFloat(() => ${d}.visible);
   const inv${i} = p.uniformFloat(() => ${d}.invert);
   const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
 `;
   if (screen !== "grain" && screen !== "solid") {
     if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);\n`;
-    s += `  const cell${i} = p.uniformFloat(() => ${d}.cell);\n`;
+    s += `  const cell${i} = p.uniformFloat(() => ${d}.cellShown);\n`;
+    // Where the screen's cells fall at this canvas's corner: fractional phase (and for bayer, the
+    // whole cell index mod 8).
+    s += `  const ph${i} = p.uniformVector4(() => ${d}.phase);\n`;
   }
-  // Misregistration: this pass's sheet sits rotated about the page center and shifted.
-  s += `  const q${i} = px - page * 0.5;
-  const sp${i} = [p.cos(rot${i}) * q${i}.x - p.sin(rot${i}) * q${i}.y, p.sin(rot${i}) * q${i}.x + p.cos(rot${i}) * q${i}.y] + page * 0.5 - off${i};
-  const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, page.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, page.y);
-  const uv${i} = (sp${i} - origin) / size;
+  // Misregistration: this pass's sheet sits rotated about the sheet's center and shifted. A rotation
+  // is a shift that grows with the distance from the center, (R − I)(S − C): outside the sheet it
+  // keeps the shift it has at the edge, so a board with no edge doesn't drift apart far out.
+  s += `  const mq${i} = p.clamp(sheetQ + px / zoom, sheetH * -1.0, sheetH);
+  const sp${i} = px + ([mr${i}.x * mq${i}.x - mr${i}.y * mq${i}.y, mr${i}.y * mq${i}.x + mr${i}.x * mq${i}.y] - [mr${i}.z, mr${i}.w]) * zoom;
+  const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, size.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, size.y);
+  const uv${i} = sp${i} / size;
   const raw${i} = p.getTexture(drum${i}, uv${i}).r;
   // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
 `;
+  // Texture position: local, plus where the canvas sits on the sheet (folded into each field's offset).
   if (tu) s += `  const su${i} = sp${i} / tu;\n`;
   if (solid) {
     // Is this inside a big solid? Eight reads around the pixel, at a reach that wanders, so the
@@ -165,17 +173,19 @@ function drumSource(i, screen, fx, baked) {
   // Fiber-scale raggedness on every edge.
   const rag = (/** @type {number} */ k) => (fx.has("edges") ? ` + rag${i} * ${lit(k)}` : "");
   if (fx.has("edges")) {
-    const n = baked.get(`rag${i}`) ?? nz(`su${i} * 0.45 + oEdges + ${vec(7 * i, 0)}`, "r");
+    const n = baked.get(`rag${i}`) ?? nz(`su${i} * 0.45 + oEdges${i}`, "r");
     s += `  const rag${i} = (${n} - 0.5) * fxEdges;\n`;
   }
 
+  const rot = (/** @type {string} */ v) =>
+    `[p.cos(ang${i}) * ${v}.x - p.sin(ang${i}) * ${v}.y, p.sin(ang${i}) * ${v}.x + p.cos(ang${i}) * ${v}.y] / cell${i} + [ph${i}.x, ph${i}.y]`;
   if (screen === "dot") {
     // Euclidean dot: round dots that touch at 50%, then round holes. Each pixel gets its rank:
     // the share of the cell a dot covers when its edge reaches this pixel. Ink goes where rank <
     // tone, so the inked area equals the tone. (Thresholding the distance instead gives a 25%
     // tone 39% ink and flattens the midtones.) Per quarter cell, a dot of squared radius s covers
     // πs/4, less the part past the cell's diagonal once s > 1/2.
-    s += `  const r${i} = [p.cos(ang${i}) * sp${i}.x - p.sin(ang${i}) * sp${i}.y, p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y] / cell${i};
+    s += `  const r${i} = ${rot(`sp${i}`)};
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const fa${i} = p.abs(f${i}.x);
   const fb${i} = p.abs(f${i}.y);
@@ -195,7 +205,7 @@ function drumSource(i, screen, fx, baked) {
     // and the edge is antialiased by how fast it changes per pixel. Square: diamonds in the cell
     // grid (|x| + |y|), corners meeting at 50% in a checkerboard, then square holes; the
     // threshold is exact. Elliptical: chain dots; the threshold comes from a table (screens.js).
-    s += `  const r${i} = [p.cos(ang${i}) * sp${i}.x - p.sin(ang${i}) * sp${i}.y, p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y] / cell${i};
+    s += `  const r${i} = ${rot(`sp${i}`)};
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const fa${i} = p.abs(f${i}.x);
   const fb${i} = p.abs(f${i}.y);
@@ -234,19 +244,19 @@ function drumSource(i, screen, fx, baked) {
     // lpi sets how coarse the pattern is. Square to the sheet, as a 1-bit master is: the screen
     // angle doesn't apply, nor ragged edges (dither dots are pixels). Each drum's matrix is
     // offset so overprints don't line up dot for dot.
-    s += `  const bc${i} = p.mod(p.floor(sp${i} / cell${i}) + ${vec(3 * i, 5 * i)}, 8.0);
+    s += `  const bc${i} = p.mod(p.floor(sp${i} / cell${i} + [ph${i}.x, ph${i}.y]) + [ph${i}.z, ph${i}.w] + ${vec(3 * i, 5 * i)}, 8.0);
   const th${i} = p.getTexture(bayer, (bc${i} + 0.5) / 8.0).r;
   let a${i} = p.step(th${i}, v${i}) * p.step(0.004, v${i});
 `;
   } else if (screen === "line") {
-    s += `  const r${i} = (p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y) / cell${i};
+    s += `  const r${i} = (p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y) / cell${i} + ph${i}.x;
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const aa${i} = 2.0 / cell${i};
   let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - p.abs(f${i})${rag(0.12)}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
 `;
   } else if (screen === "grain") {
     // FM grain: a blue-noise threshold, one grain per texture unit, like riso's grain screen.
-    s += `  const g${i} = p.mod(p.floor(su${i}) + ${vec(17 * i, 29 * i)}, 64.0);
+    s += `  const g${i} = p.mod(p.floor(su${i} + [grain.x, grain.y]) + [grain.z, grain.w] + ${vec(17 * i, 29 * i)}, 64.0);
   const th${i} = p.getTexture(blue, (g${i} + 0.5) / 64.0).r;
   let a${i} = p.step(th${i}, v${i} - 0.002${rag(0.03)}) * p.step(0.004, v${i});
 `;
@@ -257,14 +267,14 @@ function drumSource(i, screen, fx, baked) {
   // The ink film varies; the stencil doesn't. So these multiply the screened coverage, and a
   // solid stays solid. Roller streaks run along the feed; density drifts slowly across the sheet.
   if (fx.has("streaks")) {
-    s += `  a${i} = a${i} * p.clamp(1.0 - fxStreaks * p.max(${nz(`su${i} * [0.04, 0.0015] + oStreaks + ${vec(13 * i, 0)}`, "b")} - 0.45, 0.0) * 0.9, 0.0, 1.0);\n`;
+    s += `  a${i} = a${i} * p.clamp(1.0 - fxStreaks * p.max(${nz(`su${i} * [0.04, 0.0015] + oStreaks${i}`, "b")} - 0.45, 0.0) * 0.9, 0.0, 1.0);\n`;
   }
   if (fx.has("drift")) {
-    s += `  a${i} = a${i} * p.clamp(1.0 - fxDrift * p.max(0.55 - ${nz(`su${i} * 0.003 + oDrift + ${vec(5 * i, 0)}`, "g")}, 0.0) * 0.9, 0.0, 1.0);\n`;
+    s += `  a${i} = a${i} * p.clamp(1.0 - fxDrift * p.max(0.55 - ${nz(`su${i} * 0.003 + oDrift${i}`, "g")}, 0.0) * 0.9, 0.0, 1.0);\n`;
   }
   if (fx.has("mottle")) {
     // Ink starvation: mottled, lighter patches inside big solids.
-    s += `  a${i} = a${i} * (1.0 - fxMottle * solid${i} * p.smoothstep(0.3, 0.8, ${nz(`su${i} * 0.05 + oMottle + ${vec(3 * i, 0)}`, "r")}) * 0.6);\n`;
+    s += `  a${i} = a${i} * (1.0 - fxMottle * solid${i} * p.smoothstep(0.3, 0.8, ${nz(`su${i} * 0.05 + oMottle${i}`, "r")}) * 0.6);\n`;
   }
   if (fx.has("tooth")) {
     // Ink can't reach the valleys of uncoated paper.
@@ -275,11 +285,13 @@ function drumSource(i, screen, fx, baked) {
     // Even across the sheet: in tints most land on paper anyway, so they show in solids, without
     // the eight reads per pixel that finding solids takes.
     // Each pull re-rolls a share (pinMove) of the cells.
-    s += `  const pc${i} = p.floor(su${i} * 0.8);
+    // Cells are counted locally (pl) and named by their place on the sheet (pc), wrapped on the CPU.
+    s += `  const pl${i} = p.floor(su${i} * 0.8 + [pinAt.x, pinAt.y]);
+  const pc${i} = pl${i} + [pinAt.z, pinAt.w];
   const ps${i} = pinBase + p.step(${hash(`pc${i} + [5.3, 2.1] + pinPull * 0.37`)}, pinMove) * pinPull;
   const pin${i} = ${hash(`pc${i} + ps${i} * 17.0 + ${lit(101 * i)}`)};
   const pj${i} = [${hash(`pc${i} + [3.1, 7.7] + ps${i}`)}, ${hash(`pc${i} + [9.3, 1.9] + ps${i}`)}];
-  const pctr${i} = (pc${i} + 0.5 + (pj${i} - 0.5) * 0.5) / 0.8;
+  const pctr${i} = (pl${i} + 0.5 + (pj${i} - 0.5) * 0.5 - [pinAt.x, pinAt.y]) / 0.8;
   const speck${i} = p.clamp((0.45 - p.length(su${i} - pctr${i})) * tu + 0.5, 0.0, 1.0);
   a${i} = a${i} * (1.0 - fxPinholes * speck${i} * p.step(pin${i}, 0.03));
 `;
@@ -308,28 +320,42 @@ export function printSource(config) {
   const live = fx.has("streaks") || fx.has("drift") || fx.has("mottle") || boilsSheet || boilsEdges;
 
   let s = `function () {
-  const page = p.uniformVector2(() => state.page);
-  const origin = p.uniformVector2(() => state.origin);
+  const sheetQ = p.uniformVector2(() => state.at.sheetQ);
+  const sheetH = p.uniformVector2(() => state.at.sheetH);
+  const zoom = p.uniformFloat(() => state.at.zoom);
   const spread = p.uniformFloat(() => state.spread);
   const invN = p.uniformFloat(() => 1 / state.yn);
   const nYN = p.uniformFloat(() => state.yn);
 `;
-  if (fx.size > 0 || screens.includes("grain")) s += "  const tu = p.uniformFloat(() => state.tu);\n";
+  if (fx.size > 0 || screens.includes("grain")) s += "  const tu = p.uniformFloat(() => state.at.tu);\n";
   if (live) s += "  const noise = p.uniformTexture(() => state.noise);\n";
   for (let k = 0; k < bakes; k++) s += `  const bake${k} = p.uniformTexture(() => state.bake[${k}]);\n`;
+  // Where this canvas falls in the baked fields: bake pixel = local pixel × xf.x + xf.yz.
+  if (bakes > 0)
+    s +=
+      "  const bxf = p.uniformVector3(() => state.bakeAt.xf);\n  const bsz = p.uniformVector2(() => state.bakeAt.size);\n";
+  if (screens.includes("grain")) s += "  const grain = p.uniformVector4(() => state.at.grain);\n";
   if (screens.includes("grain")) s += "  const blue = p.uniformTexture(() => state.blue);\n";
   if (screens.includes("elliptical")) s += "  const lut = p.uniformTexture(() => state.elliptical);\n";
   if (screens.includes("bayer")) s += "  const bayer = p.uniformTexture(() => state.bayer);\n";
   const cap = (/** @type {string} */ n) => n[0].toUpperCase() + n.slice(1);
-  for (const e of EFFECTS) if (fx.has(e)) s += `  const fx${cap(e)} = p.uniformFloat(() => state.fx.${e});\n`;
+  for (const e of EFFECTS)
+    if (fx.has(e)) s += `  const fx${cap(e)} = p.uniformFloat(() => state.at.fx.${e});\n`;
+  // Noise-field offsets, per drum: the pull's offset plus where the canvas sits (state.at).
   for (const f of ["streaks", "drift", "mottle"]) {
-    if (fx.has(/** @type {Effect} */ (f)))
-      s += `  const o${cap(f)} = p.uniformVector2(() => state.fields.${f});\n`;
+    if (!fx.has(/** @type {Effect} */ (f))) continue;
+    for (let i = 0; i < drums; i++)
+      s += `  const o${cap(f)}${i} = p.uniformVector2(() => state.at.${f}[${i}]);\n`;
   }
-  if (boilsEdges) s += "  const oEdges = p.uniformVector2(() => state.fields.edges);\n";
-  if (boilsSheet) s += "  const oSheet = p.uniformVector2(() => state.fields.sheet);\n";
+  if (boilsEdges)
+    for (let i = 0; i < drums; i++)
+      s += `  const oEdges${i} = p.uniformVector2(() => state.at.edges[${i}]);\n`;
+  if (boilsSheet)
+    s +=
+      "  const oSheet = p.uniformVector4(() => state.at.sheet);\n  const oSheetPh = p.uniformVector2(() => state.at.sheetPh);\n";
   if (fx.has("pinholes")) {
-    s += `  const pinBase = p.uniformFloat(() => state.pins.base);
+    s += `  const pinAt = p.uniformVector4(() => state.at.pins);
+  const pinBase = p.uniformFloat(() => state.pins.base);
   const pinPull = p.uniformFloat(() => state.pins.pull);
   const pinMove = p.uniformFloat(() => state.pins.move);
 `;
@@ -337,14 +363,15 @@ export function printSource(config) {
   for (let m = 0; m < 1 << drums; m++) s += `  const P${m} = p.uniformVector3(() => state.P[${m}]);\n`;
   s += `  p.filterColor.begin();
   const size = p.filterColor.canvasSize;
-  // Pixel centers in page space, so tiles of an export agree exactly.
-  const px = p.floor(p.filterColor.texCoord * size) + 0.5 + origin;
+  // Pixel centers, local to the canvas.
+  const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
-  for (let k = 0; k < bakes; k++) s += `  const bk${k} = p.getTexture(bake${k}, p.filterColor.texCoord);\n`;
+  if (bakes > 0) s += "  const buv = (px * bxf.x + [bxf.y, bxf.z]) / bsz;\n";
+  for (let k = 0; k < bakes; k++) s += `  const bk${k} = p.getTexture(bake${k}, buv);\n`;
   // The sheet's surface: fiber-scale relief (tooth) and cloudy formation (shading only).
   if (boilsSheet) {
     s += `  const pu = px / tu;
-  const fine = ${nz("pu * 0.6 + oSheet", "g")} * 0.5 + ${nz("[pu.x * 0.9, pu.y * 0.09] + oSheet + [31.7, 12.9]", "b")} * 0.5;
+  const fine = ${nz("pu * 0.6 + [oSheet.x, oSheet.y]", "g")} * 0.5 + ${nz("[pu.x * 0.9, pu.y * 0.09] + [oSheet.z, oSheet.w]", "b")} * 0.5;
 `;
   } else if (sheet) {
     s += `  const fine = ${baked.get("fine")};\n`;
@@ -359,9 +386,7 @@ export function printSource(config) {
   }
   s += "  let lin = p.pow(acc, [nYN, nYN, nYN]);\n";
   if (fx.has("paperTexture")) {
-    const ph = boilsSheet
-      ? `${nz("pu * 0.05 + oSheet + [7.1, 43.3]", "r")} * 0.4 + fine * 0.6`
-      : baked.get("ph");
+    const ph = boilsSheet ? `${nz("pu * 0.05 + oSheetPh", "r")} * 0.4 + fine * 0.6` : baked.get("ph");
     s += `  const ph = ${ph};
   lin = lin * (1.0 + fxPaperTexture * 0.07 * (ph - 0.5));
 `;

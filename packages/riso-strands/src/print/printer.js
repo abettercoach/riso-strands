@@ -2,18 +2,32 @@
 // It draws a plane rather than calling filter(), which copies the canvas twice (ADR-0003).
 // The press owns a printer and fills `state` from its live properties.
 
-import { drawFilter, fit, repeat } from "./draw.js";
+import { drawFilter, repeat } from "./draw.js";
+import { NOISE_TILE } from "./noise.js";
 import { bakeSources, printSource } from "./source.js";
 
 /**
- * @typedef {object} DrumState Live per-drum values, in device pixels and radians.
+ * @typedef {object} DrumState Live per-drum values, in sheet pixels (device pixels at zoom 1) and
+ *   radians.
  * @property {any} framebuffer A p5.Framebuffer; coverage is its red channel (white = full ink).
+ *   Drawn in canvas space (the view already applied).
  * @property {number[]} offset Misregistration [x, y].
  * @property {number} rotation Misregistration rotation.
  * @property {number} angle Screen angle.
  * @property {number} cell Screen cell size.
  * @property {number} visible 1 or 0.
  * @property {number} invert 1 or 0.
+ * @property {number[]} [misregister] Set by the printer: [cos − 1, sin] of the rotation, and the
+ *   offset.
+ * @property {number[]} [phase] Set by the printer: where the screen's cells fall at the canvas corner.
+ * @property {number} [cellShown] Set by the printer: the cell on screen, in device pixels.
+ */
+
+/**
+ * @typedef {object} View Which part of the sheet the canvas shows (ADR-0009).
+ * @property {number[]} at The sheet position at the canvas's top-left, in sheet pixels.
+ * @property {number} zoom Device pixels per sheet pixel.
+ * @property {boolean} [exact] Don't coarsen rulings or fade fine texture when zoomed out.
  */
 
 /**
@@ -22,9 +36,10 @@ import { bakeSources, printSource } from "./source.js";
  * @property {number[][]} P The 2^N overlap colors, linear sRGB (from neugebauerPrimaries).
  * @property {number} yn Yule–Nielsen n (1.6 for uncoated paper).
  * @property {number} spread Dot gain, 0 = none.
- * @property {number[]} page Page size in device pixels.
- * @property {number[]} origin Where this canvas sits on the page (export tiles).
- * @property {number} [tu] Device pixels per texture unit (1/120 inch). Needed by effects and grain.
+ * @property {number[]} [sheet] The sheet's size in sheet pixels: misregistration turns about its
+ *   center. Default: the canvas.
+ * @property {View} [view] Default: the sheet's top-left at zoom 1.
+ * @property {number} [tu] Sheet pixels per texture unit (1/120 inch). Needed by effects and grain.
  * @property {any} [noise] The noise texture (noise.js), when there are effects.
  * @property {any} [blue] The blue-noise texture, when a drum uses the grain screen.
  * @property {any} [elliptical] The elliptical dot's rank table (screens.js), when a drum uses it.
@@ -36,7 +51,116 @@ import { bakeSources, printSource } from "./source.js";
  *   the share of pinholes that move each pull.
  * @property {number[]} [bakeShift] Where the baked fields sit in noise space (from the seed).
  * @property {any[]} [bake] The baked fields (set by the printer).
+ * @property {any} [at] Set by the printer: the view folded into texture offsets.
+ * @property {any} [bakeAt] Set by the printer: where the baked fields sit.
  */
+
+/** Rulings finer than this many device pixels per line on screen are coarsened (ADR-0009). */
+export const MIN_CELL = 3.5;
+/** Effects whose texture is finer than a pixel when zoomed out, so fade with the zoom. */
+const FINE_FX = ["edges", "tooth", "pinholes"];
+/** Pinhole cells are named modulo this, so their hash keeps its precision far out. */
+const PIN_WRAP = 4096;
+/**
+ * Baked fields are computed with p5's noise(), which loses precision far from its origin, so a
+ * bake's origin is taken modulo this many texture units (about 14 m of sheet): a pan that crosses
+ * a multiple of it changes the still texture once, at the next bake.
+ */
+const BAKE_WRAP = 65536;
+
+/** x mod m, in [0, m). */
+const wrap = (/** @type {number} */ x, /** @type {number} */ m) => x - Math.floor(x / m) * m;
+
+/**
+ * Where the screen's cells fall at the canvas corner, for one drum: the shader adds this to the
+ * cell position it computes from local pixels, so the screen stays anchored to the sheet. Kept in
+ * [0, 1) (and, for bayer, the whole cell index modulo 8), so it keeps its precision anywhere.
+ * @param {string} screen
+ * @param {number} angle
+ * @param {number} cell Sheet pixels per cell.
+ * @param {number[]} at Sheet position at the canvas corner.
+ */
+export function screenPhase(screen, angle, cell, at) {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const [x, y] = at;
+  if (screen === "line") return [wrap((s * x + c * y) / cell, 1), 0, 0, 0];
+  if (screen === "bayer") {
+    const qx = x / cell;
+    const qy = y / cell;
+    return [wrap(qx, 1), wrap(qy, 1), wrap(Math.floor(qx), 8), wrap(Math.floor(qy), 8)];
+  }
+  return [wrap((c * x - s * y) / cell, 1), wrap((s * x + c * y) / cell, 1), 0, 0];
+}
+
+/**
+ * Folds the view into the shader's uniforms, in double precision (ADR-0009).
+ * @param {PrintState} state
+ * @param {import("./source.js").PrintConfig} config
+ * @param {number[]} size The target's size in device pixels.
+ */
+export function place(state, config, size) {
+  const view = state.view ?? { at: [0, 0], zoom: 1 };
+  const z = view.zoom;
+  const V = view.at;
+  const sheet = state.sheet ?? size;
+  const C = [sheet[0] / 2, sheet[1] / 2];
+  const tuS = state.tu ?? 1;
+  const tuD = tuS * z;
+  const Vt = [V[0] / tuS, V[1] / tuS];
+  state.drums.forEach((d, i) => {
+    // cos − 1 without cancellation, for small rotations.
+    d.misregister = [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]];
+    let cell = d.cell;
+    // Coarsen by powers of two, so each step's cells nest in the next.
+    if (!view.exact && cell * z < MIN_CELL) cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * z)));
+    d.cellShown = cell * z;
+    d.phase = screenPhase(config.screens[i], d.angle, cell, V);
+  });
+  const fade = view.exact ? 1 : smooth(0.2, 0.6, tuD);
+  const fx = state.fx ?? {};
+  const f = state.fields ?? {};
+  const N = NOISE_TILE;
+  /** A field's offset at the canvas corner: base + per-drum shift + scale × V, wrapped. */
+  const at = (/** @type {string} */ name, /** @type {number[]} */ k, /** @type {number[]} */ add) => {
+    const o = f[name] ?? [0, 0];
+    return [wrap(o[0] + add[0] + k[0] * Vt[0], N), wrap(o[1] + add[1] + k[1] * Vt[1], N)];
+  };
+  const perDrum = (/** @type {string} */ name, /** @type {number[]} */ k, /** @type {number} */ step) =>
+    state.drums.map((_, i) => at(name, k, [step * i, 0]));
+  const sheetFine = at("sheet", [0.6, 0.6], [0, 0]);
+  const sheetLine = at("sheet", [0.9, 0.09], [31.7, 12.9]);
+  const pq = [0.8 * Vt[0], 0.8 * Vt[1]];
+  const gq = Vt;
+  state.at = {
+    zoom: z,
+    // The canvas corner relative to the sheet's center, clamped near the sheet so it keeps its
+    // precision (the shader clamps again, per pixel).
+    sheetQ: [0, 1].map((k) => Math.min(Math.max(V[k] - C[k], -C[k] * 2 - size[k] / z), C[k] * 2)),
+    sheetH: C,
+    tu: tuD,
+    fx: Object.fromEntries(Object.entries(fx).map(([e, v]) => [e, FINE_FX.includes(e) ? v * fade : v])),
+    streaks: perDrum("streaks", [0.04, 0.0015], 13),
+    drift: perDrum("drift", [0.003, 0.003], 5),
+    mottle: perDrum("mottle", [0.05, 0.05], 3),
+    edges: perDrum("edges", [0.45, 0.45], 7),
+    sheet: [...sheetFine, ...sheetLine],
+    sheetPh: at("sheet", [0.05, 0.05], [7.1, 43.3]),
+    pins: [
+      wrap(pq[0], 1),
+      wrap(pq[1], 1),
+      wrap(Math.floor(pq[0]), PIN_WRAP),
+      wrap(Math.floor(pq[1]), PIN_WRAP),
+    ],
+    grain: [wrap(gq[0], 1), wrap(gq[1], 1), wrap(Math.floor(gq[0]), 64), wrap(Math.floor(gq[1]), 64)],
+  };
+}
+
+/** @param {number} a @param {number} b @param {number} x */
+function smooth(a, b, x) {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
 
 /**
  * @param {any} p The p5 instance (WEBGL canvas).
@@ -47,9 +171,13 @@ export function createPrinter(p, config, state) {
   const source = printSource(config);
   const shader = p.buildFilterShader(source, { p, state });
   const bakeShaders = bakeSources(config).map((src) => p.buildFilterShader(src, { p, state }));
-  // Sized with the canvas, like the drums.
-  const bakes = bakeShaders.map(() => p.createFramebuffer({ antialias: false, depth: false }));
-  let bakeKey = "";
+  // Still fields are baked in sheet space, at a power-of-two scale at or below the zoom, over the
+  // view plus a margin; panning within the margin or zooming within a step reads the same bake.
+  const bakes = bakeShaders.map(() =>
+    p.createFramebuffer({ width: 1, height: 1, density: 1, antialias: false, depth: false }),
+  );
+  /** @type {{key: string, zb: number, from: number[], w: number, h: number} | null} */
+  let baked = null;
 
   /**
    * Draws the print into a framebuffer at its density, or onto the canvas.
@@ -57,18 +185,55 @@ export function createPrinter(p, config, state) {
    */
   function draw(target) {
     if (state.noise) repeat(p, state.noise);
-    state.bake = bakes;
     const pd = target ? target.density : p.pixelDensity();
-    for (const b of bakes) fit(p, b, pd);
-    // Bake again when anything the fields depend on changed: size, scale, position, seed.
-    const key = JSON.stringify([p.width, p.height, pd, state.tu, state.origin, state.bakeShift]);
-    if (key !== bakeKey) {
-      bakeKey = key;
-      for (let k = 0; k < bakes.length; k++)
-        drawFilter(p, bakeShaders[k], bakes[k], state.drums[0].framebuffer);
-    }
+    const size = [(target ? target.width : p.width) * pd, (target ? target.height : p.height) * pd];
+    place(state, config, size);
+    if (bakes.length > 0) bake(size);
     // A filter shader expects tex0; ours reads only the drums.
     drawFilter(p, shader, target, state.drums[0].framebuffer);
+  }
+
+  /** Bakes the still fields again when the view leaves the baked area or crosses a zoom step. */
+  function bake(/** @type {number[]} */ size) {
+    const view = state.view ?? { at: [0, 0], zoom: 1 };
+    const z = view.zoom;
+    const V = view.at;
+    const tuS = state.tu ?? 1;
+    const zb = 2 ** Math.floor(Math.log2(z) + 1e-9);
+    const span = [size[0] / z, size[1] / z];
+    const key = JSON.stringify([zb, tuS, state.bakeShift]);
+    const inside =
+      baked &&
+      baked.key === key &&
+      V[0] >= baked.from[0] &&
+      V[1] >= baked.from[1] &&
+      (V[0] + span[0] - baked.from[0]) * zb <= baked.w &&
+      (V[1] + span[1] - baked.from[1]) * zb <= baked.h;
+    if (!inside) {
+      // Snapped to the bake's pixel grid, so a re-bake lands on the same samples.
+      const from = [0, 1].map((k) => Math.floor((V[k] - span[k] * 0.125) * zb) / zb);
+      const w = Math.ceil(span[0] * 1.25 * zb) + 2;
+      const h = Math.ceil(span[1] * 1.25 * zb) + 2;
+      const shift = state.bakeShift ?? [0, 0];
+      state.bakeAt = {
+        tu: tuS * zb,
+        // Wrapped about 0, so a view near the origin bakes what it always did.
+        pu: [0, 1].map((k) => wrap(from[k] / tuS + BAKE_WRAP / 2, BAKE_WRAP) - BAKE_WRAP / 2 + shift[k]),
+      };
+      for (let k = 0; k < bakes.length; k++) {
+        if (bakes[k].width !== w || bakes[k].height !== h) bakes[k].resize(w, h);
+        drawFilter(p, bakeShaders[k], bakes[k], state.drums[0].framebuffer);
+      }
+      baked = { key, zb, from, w, h };
+    }
+    const b = /** @type {NonNullable<typeof baked>} */ (baked);
+    state.bake = bakes;
+    // Local device pixel → bake pixel: (V + px / z − from) × zb.
+    state.bakeAt = {
+      ...state.bakeAt,
+      xf: [b.zb / z, (V[0] - b.from[0]) * b.zb, (V[1] - b.from[1]) * b.zb],
+      size: [b.w, b.h],
+    };
   }
 
   /** Frees the bake framebuffers. */
