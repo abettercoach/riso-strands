@@ -5,8 +5,10 @@ risograph look on the GPU: measured ink color with print order and trapping, mis
 halftone screens, paper and ink texture, physical units, and riso parameters you can animate
 every frame.
 
-**Status: 0.1.0-alpha.0.** Usable and measured (60 fps on an iPhone 15 in the examples), but
-names can still change before 1.0. Not yet: 600 dpi export, the masters view, image separation.
+**Status: 0.2.0-beta.0.** Usable and measured (60 fps on an iPhone 15 in the examples), but
+names can still change before 1.0. New in the beta: a pannable, zoomable view with drawing pinned
+to the screen, gradients, `press.color()`, and the artwork package (`packages/artwork`). Not yet:
+600 dpi export, image separation.
 The repo is private until the license check (#8) is done.
 
 ## A sketch
@@ -96,10 +98,10 @@ drums at no more than 1×, which is what keeps a 3× phone at 60 fps; `"full"` u
 full density for both. The examples show a perf meter (`?perf=0` hides it).
 
 ## Using it from another repo (while private)
-Each release on GitHub has `riso-strands.js` (one file, global `riso`), `riso-strands.esm.js`
-and `riso-strands.min.js` attached. Copy the one you need into your project, next to p5 2.4.0
-or later. To build it yourself: `just setup && just build`, then look in
-`packages/riso-strands/dist/`.
+`just pack` builds `release/riso-strands-<version>.zip`: `riso-strands.js` (one file, global
+`riso`) and `riso-strands-artwork.js` (adds `riso.artwork`), their `.min.js` and `.esm.js`
+builds, the notices and the changelog. Copy the files you need into your project (load p5 2.4.0
+or later first, then the press, then artwork) and keep `NOTICE.md` with them.
 
 ## Working on it
 `just dev` serves the examples at http://localhost:8000/examples/; `just check` runs lint,

@@ -4,19 +4,20 @@ import { dirname, join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const p5Path = join(dirname(require.resolve("p5")), "..", "lib", "p5.min.js");
-const pressPath = new URL("../../../riso-strands/dist/riso-strands.js", import.meta.url).pathname;
-const artPath = new URL("../../dist/riso-strands-artwork.js", import.meta.url).pathname;
+const dist = (/** @type {string} */ f) => new URL(f, import.meta.url).pathname;
 
 /**
  * Runs `body(p, riso)` in setup; it can use `drumAt(i, x, y)` (a drum's coverage, 0–255).
  * @param {import("@playwright/test").Page} page
  * @param {string} body
+ * @param {{min?: boolean}} [options] Load the minified builds.
  */
-export async function sketch(page, body) {
+export async function sketch(page, body, options = {}) {
+  const m = options.min ? ".min" : "";
   await page.setContent("<!doctype html><meta charset=utf-8><body></body>");
   await page.addScriptTag({ path: p5Path });
-  await page.addScriptTag({ path: pressPath });
-  await page.addScriptTag({ path: artPath });
+  await page.addScriptTag({ path: dist(`../../../riso-strands/dist/riso-strands${m}.js`) });
+  await page.addScriptTag({ path: dist(`../../dist/riso-strands-artwork${m}.js`) });
   return page.evaluate(
     (src) =>
       new Promise((resolve, reject) => {

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (beta)
+## 0.2.0-beta.0 (2026-12-01)
 
 ### The view and the sheet (ADR-0009, #46)
 

@@ -13,7 +13,9 @@ const global = {
 const outputs = [
   { ...common, format: "esm", outfile: "dist/riso-strands-artwork.esm.js" },
   { ...global, outfile: "dist/riso-strands-artwork.js" },
-  { ...global, minify: true, outfile: "dist/riso-strands-artwork.min.js" },
+  // Not syntax minifying: it rewrites if statements in the p5.strands shader callback into && and
+  // ?:, which p5.strands doesn't turn into shader branches.
+  { ...global, minifyWhitespace: true, minifyIdentifiers: true, outfile: "dist/riso-strands-artwork.min.js" },
 ];
 
 if (watch) {
