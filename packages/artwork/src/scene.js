@@ -8,6 +8,10 @@ import { DEFAULTS, PATTERNS } from "./schema.js";
 export const TEXELS = 12;
 export const STRIDE = TEXELS * 3;
 
+/** Floats per mask shape: 5 texels of RGB. */
+export const MASK_TEXELS = 5;
+export const MASK_FLOATS = MASK_TEXELS * 3;
+
 /** Shape kinds the shader draws. */
 export const KIND = { rect: 0, ellipse: 1, segment: 2, triangle: 3, glyph: 4, rectLine: 5, ellipseLine: 6 };
 /** Fill codes: 0 solid, 1 linear, 2 radial, 3+ patterns in PATTERNS order. */
@@ -120,6 +124,8 @@ export function buildScene(placements, ctx) {
   let style = solidStyle([0, 0, 0, 0], 0);
   let clip = [0, 0, NO_CLIP, NO_CLIP, 0, 0];
   let mask = [0, 0];
+  /** @type {number[]} */
+  const masks = [];
   let pinned = false;
   /** Drawing coords → canvas CSS px, for batching. @type {(x: number, y: number) => [number, number]} */
   let toCanvas = (x, y) => [x, y];
@@ -259,7 +265,14 @@ export function buildScene(placements, ctx) {
   function walk(list, t, env) {
     for (const o of list) {
       if (o.type === "group") {
+        const before = mask;
+        if (o.mask?.length) {
+          // The group's mask shapes clip its items to their union (a nested group's replace them).
+          mask = [masks.length / MASK_FLOATS, o.mask.length];
+          for (const m of o.mask) maskShape(m, t);
+        }
         walk(o.items ?? [], t, { ...env, root: false });
+        mask = before;
       } else if (o.type === "frame") {
         frame(o, t, env);
       } else if (o.type === "text") {
@@ -470,7 +483,33 @@ export function buildScene(placements, ctx) {
     s.v.set([r.radial ? FILL.radial : FILL.linear, r.from, r.to, r.angle * D2R, 0, 0, 0, 0], 3);
     return s;
   }
-  return { data: data.subarray(0, n * STRIDE), count: n, items };
+  /**
+   * A mask shape's row: kind (0 rect, 1 ellipse, 3 triangle), center, half size, angle, corner,
+   * and a triangle's points relative to the center (unturned).
+   * @param {any} m @param {Xf} t
+   */
+  function maskShape(m, t) {
+    const [cx, cy] = apply(t, m.x + m.w / 2, m.y + m.h / 2);
+    const kind = m.type === "ellipse" ? 1 : m.type === "triangle" ? 3 : 0;
+    const local = m.points ?? [m.x + m.w / 2, m.y, m.x + m.w, m.y + m.h, m.x, m.y + m.h];
+    const q = [];
+    for (let i = 0; i < 6; i += 2)
+      q.push((local[i] - m.x - m.w / 2) * t.s, (local[i + 1] - m.y - m.h / 2) * t.s);
+    masks.push(
+      kind,
+      cx,
+      cy,
+      (m.w / 2) * t.s,
+      (m.h / 2) * t.s,
+      t.angle + (m.rotate ?? 0) * D2R,
+      (m.corner ?? 0) * t.s,
+      ...q,
+      0,
+      0,
+    );
+  }
+
+  return { data: data.subarray(0, n * STRIDE), count: n, items, masks: Float32Array.from(masks) };
 }
 
 /** @param {number[]} box center x, y, half w, half h @param {number} angle */
