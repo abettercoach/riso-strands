@@ -44,8 +44,7 @@ type on a card 40–80 px wide breaks up. `quality: "full"` draws the drums at t
 (with `maxDensity: 2` on 3× phones to bound the cost); on the test page (`examples/pinned/`) that
 makes inverted type on an 80 px card read cleanly. Texture effects made little difference.
 
-### Not yet
+### Ink data (ADR-0012)
 
-- Ink data: the ink table still carries measured spectra that can't be redistributed. #51
-  (riso-colors by default, measured profiles loaded by the app) has to land before the beta is
-  published.
+- The measured inks ship, by permission of Studio Tillack Knöll (the Exploriso colour profiles).
+  Credits for them and for riso-colors are in `NOTICE.md`, included in the package.

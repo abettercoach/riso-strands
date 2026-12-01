@@ -93,7 +93,8 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
 | Color-data scripts | Python (colour-science 0.4.7) | Produce the ink spectra (`reference/riso-handoff/color-data/`) | handoff |
 
 ## Data
-- **Ink spectra:** 36 bands, 380–730 nm, per ink (measured or fitted), with provenance. Their
-  license is unsettled (#8).
+- **Ink spectra:** 36 bands, 380–730 nm, per ink (measured or fitted), with provenance. Measured:
+  the Exploriso colour profiles (Studio Tillack Knöll, Sven Tillack; MIT by permission; one RISO
+  MZ770, one paper). Fitted: riso-colors (MIT). Credits ship in `NOTICE.md`. *(ADR-0012)*
 - **Noise texture:** one tileable RGBA image shipped with the library (format and size: packaging
   ADR).

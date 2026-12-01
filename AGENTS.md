@@ -21,9 +21,9 @@ Start with `reference/riso-handoff/HANDOFF.md` (everything learned while prototy
 1. **Clean room for p5.riso.** Its license (Anti-Capitalist License) isn't open source and isn't
    compatible with MIT. Never copy or paraphrase its code. Its docs and examples may be read for
    the feature list. Credit it as inspiration.
-2. **Licenses before anything goes public.** The measured ink spectra (Exploriso, via
-   hafacc/color-separation) have no stated license. riso-colors (MIT) needs attribution wherever
-   the ink table ships. See `reference/riso-handoff/HANDOFF.md` section 12.
+2. **Licenses before anything goes public.** Wherever the ink table ships, credit the measured
+   spectra (Studio Tillack Knöll, Sven Tillack: Exploriso; MIT by permission) and riso-colors (MIT):
+   `packages/riso-strands/NOTICE.md`, ADR-0012. The rest of the check is #8.
 3. **A library, not an app:** p5 instance mode, and nothing global except one namespace. No p5
    name collisions (HANDOFF lesson 6).
 4. **`reference/` is read-only.** Copy what a spike needs into `spikes/`.
