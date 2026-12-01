@@ -93,7 +93,8 @@ function child(
  * @property {number} drums
  * @property {number} darkest The drum that prints darkest.
  * @property {(name: string) => number} drumOf Drum index for an ink name.
- * @property {(o: any, t: Xf, emit: Emit) => void} [text] Emits a text object's pieces.
+ * @property {(o: any, t: Xf, emit: Emit, env: any) => void} [text] Emits a text object's pieces.
+ * @property {number} drumDensity
  */
 
 /**
@@ -149,11 +150,19 @@ export function buildScene(placements, ctx) {
     const start = n;
     fn();
     if (n === start) return;
-    const r = Math.hypot(b[2] - b[0], b[3] - b[1]) / 2 + 2;
+    // The box turned by the shape's angle (about its center), padded for overlap and edges.
+    const a = style.v[0];
+    const c = Math.abs(Math.cos(a));
+    const sn = Math.abs(Math.sin(a));
+    const hw = (b[2] - b[0]) / 2;
+    const hh = (b[3] - b[1]) / 2;
+    const pad = 2 + Math.abs(ink.overlap) + ink.holdback;
+    const rx = c * hw + sn * hh + pad;
+    const ry = sn * hw + c * hh + pad;
     const cx = (b[0] + b[2]) / 2;
     const cy = (b[1] + b[3]) / 2;
-    const [x0, y0] = toCanvas(cx - r, cy - r);
-    const [x1, y1] = toCanvas(cx + r, cy + r);
+    const [x0, y0] = toCanvas(cx - rx, cy - ry);
+    const [x1, y1] = toCanvas(cx + rx, cy + ry);
     const key = `${ink.amounts.join()}|${ink.mode}|${ink.knockout ? 1 : 0}|${ink.overlap}|${ink.holdback}|${ink.pinned ? 1 : 0}`;
     items.push({ ink: { ...ink, pinned }, key, start, count: n - start, box: [x0, y0, x1, y1] });
   }
@@ -181,6 +190,39 @@ export function buildScene(placements, ctx) {
       mask = m;
     },
   };
+
+  /**
+   * The part of an unturned box (center, half size, turned by `angle`) that's on the canvas, in
+   * units of the box from its top-left (divide by the scale outside), rounded out to quarter
+   * screens; null if none. Returned in drawing px relative to the box's top-left.
+   * @param {number} cx @param {number} cy @param {number} hw @param {number} hh @param {number} angle
+   */
+  function visible(cx, cy, hw, hh, angle) {
+    const { W, H, k, view } = ctx;
+    const z = pinned ? 1 : view.zoom;
+    const vx = pinned ? -W / 2 : -W / 2 + view.x * k;
+    const vy = pinned ? -H / 2 : -H / 2 + view.y * k;
+    const q = Math.max(W, H) / z / 4;
+    const ax0 = Math.floor(vx / q) * q;
+    const ay0 = Math.floor(vy / q) * q;
+    const ax1 = Math.ceil((vx + W / z) / q) * q;
+    const ay1 = Math.ceil((vy + H / z) / q) * q;
+    // The view seen from the box's unturned frame.
+    const c = Math.cos(-angle);
+    const sn = Math.sin(-angle);
+    const P = [
+      [ax0, ay0],
+      [ax1, ay0],
+      [ax0, ay1],
+      [ax1, ay1],
+    ].map(([x, y]) => [cx + (x - cx) * c - (y - cy) * sn, cy + (x - cx) * sn + (y - cy) * c]);
+    const x0 = Math.max(cx - hw, Math.min(...P.map((v) => v[0])));
+    const y0 = Math.max(cy - hh, Math.min(...P.map((v) => v[1])));
+    const x1 = Math.min(cx + hw, Math.max(...P.map((v) => v[0])));
+    const y1 = Math.min(cy + hh, Math.max(...P.map((v) => v[1])));
+    if (x1 <= x0 || y1 <= y0) return null;
+    return [x0 - (cx - hw), y0 - (cy - hh), x1 - (cx - hw), y1 - (cy - hh)];
+  }
 
   for (const pl of placements) {
     const art = pl.artwork;
@@ -221,11 +263,13 @@ export function buildScene(placements, ctx) {
       } else if (o.type === "frame") {
         frame(o, t, env);
       } else if (o.type === "text") {
-        if (ctx.text) {
-          const before = clip;
-          ctx.text(o, t, emit);
-          clip = before;
-        }
+        ctx.text?.(o, t, emit, {
+          inkOf: (/** @type {any} */ obj) => inkOf(obj, env.swatches, t),
+          swatchInk: (/** @type {string} */ id) =>
+            inkOf({ ...o, inks: undefined, swatch: id }, env.swatches, t),
+          devicePx: (pinned ? 1 : ctx.view.zoom) * ctx.drumDensity,
+          visible,
+        });
       } else if (o.type in { rect: 1, ellipse: 1, triangle: 1, line: 1 }) {
         shape(o, t, env);
       }
@@ -367,10 +411,11 @@ export function buildScene(placements, ctx) {
       if (!(d >= 0 && d < ctx.drums)) continue;
       if (typeof v === "number") amounts[d] = v;
       else {
+        // The gradient's amounts ride with the shape, so shapes with different gradients on the
+        // same inks share a batch; the batch's amount is 1 (or 0 when it never inks).
         const peak = Math.max(v.from, v.to);
-        amounts[d] = peak;
-        if (peak > 0)
-          grads.set(d, { from: v.from / peak, to: v.to / peak, radial: !!v.radial, angle: v.angle ?? 0 });
+        amounts[d] = peak > 0 ? 1 : 0;
+        if (peak > 0) grads.set(d, { from: v.from, to: v.to, radial: !!v.radial, angle: v.angle ?? 0 });
       }
     }
     const base = {

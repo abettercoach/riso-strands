@@ -9,7 +9,7 @@ import { DEFAULTS, LIMITS, PATTERNS, parse, SCHEMA, VERSION } from "./schema.js"
  * Artwork for a press: `const art = riso.artwork(press)`, then `art.place(artwork, { x, y })` and
  * `art.draw()` before `press.print()`.
  * @param {any} press A riso.strands press.
- * @param {{defaultFont?: string}} [options]
+ * @param {import("./artwork.js").ArtOptions} [options]
  */
 function create(press, options) {
   return new Art(press, options);
