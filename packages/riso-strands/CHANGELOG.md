@@ -25,6 +25,14 @@
 - A drum's green channel now marks pinned drawing (its red channel is still the coverage).
 - The first pinned drawing rebuilds the print shader once; sketches that never pin pay nothing.
 
+### The color it prints (ADR-0009, #49)
+
+- `press.color(...inks)` returns the p5 color the press prints for one ink or an overprint of
+  several, solid on the paper, at the current densities and print order; `press.color()` is the
+  paper. Inks by name or drum index (by index when drums share an ink).
+- `press.lightness(...inks)` returns that color's CIE L\* (0 black, 100 white), to rank inks by
+  how dark they print.
+
 ### Moving off a build that wrote the press's internals
 
 | Before                                                           | Now                                                                 |
@@ -34,6 +42,7 @@
 | changing `drum.screen.lpi` per zoom to keep dots printable       | leave `lpi` as the ruling; the view coarsens it when zoomed out     |
 | a separate pass or canvas for screen-fixed elements              | `pinned: true` on their swatches or drum draws                      |
 | `press.density()`                                                | unchanged; `maxDensity` caps it                                     |
+| reading `press.state.P` for ink colors                           | `press.color(...inks)`, `press.lightness(...inks)`                  |
 | drawing into drums with your own renderer                        | `drum.framebuffer` (a p5.Framebuffer, flushed), then `drum.touch()` |
 
 ### Small type and fine detail

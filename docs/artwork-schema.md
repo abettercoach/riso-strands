@@ -1,4 +1,4 @@
-# Artwork schema (draft)
+# Artwork schema
 
 - **Status:** Accepted, 2026-12-01
 - **Issue:** #50

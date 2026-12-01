@@ -77,6 +77,11 @@ random, as dithered separations do on a press.
   `drift`, `mottle` (off by default); `false` leaves one out of the shader.
 - `press.boil`: `rate` (new pulls per second, default 12, 0 freezes), which effects change per
   pull, and `registration` jitter.
+- `press.view.x`, `y`, `zoom` pan and zoom the print over the sheet, its texture anchored to the
+  sheet; `press.view.exact` keeps the ruling when zoomed out. `pinned: true` on a swatch or a drum
+  draw keeps that drawing put on the screen. Options: `sheet` (`[w, h]`), `maxDensity`.
+- `press.color(...inks)`: the p5 color one ink or an overprint prints, solid on the paper, at the
+  current densities and order (no inks: the paper). `press.lightness(...inks)`: its L\* (0–100).
 
 The full design: [`docs/architecture.md`](docs/architecture.md); the API decisions:
 [ADR-0005](docs/decisions/0005-press-api.md) and [ADR-0006](docs/decisions/0006-press-api-at-alpha.md).
