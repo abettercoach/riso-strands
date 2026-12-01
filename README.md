@@ -100,5 +100,6 @@ Prototype background: [`reference/riso-handoff/HANDOFF.md`](reference/riso-hando
 
 ## Credits
 Inspired by [p5.riso](https://antiboredom.github.io/p5.riso/). riso.strands contains no p5.riso
-code. Ink names and colors from riso-colors (MIT); measured ink spectra from Exploriso. The
-licensing for both is still being checked before release.
+code. Measured ink spectra: the Exploriso colour profiles by Studio Tillack Knöll, Sven Tillack
+(MIT, with their permission), extracted with hafacc/color-separation. Ink names and colors from
+riso-colors (MIT). Details in `packages/riso-strands/NOTICE.md`.

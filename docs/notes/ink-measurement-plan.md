@@ -119,6 +119,7 @@ line measures screens, not paper), phone apps, scanners.
 ## Open questions (owner)
 1. **Instrument:** buy a Nix Spectro 2, borrow or rent an i1Pro 3, or ask the studios first?
 2. ~~When~~ **Decided (2026-11-24):** we measure our own; development uses the Exploriso data
-   until then, and it doesn't ship publicly (#8, now M4). Asking Exploriso is still one email.
+   until then. Update 2026-12-01: Studio Tillack Knöll allowed redistributing the Exploriso data
+   under MIT with credit (ADR-0012), so measuring is about accuracy now, not licensing.
 3. **License for our measurements** once published (for example CC BY 4.0).
 4. **Which inks first:** the 4–7 at IDM, or the studio with the most inks?

@@ -7,8 +7,9 @@ Run with `just fixtures` (or `uv run python gen.py` here). Writes:
 This file is the Python reference for the color model (HANDOFF section 2). The JS model in
 packages/riso-strands/src/color/ must agree with it; the fixtures check that.
 
-Data (development only, see #8 and #22):
-- source/measured.json: Exploriso ICC-profile spectra via hafacc/color-separation (no license).
+Data (credits in packages/riso-strands/NOTICE.md, ADR-0012):
+- source/measured.json: Exploriso ICC-profile spectra (Studio Tillack Knöll, Sven Tillack; MIT by
+  permission) via hafacc/color-separation (MIT).
 - source/fitted-inks.json: 68 inks fitted to riso-colors 1.0.1 (MIT) published colors,
   copied from the handoff's Riso Room build (reference/riso-handoff/color-data/gen_extra.py).
 """
@@ -236,10 +237,10 @@ def data_js():
 // CIE tables: CIE 1931 2° observer × D65 at 380–730 nm in 10 nm steps (36 bands), normalized so
 // a perfect white has Y = 1, and the XYZ → linear sRGB matrix.
 //
-// INK DATA IS FOR DEVELOPMENT ONLY (#8, #22).
-// - Measured inks: spectrophotometer readings from the Exploriso ICC profile collection
-//   (https://en.exploriso.info/exploriso-colour-profiles/), extracted by hafacc/color-separation
-//   (MIT). Exploriso states no license, so this data must not ship publicly.
+// Ink data (credits: NOTICE.md, ADR-0012):
+// - Measured inks: spectrophotometer readings from the Exploriso colour profiles by Studio Tillack
+//   Knöll, Sven Tillack (https://en.exploriso.info/), MIT by their permission; one RISO MZ770, one
+//   copy paper. Extracted from the ICC profiles by hafacc/color-separation (MIT).
 // - Fitted inks: films fitted to published colors from riso-colors 1.0.1 (MIT, Copyright (c) 2017
 //   Matt DesLauriers; from stencil.wiki). Approximate.
 // Each ink is stored with the paper from the sheet it was measured on: only solid / paper carries
