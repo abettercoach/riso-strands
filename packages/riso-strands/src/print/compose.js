@@ -10,11 +10,16 @@
 // than most of the work done in it, so a frame should switch a few times, not once per swatch
 // per drum.
 //
-// Per write, with m its mask (eroded by `reach` where it removes ink) and a its amount:
+// Per write, with m its mask (eroded by `reach` where it removes ink, or grown when reach is
+// negative) and a its amount (a gradient across an area, ADR-0010, or flat):
 //   cover   d = mix(d, a, m)
 //   add     d = max(d, a·m)
 //   invert  d = mix(d, 1 − d, a·m)
 //   over    d = mix(d, gray, alpha)    (a direct draw: what was drawn, by its coverage)
+//
+// Which sheet and channel, the mode, the amount and the pinned mark are uniforms, so the shader
+// depends only on how many writes a drum takes and which of them erode: a handful of shaders
+// however swatches are combined (#47).
 //
 // The drum's red channel is its coverage. Its green channel marks pinned drawing (ADR-0009): each
 // write sets it to 1 (pinned) or 0 (on the sheet) under its mask, so the mark follows whatever was
@@ -26,12 +31,23 @@ import { drawFilter, fit } from "./draw.js";
 const SHEETS = 3;
 
 /**
+ * A gradient amount across the drum: t from the drum's texture coordinates, then from → to.
+ * Linear: t = dot(uv, c.xy) + c.z. Radial: t = length(uv · c.xy + c.zw). Clamped to 0–1.
+ * @typedef {object} GradientWrite
+ * @property {number} from
+ * @property {number} to
+ * @property {"linear" | "radial"} kind
+ * @property {[number, number, number, number]} c
+ */
+
+/**
  * @typedef {object} Write
  * @property {number} sheet
  * @property {number} channel 0–2 for a swatch's mask; 3 for a direct draw.
  * @property {number} mode 0 cover, 1 add, 2 invert (swatches).
  * @property {number} amount
- * @property {number} reach Erosion in device pixels.
+ * @property {GradientWrite} [gradient] Instead of `amount`.
+ * @property {number} reach Erosion in device pixels; negative grows the mask instead.
  * @property {boolean} [pinned] Drawn in canvas pixels, its screen and texture anchored to the canvas.
  */
 
@@ -118,10 +134,10 @@ export function createComposer(press) {
 
   /** The shader for one drum's list of writes. */
   function shaderFor(/** @type {boolean} */ fresh, /** @type {Write[]} */ writes) {
-    const key = `${fresh}|${writes.map((w) => `${w.sheet}${w.channel}${w.mode}${w.reach > 0 ? "e" : ""}${w.pinned ? "p" : ""}`)}`;
+    const key = `${fresh}|${writes.map((w) => (w.reach !== 0 ? "e" : "-")).join("")}`;
     let sh = shaders.get(key);
     if (!sh) {
-      sh = p.buildFilterShader(source(fresh, writes), { p, st });
+      sh = p.buildFilterShader(source(fresh, writes), { p, st, CHANNEL, MODE, amountUniforms });
       shaders.set(key, sh);
     }
     return sh;
@@ -148,52 +164,114 @@ export function createComposer(press) {
     for (let i = 0; i < use.length; i++) use[i] = "free";
   }
 
+  /**
+   * The box of what was drawn into a slot, in canvas pixels from the top-left, or null if
+   * nothing was. Reads the sheet back from the GPU, which waits for it: about a millisecond or
+   * more. For `over: "drawn"` (ADR-0010).
+   * @param {{sheet: number, channel: number}} slot
+   * @returns {[number, number, number, number] | null}
+   */
+  function drawnBox(slot) {
+    const fb = sheets[slot.sheet];
+    fb.loadPixels();
+    const px = fb.pixels;
+    const w = fb.width * fb.density;
+    const h = fb.height * fb.density;
+    const c = slot.channel === 3 ? 3 : slot.channel;
+    let x0 = w;
+    let y0 = h;
+    let x1 = -1;
+    let y1 = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (px[(y * w + x) * 4 + c] > 0) {
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+      }
+    }
+    if (x1 < 0) return null;
+    const k = 1 / fb.density;
+    return [x0 * k, y0 * k, (x1 + 1) * k, (y1 + 1) * k];
+  }
+
   function remove() {
     for (const s of sheets) s.remove();
   }
 
-  return { take, begin, end, flush, remove };
+  return { take, begin, end, flush, drawnBox, remove, shaders };
 }
 
-const CH = ["r", "g", "b"];
+/** Picks a write's channel from its sheet: r, g or b for a swatch, alpha for a direct draw. */
+const CHANNEL = [
+  [1, 0, 0, 0],
+  [0, 1, 0, 0],
+  [0, 0, 1, 0],
+  [0, 0, 0, 1],
+];
+const MODE = [
+  [1, 0, 0, 0],
+  [0, 1, 0, 0],
+  [0, 0, 1, 0],
+];
+
+/**
+ * A write's amount as uniforms: [from, to, linear?, radial?], and the gradient's coefficients.
+ * @param {Write} w
+ */
+function amountUniforms(w) {
+  const g = w.gradient;
+  if (!g) return { a: [w.amount, w.amount, 0, 0], c: [0, 0, 0, 0] };
+  return { a: [g.from, g.to, g.kind === "linear" ? 1 : 0, g.kind === "radial" ? 1 : 0], c: g.c };
+}
 
 /**
  * a over b by t, as b·(1 − t) + a·t. Not mix(): GPUs compute that as b + (a − b)·t, so a full
  * cover (t = 1) could land a level off depending on what was underneath.
  */
 const over = (/** @type {string} */ b, /** @type {string} */ a, /** @type {string} */ t) =>
-  `${b} * (1.0 - ${t}) + ${a} * ${t}`;
+  `(${b}) * (1.0 - (${t})) + (${a}) * (${t})`;
 
 /**
  * @param {boolean} fresh Start from a cleared drum instead of reading it.
- * @param {Write[]} writes
+ * @param {Write[]} writes Only how many there are and which erode shape the source.
  */
 function source(fresh, writes) {
-  const used = [...new Set(writes.map((w) => w.sheet))];
   let s = "function () {\n";
   if (!fresh) s += "  const prev = p.uniformTexture(() => st.prev);\n";
-  for (const i of used) s += `  const sheet${i} = p.uniformTexture(() => st.sheets[${i}]);\n`;
   writes.forEach((w, j) => {
-    s += `  const amount${j} = p.uniformFloat(() => st.writes[${j}].amount);\n`;
-    if (w.reach > 0) s += `  const reach${j} = p.uniformFloat(() => st.writes[${j}].reach);\n`;
+    const W = `st.writes[${j}]`;
+    s += `  const sheet${j} = p.uniformTexture(() => st.sheets[${W}.sheet]);
+  const ch${j} = p.uniformVector4(() => CHANNEL[${W}.channel]);
+  const mode${j} = p.uniformVector4(() => MODE[${W}.mode]);
+  const amt${j} = p.uniformVector4(() => amountUniforms(${W}).a);
+  const grad${j} = p.uniformVector4(() => amountUniforms(${W}).c);
+  const pin${j} = p.uniformFloat(() => (${W}.pinned ? 1 : 0));
+  const layer${j} = p.uniformFloat(() => (${W}.channel === 3 ? 1 : 0));
+`;
+    if (w.reach !== 0) {
+      s += `  const reach${j} = p.uniformFloat(() => Math.abs(${W}.reach));
+  const grow${j} = p.uniformFloat(() => (${W}.reach < 0 ? 1 : 0));
+`;
+    }
   });
   s += "  p.filterColor.begin();\n  const uv = p.filterColor.texCoord;\n";
   s += fresh
     ? "  let d = 0.0;\n  let f = 0.0;\n"
     : "  const pv = p.getTexture(prev, uv);\n  let d = pv.r;\n  let f = pv.g;\n";
-  for (const i of used) s += `  const t${i} = p.getTexture(sheet${i}, uv);\n`;
   writes.forEach((w, j) => {
-    if (w.channel === 3) {
-      // getTexture un-premultiplies, so this is the drawn gray over the drum by its coverage.
-      s += `  d = ${over("d", `t${w.sheet}.r`, `t${w.sheet}.a`)};\n`;
-      s += `  f = ${over("f", w.pinned ? "1.0" : "0.0", `t${w.sheet}.a`)};\n`;
-      return;
-    }
-    const c = CH[w.channel];
-    s += `  let m${j} = t${w.sheet}.${c};\n`;
-    if (w.reach > 0) {
-      // Erode: the minimum over a ring of eight taps at the reach.
-      s += `  const o${j} = p.filterColor.texelSize * reach${j};\n`;
+    // getTexture un-premultiplies, so a direct draw's r is the drawn gray and a its coverage.
+    s += `  const t${j} = p.getTexture(sheet${j}, uv);
+  let m${j} = p.dot(t${j}, ch${j});
+`;
+    if (w.reach !== 0) {
+      // Erode (or grow): the minimum (maximum) over a ring of eight taps at the reach.
+      s += `  const o${j} = p.filterColor.texelSize * reach${j};
+  let lo${j} = m${j};
+  let hi${j} = m${j};
+`;
       const taps = [
         "[o.x, 0.0]",
         "[0.0 - o.x, 0.0]",
@@ -205,14 +283,24 @@ function source(fresh, writes) {
         "[0.0 - o.x, o.y] * 0.7071",
       ];
       for (const t of taps) {
-        s += `  m${j} = p.min(m${j}, p.getTexture(sheet${w.sheet}, uv + ${t.replaceAll("o", `o${j}`)}).${c});\n`;
+        s += `  const v${j}_${taps.indexOf(t)} = p.dot(p.getTexture(sheet${j}, uv + ${t.replaceAll("o", `o${j}`)}), ch${j});
+  lo${j} = p.min(lo${j}, v${j}_${taps.indexOf(t)});
+  hi${j} = p.max(hi${j}, v${j}_${taps.indexOf(t)});
+`;
       }
+      s += `  m${j} = ${over(`lo${j}`, `hi${j}`, `grow${j}`)};\n`;
     }
-    const a = `amount${j}`;
-    if (w.mode === 0) s += `  d = ${over("d", a, `m${j}`)};\n`;
-    else if (w.mode === 1) s += `  d = p.max(d, ${a} * m${j});\n`;
-    else s += `  d = ${over("d", "(1.0 - d)", `${a} * m${j}`)};\n`;
-    s += `  f = ${over("f", w.pinned ? "1.0" : "0.0", `m${j}`)};\n`;
+    // The amount: flat, or a gradient's t from the texture coordinates.
+    s += `  const lin${j} = p.clamp(p.dot(uv, [grad${j}.x, grad${j}.y]) + grad${j}.z, 0.0, 1.0);
+  const rad${j} = p.clamp(p.length(uv * [grad${j}.x, grad${j}.y] + [grad${j}.z, grad${j}.w]), 0.0, 1.0);
+  const gt${j} = lin${j} * amt${j}.z + rad${j} * amt${j}.w;
+  const a${j} = ${over(over(`amt${j}.x`, `amt${j}.y`, `gt${j}`), `t${j}.r`, `layer${j}`)};
+  const cover${j} = ${over("d", `a${j}`, `m${j}`)};
+  const add${j} = p.max(d, a${j} * m${j});
+  const inv${j} = ${over("d", "(1.0 - d)", `a${j} * m${j}`)};
+  d = cover${j} * mode${j}.x + add${j} * mode${j}.y + inv${j} * mode${j}.z;
+  f = ${over("f", `pin${j}`, `m${j}`)};
+`;
   });
   s += "  p.filterColor.set([d, f, d, 1.0]);\n  p.filterColor.end();\n}";
   return s;

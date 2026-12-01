@@ -8,6 +8,7 @@
 
 export { INKS as inks } from "./color/data.js";
 export { createPress, PAPERS as papers } from "./press.js";
+export { gradient } from "./swatch.js";
 
 /** Screen types, for those who prefer constants to strings. */
 export const DOT = "dot";

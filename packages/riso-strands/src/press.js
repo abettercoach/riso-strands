@@ -249,7 +249,8 @@ export class Press {
 
   /**
    * A swatch: a color made of drum amounts, drawn once onto several drums.
-   * @param {Record<string, number>} amounts Ink names or drum indices → 0–1.
+   * @param {Record<string, number | import("./swatch.js").Gradient>} amounts Ink names or drum
+   *   indices → 0–1, or a gradient (`riso.gradient(from, to, options)`).
    * @param {import("./swatch.js").SwatchOptions} [options]
    */
   swatch(amounts, options) {
