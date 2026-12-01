@@ -1,6 +1,6 @@
 # Artwork schema (draft)
 
-- **Status:** Draft for the owner's decision (ADR-0011: the schema is decided before the build)
+- **Status:** Accepted, 2026-12-01
 - **Issue:** #50
 - **Input:** the canvas prototype's object format, and an app's brief listing every field its
   cards, game screens and card maker use (2026-12-01)
@@ -9,7 +9,7 @@ Artwork is plain JSON: a list of objects (shapes, type, groups, frames) that `ri
 prints through a press. Apps store it, send it, edit it and place it on a board. This document is
 the format; the package's API is sketched at the end and settled with the build.
 
-## Decisions for the owner
+## Decisions
 Each has a recommendation; the rest of the document assumes it.
 
 1. **Names.** Readable riso and design-tool names replace the prototype's short keys (`t`, `sw`,
