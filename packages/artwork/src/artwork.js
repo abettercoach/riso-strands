@@ -1,6 +1,7 @@
 // The package's API: place artwork on a press's sheet (or pinned to the screen), move it, and
 // draw everything into the drums. Built on the press's public API (ADR-0011).
 
+import { boundsOf, hitTest, inside, placementFrame } from "./hit.js";
 import { createRenderer } from "./render.js";
 import { buildScene } from "./scene.js";
 import { parse } from "./schema.js";
@@ -100,6 +101,50 @@ export class Art {
     await this.type.fontsReady;
     if (this.settled) return;
     await new Promise((resolve) => this.waiting.push(() => resolve(undefined)));
+  }
+
+  /**
+   * The topmost object of a placement at a point (the press's units on the sheet, or canvas
+   * pixels if pinned): `{ object, path, groups }`, or null. Respects turns, clips and masks;
+   * skips mask shapes, and locked objects unless `locked: true`. Type is hit by its lines.
+   * @param {Placed} placed
+   * @param {number} x
+   * @param {number} y
+   * @param {{locked?: boolean}} [options]
+   */
+  hit(placed, x, y, options = {}) {
+    return hitTest(placed, x, y, this.press.units, {
+      locked: options.locked,
+      byLines: (o) => this.type.layout(o).lines,
+    });
+  }
+
+  /**
+   * An object's box (in its parent's artwork units) and the four corners where it prints (the
+   * press's units, or canvas pixels if pinned), by its path from hit().
+   * @param {Placed} placed
+   * @param {number[]} path
+   */
+  bounds(placed, path) {
+    return boundsOf(placed, path, this.press.units);
+  }
+
+  /**
+   * The topmost placement at a point: inside its root frame, or on one of its objects.
+   * @param {number} x
+   * @param {number} y
+   * @param {{pinned?: boolean}} [options] Look at pinned placements (canvas pixels) instead.
+   */
+  placedAt(x, y, options = {}) {
+    for (let i = this.placed.length - 1; i >= 0; i--) {
+      const pl = this.placed[i];
+      if (!!pl.pinned !== !!options.pinned) continue;
+      const f = placementFrame(pl, this.press.units);
+      if (f.root) {
+        if (inside({ ...f.root, type: "rect", x: f.root.x ?? 0, y: f.root.y ?? 0 }, f.in(x, y))) return pl;
+      } else if (this.hit(pl, x, y, { locked: true })) return pl;
+    }
+    return null;
   }
 
   /**

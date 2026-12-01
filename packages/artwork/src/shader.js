@@ -28,6 +28,8 @@ function objectShader() {
   const px = p.uniformFloat(() => st.px);
   const pin = p.uniformFloat(() => st.pin);
   const atlas = p.uniformTexture(() => st.atlas);
+  const masks = p.uniformTexture(() => st.masks);
+  const maskRows = p.uniformFloat(() => st.maskRows);
 
   let wp = p.sharedVec2(); // position in the shape's own, unturned frame
   let wq = p.sharedVec2(); // position in drawing coordinates
@@ -105,6 +107,49 @@ function objectShader() {
   const clipD = p.length(p.max(cqq, 0)) + p.min(p.max(cqq.x, cqq.y), 0) - ccr;
   if (clipD > 0) {
     p.discard();
+  }
+  // A group's mask shapes: what's inside any of them shows.
+  if (c1.w > 0.5) {
+    let md = 1000000000;
+    for (let i = 0; i < 64; i++) {
+      if (i < c1.w) {
+        const mv = (c1.z + i + 0.5) / maskRows;
+        const m0 = p.getTexture(masks, p.vec2(0.1, mv)); // kind, center
+        const m1 = p.getTexture(masks, p.vec2(0.3, mv)); // half size, angle
+        const m2 = p.getTexture(masks, p.vec2(0.5, mv)); // corner, triangle a
+        const m3 = p.getTexture(masks, p.vec2(0.7, mv)); // triangle b, c.x
+        const m4 = p.getTexture(masks, p.vec2(0.9, mv)); // triangle c.y
+        const md0 = wq - p.vec2(m0.y, m0.z);
+        const mcs = p.cos(m1.z);
+        const msn = p.sin(m1.z);
+        const ml = p.vec2(mcs * md0.x + msn * md0.y, mcs * md0.y - msn * md0.x);
+        const mh = p.max(p.vec2(m1.x, m1.y), p.vec2(0.000001, 0.000001));
+        const mr = p.min(m2.x, p.min(mh.x, mh.y));
+        const mq = p.abs(ml) - mh + mr;
+        const dR = p.length(p.max(mq, 0)) + p.min(p.max(mq.x, mq.y), 0) - mr;
+        const mk0 = p.length(ml / mh);
+        const mk1 = p.max(p.length(ml / (mh * mh)), 0.000001);
+        const dE = (mk0 * (mk0 - 1)) / mk1;
+        const ta = p.vec2(m2.y, m2.z);
+        const tb = p.vec2(m3.x, m3.y);
+        const tc = p.vec2(m3.z, m4.x);
+        const te0 = tb - ta;
+        const te1 = tc - tb;
+        const te2 = ta - tc;
+        const ts = p.sign(te0.x * te2.y - te0.y * te2.x);
+        const s0t = ts * ((ml.x - ta.x) * te0.y - (ml.y - ta.y) * te0.x);
+        const s1t = ts * ((ml.x - tb.x) * te1.y - (ml.y - tb.y) * te1.x);
+        const s2t = ts * ((ml.x - tc.x) * te2.y - (ml.y - tc.y) * te2.x);
+        const dT = 0 - p.min(s0t, p.min(s1t, s2t));
+        const isE = 1 - p.step(0.5, p.abs(m0.x - 1));
+        const isT = 1 - p.step(0.5, p.abs(m0.x - 3));
+        const dm = dR * (1 - isE - isT) + dE * isE + dT * isT;
+        md = p.min(md, dm);
+      }
+    }
+    if (md > 0) {
+      p.discard();
+    }
   }
 
   const k = g0.x;

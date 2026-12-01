@@ -7,7 +7,7 @@
 // The drum's green channel marks pinned drawing (ADR-0009); cover sets it exactly, add and invert
 // only where they draw pinned.
 
-import { STRIDE, TEXELS } from "./scene.js";
+import { MASK_FLOATS, MASK_TEXELS, STRIDE, TEXELS } from "./scene.js";
 import { buildObjectShader } from "./shader.js";
 
 /**
@@ -86,11 +86,43 @@ export function createRenderer(p, press) {
     px: 1,
     pin: 0,
     atlas: /** @type {any} */ (null),
+    masks: /** @type {any} */ (null),
+    maskRows: 16,
   };
   const shader = buildObjectShader(p, st);
   const quad = p.buildGeometry(() => p.plane(1, 1));
   let dataFb = /** @type {any} */ (null);
+  let maskFb = /** @type {any} */ (null);
   const blank = p.createFramebuffer({ width: 1, height: 1, density: 1, antialias: false, depth: false });
+
+  /** @param {Float32Array} masks */
+  function uploadMasks(masks) {
+    const n = masks.length / MASK_FLOATS;
+    const want = 2 ** Math.ceil(Math.log2(Math.max(16, n)));
+    if (!maskFb || maskFb.height !== want) {
+      maskFb?.remove();
+      maskFb = p.createFramebuffer({
+        width: MASK_TEXELS,
+        height: want,
+        density: 1,
+        format: p.FLOAT,
+        textureFiltering: p.NEAREST,
+        antialias: false,
+        depth: false,
+      });
+      maskFb.pixels = new Float32Array(MASK_TEXELS * want * 4);
+    }
+    const px = maskFb.pixels;
+    for (let i = 0; i < n * MASK_TEXELS; i++) {
+      px[i * 4] = masks[i * 3];
+      px[i * 4 + 1] = masks[i * 3 + 1];
+      px[i * 4 + 2] = masks[i * 3 + 2];
+      px[i * 4 + 3] = 1;
+    }
+    if (n > 0) maskFb.updatePixels();
+    st.masks = maskFb;
+    st.maskRows = want;
+  }
 
   /** @param {number} rows */
   function ensureData(rows) {
@@ -113,7 +145,7 @@ export function createRenderer(p, press) {
 
   /**
    * Draws the scene into every drum (clearing them first).
-   * @param {{data: Float32Array, count: number, items: import("./scene.js").Item[]}} scene
+   * @param {{data: Float32Array, count: number, items: import("./scene.js").Item[], masks: Float32Array}} scene
    * @param {{darkest: number, atlas?: any}} opts
    */
   function draw(scene, opts) {
@@ -145,6 +177,7 @@ export function createRenderer(p, press) {
     }
     if (n > 0) dataFb.updatePixels();
     st.atlas = opts.atlas ?? blank;
+    uploadMasks(scene.masks);
     const zoom = press.view.zoom;
     const dd = press.drumDensity();
     for (const drum of press.drums) {
@@ -191,6 +224,7 @@ export function createRenderer(p, press) {
 
   function remove() {
     dataFb?.remove();
+    maskFb?.remove();
     blank.remove();
   }
 
