@@ -1,6 +1,7 @@
 # Notices
 
 ## Measured ink spectra
+
 The measured inks in the ink table come from the Exploriso colour profiles by Studio Tillack
 Knöll, Sven Tillack (https://en.exploriso.info/), redistributed under the MIT license with their
 permission (2026). They were measured on one RISO MZ770 on one neutral copy paper. The spectra
@@ -8,6 +9,7 @@ were extracted from the ICC profiles with hafacc/color-separation
 (https://github.com/hafacc/color-separation, MIT).
 
 ## Ink names and colors
+
 Ink names and the published colors the fitted inks are fitted to come from riso-colors 1.0.1
 (https://github.com/mattdesl/riso-colors), from stencil.wiki:
 
