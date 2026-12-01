@@ -44,6 +44,13 @@
 - Swatches no longer compile a new shader for each new combination of sheets, modes, amounts or
   pins: a drum's pass depends only on how many writes it takes and which of them use `overlap`.
 
+### Artwork (ADR-0011, #50): a companion package
+
+- `riso-strands-artwork` (`packages/artwork`): artwork as JSON (`docs/artwork-schema.md`),
+  placed on the sheet or pinned, drawn into the drums with p5 instancing. See its README.
+- `drum.touch()` now also marks the drum as holding drawing, so swatches drawn after direct
+  drawing apply over it.
+
 ### Moving off a build that wrote the press's internals
 
 | Before                                                           | Now                                                                 |

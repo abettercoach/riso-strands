@@ -51,6 +51,29 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   `"full"` uses the canvas's density for both. On a 3× phone, 3× doesn't hold 60 fps.
 - Experimental until M4.
 
+## Artwork *(ADR-0011, `docs/artwork-schema.md`)*
+- `riso.artwork(press, { fonts, defaultFont })` places artwork (the schema's JSON, parsed once)
+  on the sheet or pinned: `art.place(artwork, { x, y, scale, rotate, pinned })`, `placed.move()`,
+  `art.order()`, then `art.draw()` before `press.print()`. It draws into `drum.framebuffer` and
+  calls `touch()`; skipped when nothing changed.
+- Each frame that changed: the placements are flattened into instances (one per shape, line
+  segment or piece of type), 36 numbers each in drawing coordinates, packed one number per 8-bit
+  texel (sign, 6-bit exponent, 17-bit mantissa: float textures aren't everywhere). Instances of
+  the same ink are batched, keeping the stacking (a 64×64 grid of turned boxes decides when an
+  instance can join an earlier batch). Then per drum, one pass draws every batch that inks it:
+  `model(quad, count)` with one p5.strands shader, the amount, overlap and pinned mark as
+  uniforms, and p5's blend modes for cover (BLEND), add (LIGHTEST) and invert (EXCLUSION).
+- The shader: distances for rect, ellipse, triangle, outlines and round-ended segments (hard
+  edges, hairlines antialiased); overlap and holdback move the edge by distance; gradients set the
+  amount; the 14 cut patterns set the coverage; frames clip (turned, round corners); a group's
+  masks (rect, ellipse, triangle) clip to their union from a second packed texture.
+- Type: laid out once per text and font with the 2D canvas (`measureText`), in artwork units;
+  drawn white on black into an atlas (a p5.Image, uploaded only when a piece is added) at a
+  power-of-two resolution near its size on screen, 16 new pieces a frame, cropped to the view only
+  when large; gray bars below 6 device px. Overlap on type takes the max or min over a ring.
+- Hit testing and bounds run on the CPU with the same geometry (`hit.js`).
+- 150 cards (900 instances, 420 batches) turning every frame: 4.6 ms draw + print on the M5 Pro.
+
 ## How a frame works
 1. **The sketch draws into drums.** Each drum (one ink) holds grayscale coverage in a
    `p5.Framebuffer` (white = full ink), drawn with ordinary p5 calls in instance mode. Up to 6
