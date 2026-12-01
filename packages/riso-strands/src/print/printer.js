@@ -21,6 +21,8 @@ import { bakeSources, printSource } from "./source.js";
  *   offset.
  * @property {number[]} [phase] Set by the printer: where the screen's cells fall at the canvas corner.
  * @property {number} [cellShown] Set by the printer: the cell on screen, in device pixels.
+ * @property {number} [cellPin] Set by the printer: the cell for pinned drawing.
+ * @property {number[]} [phasePin] Set by the printer: the screen phase for pinned drawing.
  */
 
 /**
@@ -52,6 +54,7 @@ import { bakeSources, printSource } from "./source.js";
  * @property {number[]} [bakeShift] Where the baked fields sit in noise space (from the seed).
  * @property {any[]} [bake] The baked fields (set by the printer).
  * @property {any} [at] Set by the printer: the view folded into texture offsets.
+ * @property {any} [atPin] Set by the printer: the same for pinned drawing (the canvas at zoom 1).
  * @property {any} [bakeAt] Set by the printer: where the baked fields sit.
  */
 
@@ -94,28 +97,58 @@ export function screenPhase(screen, angle, cell, at) {
 }
 
 /**
- * Folds the view into the shader's uniforms, in double precision (ADR-0009).
+ * Folds the view into the shader's uniforms, in double precision (ADR-0009): `state.at` for the
+ * sheet through the view, `state.atPin` for pinned drawing (the canvas at zoom 1, exact).
  * @param {PrintState} state
  * @param {import("./source.js").PrintConfig} config
  * @param {number[]} size The target's size in device pixels.
  */
 export function place(state, config, size) {
-  const view = state.view ?? { at: [0, 0], zoom: 1 };
+  for (const d of state.drums) {
+    // cos − 1 without cancellation, for small rotations.
+    d.misregister = [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]];
+  }
+  const sheet = anchor(state, config, size, state.view ?? { at: [0, 0], zoom: 1 }, state.sheet ?? size);
+  state.at = sheet.at;
+  state.drums.forEach((d, i) => {
+    d.cellShown = sheet.cells[i];
+    d.phase = sheet.phases[i];
+  });
+  if (!config.pinned) return;
+  const pin = anchor(state, config, size, { at: [0, 0], zoom: 1, exact: true }, size);
+  state.atPin = pin.at;
+  state.drums.forEach((d, i) => {
+    d.cellPin = pin.cells[i];
+    d.phasePin = pin.phases[i];
+  });
+}
+
+/**
+ * The uniforms for one anchor: where the canvas sits on a sheet of the given size, seen through
+ * the given view, and each drum's cell on screen and screen phase.
+ * @param {PrintState} state
+ * @param {import("./source.js").PrintConfig} config
+ * @param {number[]} size The target's size in device pixels.
+ * @param {View} view
+ * @param {number[]} sheet In sheet pixels.
+ */
+function anchor(state, config, size, view, sheet) {
   const z = view.zoom;
   const V = view.at;
-  const sheet = state.sheet ?? size;
   const C = [sheet[0] / 2, sheet[1] / 2];
   const tuS = state.tu ?? 1;
   const tuD = tuS * z;
   const Vt = [V[0] / tuS, V[1] / tuS];
+  /** @type {number[]} */
+  const cells = [];
+  /** @type {number[][]} */
+  const phases = [];
   state.drums.forEach((d, i) => {
-    // cos − 1 without cancellation, for small rotations.
-    d.misregister = [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]];
     let cell = d.cell;
     // Coarsen by powers of two, so each step's cells nest in the next.
     if (!view.exact && cell * z < MIN_CELL) cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * z)));
-    d.cellShown = cell * z;
-    d.phase = screenPhase(config.screens[i], d.angle, cell, V);
+    cells.push(cell * z);
+    phases.push(screenPhase(config.screens[i], d.angle, cell, V));
   });
   const fade = view.exact ? 1 : smooth(0.2, 0.6, tuD);
   const fx = state.fx ?? {};
@@ -126,33 +159,36 @@ export function place(state, config, size) {
     const o = f[name] ?? [0, 0];
     return [wrap(o[0] + add[0] + k[0] * Vt[0], N), wrap(o[1] + add[1] + k[1] * Vt[1], N)];
   };
-  const perDrum = (/** @type {string} */ name, /** @type {number[]} */ k, /** @type {number} */ step) =>
-    state.drums.map((_, i) => at(name, k, [step * i, 0]));
-  const sheetFine = at("sheet", [0.6, 0.6], [0, 0]);
-  const sheetLine = at("sheet", [0.9, 0.09], [31.7, 12.9]);
+  const perDrum = (/** @type {string} */ name, /** @type {number[]} */ k, /** @type {number[]} */ step) =>
+    state.drums.map((_, i) => at(name, k, [step[0] * i + step[1], step[2]]));
   const pq = [0.8 * Vt[0], 0.8 * Vt[1]];
-  const gq = Vt;
-  state.at = {
-    zoom: z,
-    // The canvas corner relative to the sheet's center, clamped near the sheet so it keeps its
-    // precision (the shader clamps again, per pixel).
-    sheetQ: [0, 1].map((k) => Math.min(Math.max(V[k] - C[k], -C[k] * 2 - size[k] / z), C[k] * 2)),
-    sheetH: C,
-    tu: tuD,
-    fx: Object.fromEntries(Object.entries(fx).map(([e, v]) => [e, FINE_FX.includes(e) ? v * fade : v])),
-    streaks: perDrum("streaks", [0.04, 0.0015], 13),
-    drift: perDrum("drift", [0.003, 0.003], 5),
-    mottle: perDrum("mottle", [0.05, 0.05], 3),
-    edges: perDrum("edges", [0.45, 0.45], 7),
-    sheet: [...sheetFine, ...sheetLine],
-    sheetPh: at("sheet", [0.05, 0.05], [7.1, 43.3]),
-    pins: [
-      wrap(pq[0], 1),
-      wrap(pq[1], 1),
-      wrap(Math.floor(pq[0]), PIN_WRAP),
-      wrap(Math.floor(pq[1]), PIN_WRAP),
-    ],
-    grain: [wrap(gq[0], 1), wrap(gq[1], 1), wrap(Math.floor(gq[0]), 64), wrap(Math.floor(gq[1]), 64)],
+  return {
+    cells,
+    phases,
+    at: {
+      zoom: z,
+      // The canvas corner relative to the sheet's center, clamped near the sheet so it keeps its
+      // precision (the shader clamps again, per pixel).
+      sheetQ: [0, 1].map((k) => Math.min(Math.max(V[k] - C[k], -C[k] * 2 - size[k] / z), C[k] * 2)),
+      sheetH: C,
+      tu: tuD,
+      fx: Object.fromEntries(Object.entries(fx).map(([e, v]) => [e, FINE_FX.includes(e) ? v * fade : v])),
+      streaks: perDrum("streaks", [0.04, 0.0015], [13, 0, 0]),
+      drift: perDrum("drift", [0.003, 0.003], [5, 0, 0]),
+      mottle: perDrum("mottle", [0.05, 0.05], [3, 0, 0]),
+      edges: perDrum("edges", [0.45, 0.45], [7, 0, 0]),
+      // Pinned pixels read mottle's reach from the noise texture (in the sheet it's baked).
+      reach: perDrum("mottle", [0.02, 0.02], [4, 20.5, 23.7]),
+      sheet: [...at("sheet", [0.6, 0.6], [0, 0]), ...at("sheet", [0.9, 0.09], [31.7, 12.9])],
+      sheetPh: at("sheet", [0.05, 0.05], [7.1, 43.3]),
+      pins: [
+        wrap(pq[0], 1),
+        wrap(pq[1], 1),
+        wrap(Math.floor(pq[0]), PIN_WRAP),
+        wrap(Math.floor(pq[1]), PIN_WRAP),
+      ],
+      grain: [wrap(Vt[0], 1), wrap(Vt[1], 1), wrap(Math.floor(Vt[0]), 64), wrap(Math.floor(Vt[1]), 64)],
+    },
   };
 }
 

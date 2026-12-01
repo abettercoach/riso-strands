@@ -16,6 +16,8 @@ const MODES = /** @type {const} */ (["cover", "add", "invert"]);
  * @property {"cover" | "add" | "invert"} [mode] Default "cover".
  * @property {boolean} [knockout] Clear the drums the swatch doesn't name, under the shape.
  * @property {number} [overlap] How far inks overlap at removed edges, in the press's units.
+ * @property {boolean} [pinned] Draw in canvas pixels, with the screen and texture anchored to the
+ *   canvas: the view doesn't move or resize it (ADR-0009).
  */
 
 export class Swatch {
@@ -34,6 +36,8 @@ export class Swatch {
     this.mode = mode;
     this.knockout = options.knockout ?? false;
     this.overlap = options.overlap ?? 0;
+    /** Live: draw in canvas pixels, anchored to the canvas. */
+    this.pinned = options.pinned ?? false;
   }
 
   /**
@@ -55,24 +59,27 @@ export class Swatch {
   draw(fn) {
     const press = this.press;
     const c = press.composer;
+    const pinned = this.pinned;
+    if (pinned) press.pinnedUsed = true;
     const slot = c.take("channel");
-    c.begin(slot);
+    c.begin(slot, pinned);
     try {
       fn();
     } finally {
       c.end();
     }
-    // In drum pixels.
-    const reach = (this.overlap * press.pxPerUnit() * press.drumDensity()) / press.density();
+    // In drum pixels; sheet drawing is scaled by the view's zoom.
+    const zoom = pinned ? 1 : press.view.zoom;
+    const reach = (this.overlap * zoom * press.pxPerUnit() * press.drumDensity()) / press.density();
     const mode = MODES.indexOf(this.mode);
     for (const drum of press.drums) {
       const amount = this.amountFor(drum);
       if (amount === undefined) {
-        if (this.knockout) drum.write({ ...slot, mode: 0, amount: 0, reach });
+        if (this.knockout) drum.write({ ...slot, mode: 0, amount: 0, reach, pinned });
         continue;
       }
       const a = Math.min(1, Math.max(0, amount));
-      drum.write({ ...slot, mode, amount: a, reach: mode === 0 && a === 0 ? reach : 0 });
+      drum.write({ ...slot, mode, amount: a, reach: mode === 0 && a === 0 ? reach : 0, pinned });
     }
   }
 }

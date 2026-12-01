@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>riso.strands: pinned</title>
+  <script src="../../node_modules/p5/lib/p5.min.js"></script>
+  <script src="../../packages/riso-strands/dist/riso-strands.js"></script>
+  <script src="../shared/perf.js"></script>
+  <style>
+    body { margin: 0; background: #ddd; font: 13px system-ui; }
+    main { position: relative; width: 1200px; margin: 16px auto; }
+    .label { position: absolute; color: #444; background: #f5f0e4cc; padding: 1px 4px; pointer-events: none; }
+    p.help { width: 1200px; margin: 8px auto; color: #333; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="label" style="left: 8px; top: 8px">the board: drag to pan, scroll to zoom</div>
+  <div class="label" style="left: 868px; top: 8px">pinned, 300 px</div>
+  <div class="label" style="left: 868px; top: 372px">pinned, 40 / 80 / 150 px</div>
+</main>
+<p class="help">
+  The same card on the board (drawn on the sheet, moving and scaling with the view) and pinned to
+  the screen (drawn in canvas pixels; its dots and texture stay put whatever the view does). The
+  card has inverted type over a black fill, paper dots and paper rays. Keys: <b>t</b> switches the
+  type between drawn at its size on screen and at a fixed 64 px; <b>e</b> turns the texture effects
+  off and on; <b>0</b> resets the view. URL: <code>?zoom=0.4&amp;x=0&amp;y=0&amp;text=low&amp;effects=0</code>.
+</p>
+<script>
+  // Pinned and sheet drawing in one print (ADR-0009), and a card with inverted type at sizes from
+  // 40 to 300 px wide.
+  new p5((p) => {
+    const W = 1200;
+    const H = 720;
+    const url = new URLSearchParams(location.search);
+    let press;
+    let lowText = url.get("text") === "low";
+    const sw = {};
+    const textCache = new Map();
+
+    p.setup = () => {
+      const cnv = p.createCanvas(W, H, p.WEBGL);
+      cnv.parent(document.querySelector("main"));
+      cnv.elt.style.display = "block";
+      press = riso.createPress(p, { inks: ["black"], units: "px", seed: 4, quality: url.get("quality") ?? "fast" });
+      press.view.zoom = Number(url.get("zoom") ?? 1);
+      press.view.x = Number(url.get("x") ?? 0);
+      press.view.y = Number(url.get("y") ?? 0);
+      if (url.get("effects") === "0") setEffects(false);
+      for (const pinned of [false, true]) {
+        const k = pinned ? "p" : "s";
+        sw[k] = {
+          ink: press.swatch({ black: 1 }, { pinned }),
+          paper: press.swatch({ black: 0 }, { pinned }),
+          flip: press.swatch({ black: 1 }, { mode: "invert", pinned }),
+        };
+      }
+      perfMeter(p, press);
+    };
+
+    function setEffects(on) {
+      press.effects = on
+        ? {}
+        : Object.fromEntries(["edges", "tooth", "paperTexture", "pinholes", "streaks", "drift", "mottle"].map((e) => [e, false]));
+    }
+
+    // The type as an image: white on transparent, drawn by the browser's 2D canvas at `px` pixels
+    // wide (rounded up to a power of two, so zooming re-renders it a few times, not every frame).
+    function typeImage(px) {
+      const w = lowText ? 64 : 2 ** Math.ceil(Math.log2(Math.max(16, Math.min(px, 2048))));
+      let g = textCache.get(w);
+      if (!g) {
+        g = p.createGraphics(w, Math.round(w * 0.3));
+        g.pixelDensity(1);
+        g.clear();
+        g.fill(255);
+        g.noStroke();
+        g.textFont("Georgia");
+        g.textStyle(p.BOLD);
+        g.textAlign(p.CENTER, p.CENTER);
+        g.textSize(w * 0.12);
+        g.text("being the best", w / 2, g.height / 2);
+        textCache.set(w, g);
+      }
+      return g;
+    }
+
+    // Card 9's look: black, paper dots, paper rays, and the type inverted over all of it.
+    // (x, y) is the card's top-left in the drawing's coordinates (WEBGL: origin at the canvas
+    // center), `w` its width there, `screen` its width on screen in device pixels.
+    function card(s, x, y, w, screen) {
+      const u = w / 100;
+      s.ink.draw(() => p.rect(x, y, w, w, 6 * u));
+      s.paper.draw(() => {
+        for (let r = 0; r < 5; r++) {
+          for (let c = 0; c < 5; c++) {
+            if ((r + c) % 2 || r === 2 || (r === 1 && c % 2 === 1)) continue;
+            p.circle(x + (10 + c * 20) * u, y + (10 + r * 20) * u, 11 * u);
+          }
+        }
+      });
+      s.paper.draw(() => {
+        const cx = x + 50 * u;
+        const cy = y + 62 * u;
+        for (let k = 0; k < 24; k++) {
+          const a = (k / 24) * Math.PI * 2;
+          const b = a + 0.07;
+          p.triangle(cx, cy, cx + Math.cos(a) * 26 * u, cy + Math.sin(a) * 26 * u, cx + Math.cos(b) * 26 * u, cy + Math.sin(b) * 26 * u);
+        }
+      });
+      s.flip.draw(() => {
+        p.push();
+        p.translate(x + 50 * u, y + 64 * u);
+        p.rotate(-0.16);
+        p.image(typeImage(screen * p.pixelDensity()), -42 * u, -12.6 * u, 84 * u, 25.2 * u);
+        p.pop();
+      });
+    }
+
+    p.draw = () => {
+      press.clear();
+      // The board, in sheet coordinates (the sheet's top-left is at -W/2, -H/2 at the default view).
+      const z = press.view.zoom;
+      const x0 = -W / 2;
+      const y0 = -H / 2;
+      card(sw.s, x0 + 60, y0 + 60, 300, 300 * z);
+      [40, 80, 150, 300].forEach((w, i) => {
+        card(sw.s, x0 + 400 + [0, 60, 160, 330][i], y0 + 420, w, w * z);
+      });
+      // Pinned, in canvas pixels, drawn after the board so it sits on top.
+      card(sw.p, x0 + 870, y0 + 40, 300, 300);
+      [40, 80, 150].forEach((w, i) => {
+        card(sw.p, x0 + 870 + [0, 60, 160][i], y0 + 400, w, w);
+      });
+      press.print();
+    };
+
+    let drag = null;
+    p.mousePressed = () => {
+      if (p.mouseX >= 0 && p.mouseX < 860 && p.mouseY >= 0 && p.mouseY < H) drag = [p.mouseX, p.mouseY];
+    };
+    p.mouseDragged = () => {
+      if (!drag) return;
+      press.view.x -= (p.mouseX - drag[0]) / press.view.zoom;
+      press.view.y -= (p.mouseY - drag[1]) / press.view.zoom;
+      drag = [p.mouseX, p.mouseY];
+    };
+    p.mouseReleased = () => {
+      drag = null;
+    };
+    p.mouseWheel = (e) => {
+      if (p.mouseX < 0 || p.mouseX >= 860 || p.mouseY < 0 || p.mouseY >= H) return;
+      const v = press.view;
+      const k = Math.exp(-e.delta * 0.0015);
+      const zoom = Math.min(8, Math.max(0.05, v.zoom * k));
+      // Keep the sheet point under the cursor in place.
+      v.x += p.mouseX / v.zoom - p.mouseX / zoom;
+      v.y += p.mouseY / v.zoom - p.mouseY / zoom;
+      v.zoom = zoom;
+      return false;
+    };
+    p.keyPressed = () => {
+      if (p.key === "t") lowText = !lowText;
+      if (p.key === "e") setEffects(press.effects.streaks === false);
+      if (p.key === "0") Object.assign(press.view, { x: 0, y: 0, zoom: 1 });
+    };
+  });
+</script>
+</body>
+</html>

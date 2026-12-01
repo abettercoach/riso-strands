@@ -161,6 +161,8 @@ export class Press {
     this.sheet = options.sheet;
     /** @type {number | undefined} */
     this.maxDensity = options.maxDensity;
+    /** Set once anything is drawn pinned; the print shader then reads the pinned mark. */
+    this.pinnedUsed = false;
     /**
      * Effect strengths (0–1), live. `false` leaves an effect out of the shader, so switching it
      * on or off rebuilds the shader.
@@ -306,13 +308,13 @@ export class Press {
    */
   ensurePrinter(fx, boiling) {
     const effects = EFFECTS.filter((e) => fx[e] !== false);
-    const key = `${effects}|${boiling}`;
+    const key = `${effects}|${boiling}|${this.pinnedUsed}`;
     if (this.printer && key === this.printerKey) return;
     if (effects.length > 0) this.state.noise = noiseTexture(this.p);
     this.printer?.remove();
     this.printer = createPrinter(
       this.p,
-      { drums: this.drums.length, screens: this.screens, effects, boiling },
+      { drums: this.drums.length, screens: this.screens, effects, boiling, pinned: this.pinnedUsed },
       this.state,
     );
     this.printerKey = key;
@@ -567,12 +569,14 @@ export class Drum {
 
   /**
    * Clears the drum to no ink (unless `clear: false`), then draws `fn` into it. White = full ink.
+   * `pinned: true` draws in canvas pixels, with the screen and texture anchored to the canvas, so
+   * the view doesn't move or resize it (ADR-0009).
    * @param {() => void} fn
-   * @param {{clear?: boolean}} [options]
+   * @param {{clear?: boolean, pinned?: boolean}} [options]
    */
   draw(fn, options) {
     if (options?.clear !== false) this.clear();
-    this.begin();
+    this.begin(options);
     try {
       fn();
     } finally {
@@ -580,18 +584,23 @@ export class Drum {
     }
   }
 
-  /** Starts drawing into the drum, like p5.Framebuffer.begin(). Doesn't clear. */
-  begin() {
+  /**
+   * Starts drawing into the drum, like p5.Framebuffer.begin(). Doesn't clear.
+   * @param {{pinned?: boolean}} [options]
+   */
+  begin(options) {
     const c = this.press.composer;
+    this._pinned = !!options?.pinned;
+    if (this._pinned) this.press.pinnedUsed = true;
     this._slot = c.take("layer");
-    c.begin(this._slot);
+    c.begin(this._slot, this._pinned);
   }
 
   /** Ends drawing into the drum. */
   end() {
     this.press.composer.end();
     const slot = /** @type {{sheet: number, channel: number}} */ (this._slot);
-    this.write({ ...slot, mode: 0, amount: 1, reach: 0 });
+    this.write({ ...slot, mode: 0, amount: 1, reach: 0, pinned: this._pinned });
   }
 
   /** Clears the drum to no ink. */
