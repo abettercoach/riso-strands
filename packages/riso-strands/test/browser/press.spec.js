@@ -54,6 +54,41 @@ test("a press prints its drums: solid ink, overlap and paper differ", async ({ p
   expect(r.blue[2]).toBeGreaterThan(r.blue[0]);
 });
 
+test("press.color is what the press prints solid; lightness ranks inks by darkness", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["yellow", "blue", "black"], screens: "solid", effects: false });
+     for (const d of press.drums) d.offset = [0, 0];
+     press.drum(0).draw(() => { p.noStroke(); p.fill(255); p.rect(-64, -32, 64, 64); });
+     press.drum(1).draw(() => { p.noStroke(); p.fill(255); p.rect(-32, -32, 64, 64); });
+     press.print();
+     const rgb = (c) => [p.red(c), p.green(c), p.blue(c)];
+     const out = {
+       printed: { yellow: p.get(10, 32).slice(0, 3), both: p.get(48, 32).slice(0, 3), paper: p.get(120, 32).slice(0, 3) },
+       color: { yellow: rgb(press.color("yellow")), both: rgb(press.color(0, "blue")), paper: rgb(press.color()) },
+       L: { paper: press.lightness(), yellow: press.lightness("yellow"), blue: press.lightness(1),
+            black: press.lightness("black"), both: press.lightness("yellow", "blue") },
+     };
+     press.view.show = 0;
+     press.print();
+     out.afterMaster = rgb(press.color("yellow"));
+     press.drum(0).density = 0.5;
+     out.lighter = press.lightness("yellow");
+     return out;`,
+  );
+  for (const k of ["yellow", "both", "paper"]) {
+    for (let c = 0; c < 3; c++) expect(Math.abs(r.color[k][c] - r.printed[k][c])).toBeLessThanOrEqual(2);
+  }
+  expect(r.L.paper).toBeGreaterThan(r.L.yellow);
+  expect(r.L.yellow).toBeGreaterThan(r.L.blue);
+  expect(r.L.blue).toBeGreaterThan(r.L.black);
+  expect(r.L.both).toBeLessThan(r.L.yellow);
+  expect(r.L.paper).toBeLessThanOrEqual(100);
+  expect(r.L.black).toBeGreaterThanOrEqual(0);
+  expect(r.afterMaster).toEqual(r.color.yellow);
+  expect(r.lighter).toBeGreaterThan(r.L.yellow);
+});
+
 test("nothing changed, nothing rendered; a change renders again", async ({ page }) => {
   const r = await sketch(
     page,

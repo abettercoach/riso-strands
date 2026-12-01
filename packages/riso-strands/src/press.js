@@ -1,7 +1,8 @@
 // The press: what a sketch makes and draws into (ADR-0005). It owns one drum per ink, keeps the
 // overlap colors current, and prints through the generated shader.
 
-import { getInk, MAX_DRUMS, neugebauerPrimaries } from "./color/model.js";
+import { xyzToLab } from "./color/lab.js";
+import { getInk, linearToSrgb8, MAX_DRUMS, neugebauerPrimaries } from "./color/model.js";
 import { createComposer } from "./print/compose.js";
 import { fit } from "./print/draw.js";
 import { blueNoiseTexture, NOISE_TILE, noiseTexture } from "./print/noise.js";
@@ -225,7 +226,8 @@ export class Press {
     this.printerKey = "";
     this.cache = p.createFramebuffer({ antialias: false, depth: false });
     this.lastKey = "";
-    this.primariesKey = "";
+    /** @type {{key: string, P: number[][]}} */
+    this.colors = { key: "", P: [] };
     /** Number of times the print shader actually ran (for tests and the perf meter). */
     this.renders = 0;
   }
@@ -388,18 +390,62 @@ export class Press {
 
   /** Recomputes the overlap colors when inks, density, order or paper change. */
   updateColors() {
+    const P = this.overlapColors();
+    if (P === this.state.P) return;
+    this.state.P = P;
+  }
+
+  /**
+   * The linear sRGB color of every overlap of the drums (entry m: drum k inked where bit k is
+   * set; 0 is paper), at the current inks, densities, order and paper. Cached until one changes.
+   * @returns {number[][]}
+   */
+  overlapColors() {
     const inks = this.drums.map((d) => /** @type {import("./color/types.js").Ink} */ (d.ink));
     const density = this.drums.map((d) => d.density);
     const paper = paperRGB(this.paper);
     const key = JSON.stringify([this.drums.map((d) => d.inkName ?? d.ink), density, this.order, paper]);
-    if (key === this.primariesKey) return;
-    this.primariesKey = key;
-    const prim = neugebauerPrimaries({ inks, density, order: this.order, paper });
-    this.state.P = Array.from({ length: prim.length / 3 }, (_, m) => [
-      prim[3 * m],
-      prim[3 * m + 1],
-      prim[3 * m + 2],
-    ]);
+    if (key !== this.colors.key) {
+      const prim = neugebauerPrimaries({ inks, density, order: this.order, paper });
+      this.colors = {
+        key,
+        P: Array.from({ length: prim.length / 3 }, (_, m) => [prim[3 * m], prim[3 * m + 1], prim[3 * m + 2]]),
+      };
+    }
+    return this.colors.P;
+  }
+
+  /**
+   * The linear sRGB color of solid ink on the drums named (paper if none).
+   * @param {(number | string)[]} inks Ink names or drum indices.
+   */
+  overprint(inks) {
+    let m = 0;
+    for (const ink of inks) m |= 1 << this.drum(ink).index;
+    return this.overlapColors()[m];
+  }
+
+  /**
+   * The color the press prints for one ink, or an overprint of several, solid on the paper, at
+   * the current densities and print order: `press.color("blue", "yellow")`. No inks: the paper.
+   * Inks by name or drum index (by index when two drums carry the same ink). A p5.Color.
+   * @param {...(number | string)} inks
+   */
+  color(...inks) {
+    const hex = this.overprint(inks)
+      .map((v) => linearToSrgb8(v).toString(16).padStart(2, "0"))
+      .join("");
+    return this.p.color(`#${hex}`);
+  }
+
+  /**
+   * The CIE L* (0 black, 100 white) of `press.color(...inks)`, to rank inks by how dark they print.
+   * @param {...(number | string)} inks
+   */
+  lightness(...inks) {
+    const [r, g, b] = this.overprint(inks);
+    const Y = 0.2126729 * r + 0.7151522 * g + 0.072175 * b;
+    return xyzToLab([Y, Y, Y], [1, 1, 1])[0];
   }
 
   /**
@@ -456,7 +502,6 @@ export class Press {
       /** @type {NonNullable<Press["printer"]>} */ (this.printer).draw(this.cache);
       this.renders++;
     }
-    if (show !== "print") this.primariesKey = "";
     const blit = () => {
       p.push();
       p.clear();
@@ -482,7 +527,6 @@ export class Press {
     this.state.P = Array.from({ length: 1 << this.drums.length }, (_, m) =>
       m & (1 << i) ? [0, 0, 0] : [1, 1, 1],
     );
-    this.primariesKey = "";
   }
 
   /** Frees the drums and the print cache. */
