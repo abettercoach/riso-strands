@@ -1,0 +1,198 @@
+// Draws a scene into the press's drums: the instances uploaded once to a float texture, grouped
+// into batches of the same ink, then one pass per drum that draws every batch inking it, in
+// order, with p5's blend modes:
+//   cover   BLEND      d·(1 − m) + a·m
+//   add     LIGHTEST   max(d, a·m)
+//   invert  EXCLUSION  d + a·m·(1 − 2d)
+// The drum's green channel marks pinned drawing (ADR-0009); cover sets it exactly, add and invert
+// only where they draw pinned.
+
+import { STRIDE, TEXELS } from "./scene.js";
+import { buildObjectShader } from "./shader.js";
+
+/**
+ * Groups items into batches of the same ink. An item joins the latest batch of its ink unless
+ * something in a later batch overlaps it, so the stacking stays as drawn.
+ * @param {import("./scene.js").Item[]} items
+ * @param {number} W
+ * @param {number} H
+ */
+export function batch(items, W, H) {
+  const GN = 64;
+  const gx = GN / Math.max(W, 1);
+  const gy = GN / Math.max(H, 1);
+  /** @type {{b: number, x0: number, y0: number, x1: number, y1: number}[][]} */
+  const cells = Array.from({ length: GN * GN }, () => []);
+  /** @type {{ink: import("./scene.js").Ink, items: import("./scene.js").Item[]}[]} */
+  const batches = [];
+  /** @type {Map<string, number>} */
+  const last = new Map();
+  for (const it of items) {
+    const [x0, y0, x1, y1] = it.box;
+    const i0 = clampi(Math.floor(x0 * gx), GN);
+    const i1 = clampi(Math.floor(x1 * gx), GN);
+    const j0 = clampi(Math.floor(y0 * gy), GN);
+    const j1 = clampi(Math.floor(y1 * gy), GN);
+    let b = last.get(it.key);
+    let blocked = b === undefined;
+    for (let j = j0; j <= j1 && !blocked; j++) {
+      for (let i = i0; i <= i1 && !blocked; i++) {
+        for (const r of cells[j * GN + i]) {
+          if (r.b > /** @type {number} */ (b) && r.x0 < x1 && r.x1 > x0 && r.y0 < y1 && r.y1 > y0) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+    }
+    if (blocked) {
+      b = batches.length;
+      batches.push({ ink: it.ink, items: [] });
+      last.set(it.key, b);
+    }
+    const bi = /** @type {number} */ (b);
+    batches[bi].items.push(it);
+    const r = { b: bi, x0, y0, x1, y1 };
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) cells[j * GN + i].push(r);
+  }
+  return batches;
+}
+
+const clampi = (/** @type {number} */ v, /** @type {number} */ n) => Math.min(n - 1, Math.max(0, v));
+
+/**
+ * A batch's amount on one drum, or undefined when it leaves the drum alone. Paper (no ink at all)
+ * clears every drum; a knockout clears the drums it doesn't ink.
+ * @param {import("./scene.js").Ink} ink
+ * @param {number} i
+ */
+export function amountFor(ink, i) {
+  if (ink.amounts.every((v) => !(v > 0))) return 0;
+  const a = ink.amounts[i];
+  return a > 0 ? a : ink.knockout ? 0 : undefined;
+}
+
+/**
+ * @param {any} p
+ * @param {any} press
+ */
+export function createRenderer(p, press) {
+  const st = {
+    data: /** @type {any} */ (null),
+    rows: 1,
+    first: 0,
+    amount: 1,
+    grow: 0,
+    px: 1,
+    pin: 0,
+    atlas: /** @type {any} */ (null),
+  };
+  const shader = buildObjectShader(p, st);
+  const quad = p.buildGeometry(() => p.plane(1, 1));
+  let dataFb = /** @type {any} */ (null);
+  const blank = p.createFramebuffer({ width: 1, height: 1, density: 1, antialias: false, depth: false });
+
+  /** @param {number} rows */
+  function ensureData(rows) {
+    const want = 2 ** Math.ceil(Math.log2(Math.max(64, rows)));
+    if (dataFb && dataFb.height === want) return;
+    dataFb?.remove();
+    dataFb = p.createFramebuffer({
+      width: TEXELS,
+      height: want,
+      density: 1,
+      format: p.FLOAT,
+      textureFiltering: p.NEAREST,
+      antialias: false,
+      depth: false,
+    });
+    dataFb.pixels = new Float32Array(TEXELS * want * 4);
+    st.data = dataFb;
+    st.rows = want;
+  }
+
+  /**
+   * Draws the scene into every drum (clearing them first).
+   * @param {{data: Float32Array, count: number, items: import("./scene.js").Item[]}} scene
+   * @param {{darkest: number, atlas?: any}} opts
+   */
+  function draw(scene, opts) {
+    const W = p.width;
+    const H = p.height;
+    const batches = batch(scene.items, W, H);
+    // Lay the instances out in batch order, so each batch is one range.
+    ensureData(scene.count);
+    const px4 = dataFb.pixels;
+    /** @type {{start: number, count: number}[]} */
+    const ranges = [];
+    let n = 0;
+    for (const b of batches) {
+      const start = n;
+      for (const it of b.items) {
+        for (let i = 0; i < it.count; i++) {
+          const src = (it.start + i) * STRIDE;
+          const dst = (n + i) * TEXELS * 4;
+          for (let t = 0; t < TEXELS; t++) {
+            px4[dst + t * 4] = scene.data[src + t * 3];
+            px4[dst + t * 4 + 1] = scene.data[src + t * 3 + 1];
+            px4[dst + t * 4 + 2] = scene.data[src + t * 3 + 2];
+            px4[dst + t * 4 + 3] = 1;
+          }
+        }
+        n += it.count;
+      }
+      ranges.push({ start, count: n - start });
+    }
+    if (n > 0) dataFb.updatePixels();
+    st.atlas = opts.atlas ?? blank;
+    const zoom = press.view.zoom;
+    const dd = press.drumDensity();
+    for (const drum of press.drums) {
+      const fb = drum.framebuffer;
+      fb.begin();
+      p.push();
+      p.background(0);
+      p.noStroke();
+      p.fill(255);
+      p.shader(shader);
+      let mode = "";
+      let pinnedNow = /** @type {boolean | null} */ (null);
+      batches.forEach((b, bi) => {
+        const a = amountFor(b.ink, drum.index);
+        if (a === undefined || ranges[bi].count === 0) return;
+        const want = b.ink.knockout || !(b.ink.amounts[drum.index] > 0) ? "cover" : b.ink.mode;
+        if (want !== mode) {
+          mode = want;
+          p.blendMode(mode === "add" ? p.LIGHTEST : mode === "invert" ? p.EXCLUSION : p.BLEND);
+        }
+        if (b.ink.pinned !== pinnedNow) {
+          pinnedNow = b.ink.pinned;
+          p.resetMatrix();
+          if (!pinnedNow) press.applyView();
+        }
+        st.amount = a;
+        // Where it takes ink away, overlap shrinks the hole (or, below 0, grows it into a paper
+        // gap); a rich black's other inks are held back from its edge.
+        const held = b.ink.holdback > 0 && a > 0 && drum.index !== opts.darkest ? b.ink.holdback : 0;
+        st.grow = a === 0 && b.ink.overlap ? -b.ink.overlap : -held;
+        st.px = 1 / ((pinnedNow ? 1 : zoom) * dd);
+        st.pin = pinnedNow ? 1 : 0;
+        st.first = ranges[bi].start;
+        // p5 reads the uniforms' values when the shader is set, so set it again per batch.
+        p.shader(shader);
+        p.model(quad, ranges[bi].count);
+      });
+      p.pop();
+      fb.end();
+      drum.touch();
+    }
+    return { batches: batches.length, instances: n };
+  }
+
+  function remove() {
+    dataFb?.remove();
+    blank.remove();
+  }
+
+  return { draw, remove, shader };
+}

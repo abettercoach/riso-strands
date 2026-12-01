@@ -1,0 +1,199 @@
+// Shapes into drums: amounts, modes, knockout, overlap, clips, placement.
+import { expect, test } from "@playwright/test";
+import { SETUP, sketch } from "./helpers.js";
+
+test("a rect prints its amount into its drum, with hard edges", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     art.place(doc([{ type: "rect", x: 10, y: 10, w: 40, h: 20, inks: { 0: 0.5 } }]));
+     art.draw();
+     return { in: drumAt(0, 30, 20), out: drumAt(0, 60, 20), edge: drumAt(0, 49, 20), stats: art.stats };`,
+  );
+  expect(Math.abs(r.in - 128)).toBeLessThanOrEqual(1);
+  expect(r.out).toBe(0);
+  expect(Math.abs(r.edge - 128)).toBeLessThanOrEqual(1);
+  expect(r.stats.instances).toBe(1);
+});
+
+test("ellipse, triangle, outline, line and arrow cover what they should", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     art.place(doc([
+       { type: "ellipse", x: 0, y: 0, w: 40, h: 40, inks: { 0: 1 } },
+       { type: "triangle", x: 44, y: 0, w: 40, h: 40, inks: { 0: 1 } },
+       { type: "rect", x: 88, y: 0, w: 36, h: 36, stroke: 4, inks: { 0: 1 } },
+       { type: "line", points: [4, 50, 120, 50], weight: 4, arrow: "end", inks: { 0: 1 } },
+     ]));
+     art.draw();
+     return {
+       ellIn: drumAt(0, 20, 20), ellCorner: drumAt(0, 3, 3),
+       triIn: drumAt(0, 64, 30), triCorner: drumAt(0, 46, 2),
+       strokeEdge: drumAt(0, 90, 18), strokeHole: drumAt(0, 106, 18),
+       line: drumAt(0, 60, 50), offLine: drumAt(0, 60, 56), arrow: drumAt(0, 118, 53),
+     };`,
+  );
+  expect(r.ellIn).toBe(255);
+  expect(r.ellCorner).toBe(0);
+  expect(r.triIn).toBe(255);
+  expect(r.triCorner).toBe(0);
+  expect(r.strokeEdge).toBe(255);
+  expect(r.strokeHole).toBe(0);
+  expect(r.line).toBe(255);
+  expect(r.offLine).toBe(0);
+  expect(r.arrow).toBe(255);
+});
+
+test("modes: cover replaces, add takes the max, invert flips; order is drawing order", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     const under = { type: "rect", x: 0, y: 0, w: 128, h: 64, inks: { 0: 0.6 } };
+     const at = (mode, amount) => {
+       const pl = art.place(doc([under, { type: "rect", x: 40, y: 10, w: 40, h: 40, inks: { 0: amount }, mode }]));
+       art.draw();
+       const v = drumAt(0, 60, 30);
+       pl.remove();
+       return v;
+     };
+     return { cover: at("cover", 0.3), add: at("add", 0.3), addHi: at("add", 0.9), invert: at("invert", 1) };`,
+  );
+  expect(Math.abs(r.cover - 77)).toBeLessThanOrEqual(1);
+  expect(Math.abs(r.add - 153)).toBeLessThanOrEqual(1);
+  expect(Math.abs(r.addHi - 230)).toBeLessThanOrEqual(1);
+  expect(Math.abs(r.invert - 102)).toBeLessThanOrEqual(1);
+});
+
+test("knockout, paper, overlap and holdback", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP('["black", "blue"]')}
+     const field = { type: "rect", x: 0, y: 0, w: 128, h: 64, inks: { 0: 1, 1: 1 } };
+     const dot = (extra) => ({ type: "rect", x: 40, y: 12, w: 40, h: 40, ...extra });
+     const at = (o, x, y) => {
+       const pl = art.place(doc([field, o], { swatches: {} }));
+       art.draw();
+       const v = [drumAt(0, x, y), drumAt(1, x, y)];
+       pl.remove();
+       return v;
+     };
+     return {
+       knockout: at(dot({ inks: { 1: 0.5 }, knockout: true }), 60, 30),
+       paper: at(dot({ swatch: "paper" }), 60, 30),
+       // Just inside the hole's left edge (x 40): a positive overlap keeps ink there.
+       closed: at(dot({ swatch: "paper", overlap: 3 }), 41, 30),
+       // Just outside it: a negative overlap opens a gap there.
+       gap: at(dot({ swatch: "paper", overlap: -3 }), 38, 30),
+       // A rich black: blue held back 3 units from the edge, black to it.
+       held: at(dot({ inks: { 0: 1, 1: 0.5 }, holdback: 3, knockout: true }), 41, 30),
+       heldIn: at(dot({ inks: { 0: 1, 1: 0.5 }, holdback: 3, knockout: true }), 60, 30),
+     };`,
+  );
+  expect(r.knockout).toEqual([0, 128]);
+  expect(r.paper).toEqual([0, 0]);
+  expect(r.closed).toEqual([255, 255]);
+  expect(r.gap).toEqual([0, 0]);
+  expect(r.held[0]).toBe(255);
+  expect(r.held[1]).toBe(255);
+  expect(r.heldIn).toEqual([255, 128]);
+});
+
+test("gradients change the amount across the shape's box", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     art.place(doc([{ type: "rect", x: 0, y: 0, w: 128, h: 32, inks: { 0: { from: 1, to: 0, angle: 0 } } },
+                    { type: "ellipse", x: 32, y: 32, w: 64, h: 32, inks: { 0: { from: 1, to: 0, radial: true } } }]));
+     art.draw();
+     return { left: drumAt(0, 2, 16), mid: drumAt(0, 64, 16), right: drumAt(0, 125, 16),
+              center: drumAt(0, 64, 48), rim: drumAt(0, 33, 48) };`,
+  );
+  expect(r.left).toBeGreaterThan(245);
+  expect(Math.abs(r.mid - 128)).toBeLessThan(6);
+  expect(r.right).toBeLessThan(10);
+  expect(r.center).toBeGreaterThan(245);
+  expect(r.rim).toBeLessThan(16);
+});
+
+test("a frame clips its contents, turned and with round corners, and prints its border last", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${SETUP('["black", "blue"]')}
+     art.place(doc([{ type: "frame", x: 34, y: 2, w: 60, h: 60, corner: 12, border: { width: 2, swatch: "b" },
+       items: [{ type: "rect", x: -50, y: -50, w: 200, h: 200, inks: { 0: 1 } }] }],
+       { swatches: { b: { inks: { 1: 1 } } } }));
+     art.draw();
+     return { in: drumAt(0, 64, 32), out: drumAt(0, 20, 32), corner: drumAt(0, 36, 4), border: drumAt(1, 35, 32), borderIn: drumAt(1, 64, 32) };`,
+  );
+  expect(r.in).toBe(255);
+  expect(r.out).toBe(0);
+  expect(r.corner).toBe(0);
+  expect(r.border).toBe(255);
+  expect(r.borderIn).toBe(0);
+});
+
+test("placement: position, scale and turn; pinned ignores the view; nothing changed, nothing drawn", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     const card = doc([{ type: "frame", w: 20, h: 10, items: [{ type: "rect", x: 0, y: 0, w: 10, h: 10, inks: { 0: 1 } }] }]);
+     const pl = art.place(card, { x: 10, y: 10, scale: 2 });
+     art.draw();
+     const scaled = [drumAt(0, 15, 15), drumAt(0, 35, 15), drumAt(0, 15, 32)];
+     art.draw();
+     const skipped = !art.stats.drawn;
+     pl.move({ rotate: 180 });
+     art.draw();
+     const turned = [drumAt(0, 15, 15), drumAt(0, 35, 15)];
+     press.view.x = 10;
+     art.draw();
+     const panned = drumAt(0, 30, 15);
+     pl.move({ pinned: true, rotate: 0 });
+     art.draw();
+     const pinned = drumAt(0, 15, 15);
+     return { scaled, skipped, turned, panned, pinned };`,
+  );
+  expect(r.scaled).toEqual([255, 0, 0]);
+  expect(r.skipped).toBe(true);
+  expect(r.turned).toEqual([0, 255]);
+  // Turned, the ink is at x 30–50 on the sheet; panned 10, at 20–40 on the canvas.
+  expect(r.panned).toBe(255);
+  expect(r.pinned).toBe(255);
+});
+
+test("a cut pattern prints strands and gaps", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     art.place(doc([{ type: "rect", x: 0, y: 0, w: 128, h: 64, inks: { 0: 1 }, pattern: { kind: "lines", angle: 0, spacing: 8, weight: 0.5 } }]));
+     art.draw();
+     let ink = 0, paper = 0;
+     for (let y = 0; y < 64; y++) { const v = drumAt(0, 64, y); if (v > 200) ink++; else if (v < 50) paper++; }
+     return { ink, paper };`,
+  );
+  expect(r.ink).toBeGreaterThan(16);
+  expect(r.paper).toBeGreaterThan(16);
+});
+
+test("a card converted from the prototype's format places and draws", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP('["black", "black", "black", "black"]')}
+     const deck = [{ id: "paper", a: [0, 0, 0, 0] }, { id: "a", a: [1, 0, 0, 0] }, { id: "2h", a: [0, 0.35, 0, 0] }];
+     const { artwork } = riso.artwork.fromPrototype({ name: "c", frame: { w: 360, h: 360, r: 8, bw: 2.5, clip: true }, objects: [
+       { t: "rect", x: 0, y: 0, w: 360, h: 360, sw: "a", fill: { style: "linear", from: 0.3, to: 1, angle: 90 } },
+       { t: "ellipse", x: 87, y: 68, w: 186, h: 224, sw: "2h", ink: [0, 1, 0, 0], fill: { style: "fingerprint", from: 0.8, to: 0, sp: 8.5, wt: 0.6, at: "sw" }, mode: "invert" },
+       { t: "ellipse", x: 271, y: 226, w: 22, h: 22, sw: "paper", ko: true, trap: -0.3 },
+     ] }, { swatches: deck });
+     art.place(artwork, { x: 4, y: 4, scale: 0.15 });
+     art.draw();
+     return { stats: art.stats, top: drumAt(0, 30, 8), bottom: drumAt(0, 30, 55) };`,
+  );
+  expect(r.stats.instances).toBe(4);
+  expect(r.top).toBeLessThan(r.bottom);
+});
