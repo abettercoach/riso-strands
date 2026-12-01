@@ -8,17 +8,18 @@
 // angle, 19 spacing, 20 weight, 21–22 origin, 23–26 style box (center, half size), 27–32 clip
 // (center, half size, angle, corner), 33–34 masks (first, count).
 
-import { TEXELS } from "./scene.js";
+import { MASK_FLOATS, STRIDE } from "./scene.js";
 
 /**
  * @param {any} p
  * @param {any} st `{ data, rows, first, amount, grow, px, pin, atlas }`
  */
 export function buildObjectShader(p, st) {
-  return p.buildColorShader(objectShader, { p, st, TEXELS });
+  return p.buildColorShader(objectShader, { p, st, STRIDE, MASK_FLOATS });
 }
 
-// The p5.strands callback: it sees only `p`, `st` and `TEXELS` (passed in its scope).
+// The p5.strands callback: it sees only `p`, `st`, `STRIDE` and `MASK_FLOATS` (its scope). The
+// data is packed one number per 8-bit texel (pack.js); `dec` unpacks it.
 function objectShader() {
   const data = p.uniformTexture(() => st.data);
   const rows = p.uniformFloat(() => st.rows);
@@ -44,7 +45,8 @@ function objectShader() {
 
   p.objectInputs.begin();
   const v = (p.instanceIndex + first + 0.5) / rows;
-  const T = (/** @type {number} */ k) => p.getTexture(data, p.vec2((k + 0.5) / TEXELS, v));
+  const D = (/** @type {number} */ j) => dec(p.getTexture(data, p.vec2((j + 0.5) / STRIDE, v)));
+  const T = (/** @type {number} */ k) => p.vec3(D(k * 3), D(k * 3 + 1), D(k * 3 + 2));
   const t0 = T(0); // kind, ax, ay
   const t1 = T(1); // bx, by, p1
   const t2 = T(2); // p2, coverage, u0
@@ -114,11 +116,12 @@ function objectShader() {
     for (let i = 0; i < 64; i++) {
       if (i < c1.w) {
         const mv = (c1.z + i + 0.5) / maskRows;
-        const m0 = p.getTexture(masks, p.vec2(0.1, mv)); // kind, center
-        const m1 = p.getTexture(masks, p.vec2(0.3, mv)); // half size, angle
-        const m2 = p.getTexture(masks, p.vec2(0.5, mv)); // corner, triangle a
-        const m3 = p.getTexture(masks, p.vec2(0.7, mv)); // triangle b, c.x
-        const m4 = p.getTexture(masks, p.vec2(0.9, mv)); // triangle c.y
+        const M = (/** @type {number} */ j) => dec(p.getTexture(masks, p.vec2((j + 0.5) / MASK_FLOATS, mv)));
+        const m0 = p.vec4(M(0), M(1), M(2), 0); // kind, center
+        const m1 = p.vec4(M(3), M(4), M(5), 0); // half size, angle
+        const m2 = p.vec4(M(6), M(7), M(8), 0); // corner, triangle a
+        const m3 = p.vec4(M(9), M(10), M(11), 0); // triangle b, c.x
+        const m4 = p.vec4(M(12), 0, 0, 0); // triangle c.y
         const md0 = wq - p.vec2(m0.y, m0.z);
         const mcs = p.cos(m1.z);
         const msn = p.sin(m1.z);
@@ -347,6 +350,15 @@ function objectShader() {
     const f = p.abs(p.fract(u) - 0.5);
     const aa = 0.5 * p.fwidth(u);
     return 1 - p.smoothstep(0.5 - ww * 0.5 - aa, 0.5 - ww * 0.5 + aa, 0.5 - f);
+  }
+  // One packed number: sign, 6-bit exponent (0: zero), 17-bit mantissa.
+  function dec(/** @type {any} */ c) {
+    const b = p.floor(c.xyz * 255 + 0.5);
+    const sgn = p.step(127.5, b.x);
+    const r = b.x - 128 * sgn;
+    const E = p.floor(r / 2);
+    const m = (r - 2 * E) * 65536 + b.y * 256 + b.z;
+    return (1 + m / 131072) * p.pow(2, E - 32) * (1 - 2 * sgn) * p.step(0.5, E);
   }
   function h21(/** @type {any} */ pp) {
     let h = p.fract(pp * p.vec2(123.34, 456.21));

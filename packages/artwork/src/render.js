@@ -7,7 +7,8 @@
 // The drum's green channel marks pinned drawing (ADR-0009); cover sets it exactly, add and invert
 // only where they draw pinned.
 
-import { MASK_FLOATS, MASK_TEXELS, STRIDE, TEXELS } from "./scene.js";
+import { pack } from "./pack.js";
+import { MASK_FLOATS, STRIDE } from "./scene.js";
 import { buildObjectShader } from "./shader.js";
 
 /**
@@ -95,30 +96,34 @@ export function createRenderer(p, press) {
   let maskFb = /** @type {any} */ (null);
   const blank = p.createFramebuffer({ width: 1, height: 1, density: 1, antialias: false, depth: false });
 
+  /**
+   * An 8-bit texture of packed numbers, one per texel, alpha 255 (p5 divides color by alpha).
+   * @param {number} w @param {number} h
+   */
+  function bytes(w, h) {
+    const fb = p.createFramebuffer({
+      width: w,
+      height: h,
+      density: 1,
+      format: p.UNSIGNED_BYTE,
+      textureFiltering: p.NEAREST,
+      antialias: false,
+      depth: false,
+    });
+    fb.pixels = new Uint8Array(w * h * 4).fill(255);
+    return fb;
+  }
+
   /** @param {Float32Array} masks */
   function uploadMasks(masks) {
     const n = masks.length / MASK_FLOATS;
     const want = 2 ** Math.ceil(Math.log2(Math.max(16, n)));
     if (!maskFb || maskFb.height !== want) {
       maskFb?.remove();
-      maskFb = p.createFramebuffer({
-        width: MASK_TEXELS,
-        height: want,
-        density: 1,
-        format: p.FLOAT,
-        textureFiltering: p.NEAREST,
-        antialias: false,
-        depth: false,
-      });
-      maskFb.pixels = new Float32Array(MASK_TEXELS * want * 4);
+      maskFb = bytes(MASK_FLOATS, want);
     }
     const px = maskFb.pixels;
-    for (let i = 0; i < n * MASK_TEXELS; i++) {
-      px[i * 4] = masks[i * 3];
-      px[i * 4 + 1] = masks[i * 3 + 1];
-      px[i * 4 + 2] = masks[i * 3 + 2];
-      px[i * 4 + 3] = 1;
-    }
+    for (let i = 0; i < n * MASK_FLOATS; i++) pack(masks[i], px, i * 4);
     if (n > 0) maskFb.updatePixels();
     st.masks = maskFb;
     st.maskRows = want;
@@ -129,16 +134,7 @@ export function createRenderer(p, press) {
     const want = 2 ** Math.ceil(Math.log2(Math.max(64, rows)));
     if (dataFb && dataFb.height === want) return;
     dataFb?.remove();
-    dataFb = p.createFramebuffer({
-      width: TEXELS,
-      height: want,
-      density: 1,
-      format: p.FLOAT,
-      textureFiltering: p.NEAREST,
-      antialias: false,
-      depth: false,
-    });
-    dataFb.pixels = new Float32Array(TEXELS * want * 4);
+    dataFb = bytes(STRIDE, want);
     st.data = dataFb;
     st.rows = want;
   }
@@ -163,13 +159,8 @@ export function createRenderer(p, press) {
       for (const it of b.items) {
         for (let i = 0; i < it.count; i++) {
           const src = (it.start + i) * STRIDE;
-          const dst = (n + i) * TEXELS * 4;
-          for (let t = 0; t < TEXELS; t++) {
-            px4[dst + t * 4] = scene.data[src + t * 3];
-            px4[dst + t * 4 + 1] = scene.data[src + t * 3 + 1];
-            px4[dst + t * 4 + 2] = scene.data[src + t * 3 + 2];
-            px4[dst + t * 4 + 3] = 1;
-          }
+          const dst = (n + i) * STRIDE * 4;
+          for (let t = 0; t < STRIDE; t++) pack(scene.data[src + t], px4, dst + t * 4);
         }
         n += it.count;
       }

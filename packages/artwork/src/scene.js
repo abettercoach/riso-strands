@@ -4,11 +4,11 @@
 
 import { DEFAULTS, PATTERNS } from "./schema.js";
 
-/** Floats per instance: 12 texels of RGB (alpha stays 1: p5 divides color by it). */
+/** Numbers per instance (12 groups of 3; each number packed into one 8-bit texel, pack.js). */
 export const TEXELS = 12;
 export const STRIDE = TEXELS * 3;
 
-/** Floats per mask shape: 5 texels of RGB. */
+/** Numbers per mask shape (5 groups of 3). */
 export const MASK_TEXELS = 5;
 export const MASK_FLOATS = MASK_TEXELS * 3;
 
