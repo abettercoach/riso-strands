@@ -70,9 +70,12 @@ random, as dithered separations do on a press.
   one drum's master).
 - Per drum (`press.drum(i | inkName)`): `ink`, `density`, `offset` and `rotation`
   (misregistration), `screen.angle`, `screen.lpi`, `visible`, `invert`.
-- Swatches (`press.swatch(amounts, { mode, knockout, overlap })`): modes `cover`, `add`,
+- Swatches (`press.swatch(amounts, { mode, knockout, overlap, over })`): modes `cover`, `add`,
   `invert`; `knockout` clears the other inks under the shape; `overlap` hides the paper gaps
-  misregistration opens. `swatch.amounts` can change between draws.
+  misregistration opens (negative: opens a paper gap). An amount can be a gradient,
+  `riso.gradient(from, to, { angle | radial })`, across `over` (`[x, y, w, h]` as you draw, the
+  sheet if omitted, or `"drawn"`). `swatch.amounts` can change between draws
+  (`examples/gradients`).
 - `press.effects`: strengths 0–1 for `edges`, `tooth`, `paperTexture`, `pinholes`, `streaks`,
   `drift`, `mottle` (off by default); `false` leaves one out of the shader.
 - `press.boil`: `rate` (new pulls per second, default 12, 0 freezes), which effects change per

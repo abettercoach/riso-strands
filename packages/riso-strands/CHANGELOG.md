@@ -33,6 +33,17 @@
 - `press.lightness(...inks)` returns that color's CIE L\* (0 black, 100 white), to rank inks by
   how dark they print.
 
+### Gradients (ADR-0010, #48) and swatches without recompiles (#47)
+
+- An ink amount in a swatch can be a gradient: `riso.gradient(from, to, { angle })` (degrees,
+  0 left to right, 90 top to bottom) or `{ radial: true }` (center out to the edge), across the
+  swatch's `over` area: `[x, y, w, h]` in the coordinates you draw in, the sheet if omitted, or
+  `"drawn"` (the box of what was drawn, read back from the GPU: for drawing made once). Works in
+  every mode, with knockout and overlap, pinned or not.
+- `overlap` below zero opens a paper gap around a knockout instead of closing it.
+- Swatches no longer compile a new shader for each new combination of sheets, modes, amounts or
+  pins: a drum's pass depends only on how many writes it takes and which of them use `overlap`.
+
 ### Moving off a build that wrote the press's internals
 
 | Before                                                           | Now                                                                 |

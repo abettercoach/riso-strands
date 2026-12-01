@@ -56,7 +56,9 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
    `p5.Framebuffer` (white = full ink), drawn with ordinary p5 calls in instance mode. Up to 6
    drums in M1. *(ADR-0003)* Shapes are drawn once into shared antialiased sheets (4× MSAA by
    default); the writes wait on their drum, in call order, and each drum gets one pass that
-   applies them all when the print (or `drum.framebuffer`) needs it. A phone pays about 1 ms
+   applies them all when the print (or `drum.framebuffer`) needs it. Each write's sheet, channel,
+   mode, amount or gradient, and pinned mark are uniforms, so that pass's shader depends only on
+   the number of writes and which ones erode or grow (`overlap`) (#47). A phone pays about 1 ms
    per switch of drawing target, so a frame switches a few times rather than once per swatch per
    drum (`src/print/compose.js`).
 2. **The CPU updates the ink colors** only when inks, print order or density change: the color
