@@ -1,0 +1,189 @@
+# Artwork schema (draft)
+
+- **Status:** Accepted, 2026-12-01
+- **Issue:** #50
+- **Input:** the canvas prototype's object format, and an app's brief listing every field its
+  cards, game screens and card maker use (2026-12-01)
+
+Artwork is plain JSON: a list of objects (shapes, type, groups, frames) that `riso-strands-artwork`
+prints through a press. Apps store it, send it, edit it and place it on a board. This document is
+the format; the package's API is sketched at the end and settled with the build.
+
+## Decisions
+Each has a recommendation; the rest of the document assumes it.
+
+1. **Names.** Readable riso and design-tool names replace the prototype's short keys (`t`, `sw`,
+   `ko`, `trap`, `st`, `r`, `wt`, `sp`). They match the press where it has a name already
+   (`knockout`, `overlap`, `mode`, gradients from ADR-0010). Full table below. Card 011 is 7.0 KB
+   in the prototype's form and 4.4 KB in this one (defaults left out, numbers to 0.01), so the
+   short keys aren't needed for size.
+2. **One length unit per artwork**, including overlap and holdback (the prototype mixes board
+   units and millimeters). `units` is the press's: `"px"`, `"mm"` or `"in"`.
+3. **Artwork is self-contained:** it carries the swatches it uses. A card shared to a library
+   doesn't depend on a deck's swatch table. Fonts are named by family, weight and italic; the app
+   supplies the font files (the package ships no fonts).
+4. **Groups nest**, with their masks listed on the group, instead of group ids on a flat list.
+   Ids only unique within a card stop being a problem; drawing order is the order of the tree.
+5. **The package keeps fields it doesn't know.** Parsing keeps them on the object, untouched and
+   unprinted, so an editor can open, change and save artwork without losing what it doesn't edit.
+   Parsing untrusted artwork (`{ untrusted: true }`) drops them, and enforces the limits below.
+6. **Text isn't stored laid out.** Lines break by measuring the supplied font, in artwork units
+   before any placement, so a card breaks the same at every size, and moving or scaling a placed
+   card never lays it out again. Identical font files measure the same in Chrome, Safari and
+   Firefox to within rounding; a line can still break differently if a font fails to load, which
+   is why placing waits for fonts (`ready`). An app that needs certainty sets `wrap: false` and
+   stores its line breaks as `\n`.
+7. **A frame is artwork.** A card is a frame at the root: size, corner radius, border, clip. An
+   app that draws its own card edge (a paper back, its own border) places the frame's contents
+   with `frame: false` and draws its own frame around them.
+8. **Holdback**, the prototype's `hold` (rich black: the other inks held back from the edge of the
+   darkest), is the one name without a clear source; prepress also says "keep-away" or
+   "pullback". Recommendation: `holdback`.
+
+## The artwork
+```jsonc
+{
+  "schema": "riso-artwork",
+  "version": 1,
+  "units": "px",            // the press's units: "px", "mm" or "in"
+  "name": "Belonging",      // optional; nothing else about who, when or where
+  "swatches": {             // optional; ids used by the objects' `swatch`
+    "a": { "inks": { "0": 1 } },
+    "gray": { "inks": { "0": 0.35 } }
+  },
+  "items": [ /* objects, printed in order */ ]
+}
+```
+- **`inks`** (on a swatch or an object): ink amounts 0–1, by drum index (`"0"`…`"5"`) or ink name
+  (`"blue"`), as `press.swatch()` takes them. An amount can be a gradient,
+  `{ "from": 1, "to": 0, "angle": 90 }` or `{ "from": 1, "to": 0, "radial": true }`, across the
+  object's own box (ADR-0010).
+- **`"paper"`** is a built-in swatch with no ink: in `cover` mode it clears every drum it names; with
+  `knockout`, every drum.
+- No author, time, device or id fields exist. Apps that want them keep them outside the artwork.
+
+## Objects
+Every object has `type`. Positions are from the parent's top-left (the frame's or the artwork's),
+`x y w h` is the box before rotation, and `rotate` (degrees, clockwise) turns it about its center.
+
+**Common to all printed objects**
+| Field | Default | Meaning | Prototype |
+|---|---|---|---|
+| `swatch` | none | a swatch id | `sw` |
+| `inks` | none | amounts on this object, instead of a swatch | `ink` |
+| `mode` | `"cover"` | `cover`, `add` or `invert` (press swatch modes) | `mode` (`normal` → `cover`) |
+| `knockout` | false | clear the drums this object doesn't ink, under it | `ko` |
+| `overlap` | 0 | where the object takes ink away, the hole shrinks by this much so inks overlap; negative grows it into a paper gap ("trap", "choke") | `trap` (mm) |
+| `holdback` | none | rich black: inks other than the darkest are held back this far from the edge | `hold` (mm; the prototype applied 0.6 mm by default on a rich black) |
+| `pattern` | none | a cut pattern instead of a solid fill (below) | `fill.style` |
+| `rotate` | 0 | degrees about the center | `rot` |
+| `name` | none | a label for editors | `name`, `gname` |
+| `locked` | false | editors skip it when hit testing | `lock` |
+
+**Shapes**
+| `type` | Fields | Prototype |
+|---|---|---|
+| `rect` | `x y w h`, `corner` (radius), `stroke` (outline width; absent means filled) | `rect`, `r`, `st` |
+| `ellipse` | `x y w h`, `stroke` | `ellipse` |
+| `triangle` | `x y w h`, `stroke`; points at the box's top center and bottom corners, or `points` | `tri` |
+| `line` | `points` (`[x0, y0, x1, y1, …]`), `weight`, `arrow` (`"end"`, `"start"`, `"both"`) | `line`, `pts`, `wt`, `head` |
+
+**Type**
+| Field | Default | Meaning | Prototype |
+|---|---|---|---|
+| `text` | | the words; `\n` breaks a line | `text` |
+| `font`, `weight`, `italic` | the app's default font, 400, false | a font the app supplied | same |
+| `size` | 16 | type size | `size` |
+| `align` | `"left"` | `left`, `center`, `right` | `align` |
+| `verticalAlign` | `"top"` | `top`, `middle` | `valign` |
+| `caps` | false | all caps | `caps` |
+| `tracking` | 0 | added letter spacing, in units at this size | `tracking` |
+| `leading` | 1.25 | line pitch as a multiple of the size | `leading` |
+| `stretch` | `[1, 1]` | horizontal and vertical scale of the letters | `stretchX`, `stretchY` |
+| `inset` | 0 | padding inside the box before wrapping | (fixed 16 in the prototype) |
+| `wrap` | true | wrap at the box's width minus the inset; `false` breaks only at `\n` | |
+| `outline` | none | `{ "width": 3, "swatch": "b", "only": false }` | `outline`, `outlineSw`, `outlineOnly` |
+
+The box's height doesn't clip type. Below about 6 device pixels, type prints as gray bars.
+
+**Patterns** (`pattern` on any shape or type): cut patterns, printed as solid ink, not through the
+drum's screen. Amounts and gradients still apply, so a pattern can fade.
+```json
+{ "kind": "lines", "angle": 45, "spacing": 8, "weight": 0.4, "origin": [0.5, 0.5] }
+```
+- `kind`: `lines`, `crosshatch`, `contour`, `stipple`, `woodgrain`, `weave`, `topographic`,
+  `fingerprint`, `brick`, `rings`, `rays`, `ripple`, `spiral`, `waves` (ADR-0011's list; the
+  prototype's `cross`, `wood`, `topo` are renamed).
+- `spacing` (default 8) and `weight` (line weight as a share of the spacing, default 0.4) are in the
+  artwork's units; `angle` defaults to 45.
+- `origin`: where `rings`, `rays`, `ripple`, `spiral` and `fingerprint` grow from, as a fraction of
+  the box (`[0.5, 0.5]` the center, `[0, 1]` bottom left; the prototype's compass names map to
+  these).
+- The pattern is fixed to the object's box: it moves and turns with it.
+
+**Groups, masks, frames**
+```jsonc
+{ "type": "group", "name": "Dots",
+  "mask": [ { "type": "ellipse", "x": 33, "y": 32, "w": 296, "h": 296 } ],  // clip to their union
+  "items": [ /* printed in order, clipped by the mask */ ] }
+
+{ "type": "frame", "w": 360, "h": 360, "corner": 8,
+  "border": { "width": 2.5, "swatch": "a" },   // printed after the items; absent: no border
+  "clip": true,
+  "items": [ /* ... */ ] }
+```
+- Mask shapes are `rect`, `ellipse` or `triangle` (up to 64 per group); they don't print and take
+  no ink fields.
+- A frame's `rotate` turns its clip, border and items together.
+- Nesting depth is at most 8.
+
+## Limits for untrusted artwork
+Parsing with `{ untrusted: true }` rejects artwork that breaks these, or clamps where noted:
+- 512 objects in all; 64 mask shapes per group; depth 8.
+- Text: 2,000 characters per object, 10,000 in all.
+- Numbers finite; positions and sizes within ±16× the root frame (or ±100,000 units without one);
+  sizes clamped to that; amounts clamped to 0–1; pattern spacing clamped to at least 1 device
+  pixel when printed.
+- Fonts not supplied by the app fall back to the app's default font.
+- Unknown fields and unknown `type`s dropped.
+
+The limits are options; an app can lower them.
+
+## From the prototype's format
+A function in the package, `fromPrototype(card, { swatches, unitsPerMm })`, converts a card in the
+canvas prototype's format, so an app can convert its stored cards once and then store this format:
+- `sw` ids resolve through the deck's swatch table into the artwork's `swatches`.
+- `fill.from` / `fill.to` multiply each ink amount into a gradient; `fill.style` becomes `pattern`
+  or a gradient.
+- `trap` and `hold` convert from millimeters; text gets `inset: 16`.
+- Flat `g` / `mask` objects become nested groups. Objects drawn before a group's lowest mask move
+  before the group, unclipped, as the prototype draws them.
+- `frame` becomes the root frame; `noBorder`, `bw`, `r` map to `border` and `corner`.
+- `"dark"` / `"darkh"` (follow the darkest drum) and `noClip` are the prototype's app logic, not
+  artwork; the converter reports them and the app resolves them.
+
+## The package's API (sketch; names settled with the build)
+```js
+const art = riso.artwork(press, { fonts: [{ family, weight, italic, url }], defaultFont });
+const { artwork, errors } = art.parse(json, { untrusted: true });   // validates, upgrades versions
+await art.ready();                     // fonts loaded, type drawn
+
+const card = art.place(artwork, { x, y, scale, rotate, pinned, frame: true });
+card.move({ x, y, scale, rotate });    // cheap: no layout, no re-upload of type
+art.order([cardA, cardB, ...]);        // drawing order of placements; pinned ones included
+
+art.hit(card, x, y);                   // topmost object at a point: respects rotation, clips, masks,
+                                       // locked; skips masks; type by its lines
+art.bounds(object);                    // box and turned box; type: its laid-out lines
+art.layoutText(textObject);            // lines, positions, widths, without printing
+```
+- Text is laid out once per artwork and font set; placing the same card many times, small or
+  large, shares the layout. A versions screen of many small cards is many small placements.
+- Pinned placements are in canvas pixels (ADR-0009) and print in the same order as the rest.
+- Rendering artwork to an image comes with export (#52).
+
+## Changes this needs in the press
+- `overlap` below zero: today the press only shrinks the hole (erodes); a paper gap needs it to grow
+  (dilate). Small, in the composer.
+- Holdback: erode the other inks' masks of a rich black; the same erosion, per drum.
+- Solid printing for patterns: a write that skips the drum's screen.
