@@ -1,0 +1,398 @@
+// Type (ADR-0011): set and drawn with the browser's 2D canvas, so any font the browser loads works
+// (WOFF2 included), uploaded as pieces of one atlas texture. Lines are laid out once per text and
+// font, in artwork units, so a card breaks the same at every size and moving it never lays it out
+// again. Pieces are drawn at a power-of-two resolution near the size on screen, cropped to the
+// view, a few per frame; text too small to read prints as gray bars ("greeking").
+
+import { apply, KIND, solidStyle } from "./scene.js";
+import { DEFAULTS } from "./schema.js";
+
+const NATIVE_TRACKING =
+  typeof CanvasRenderingContext2D !== "undefined" && "letterSpacing" in CanvasRenderingContext2D.prototype;
+const D2R = Math.PI / 180;
+/** New atlas pieces drawn per frame; the rest wait as gray bars. */
+const BUDGET = 16;
+
+/**
+ * @typedef {object} FontSpec
+ * @property {string} family
+ * @property {number} [weight]
+ * @property {boolean} [italic]
+ * @property {string} url
+ */
+
+/**
+ * @typedef {object} TextStyle
+ * @property {string} family
+ * @property {number} weight
+ * @property {boolean} italic
+ * @property {number} size
+ * @property {number} tracking
+ * @property {number} pitch Line pitch: size × leading × vertical stretch.
+ * @property {boolean} caps
+ * @property {number} sx
+ * @property {number} sy
+ */
+
+/**
+ * @typedef {{text: string, x: number, y: number, width: number}} Line
+ * A laid-out line: its text, left edge and baseline in the text box, and width (artwork units).
+ */
+
+/**
+ * @param {any} p
+ * @param {{fonts?: FontSpec[], defaultFont?: string, atlasSize?: number}} options
+ */
+export function createTypesetter(p, options) {
+  const fallback = options.defaultFont ?? "sans-serif";
+  const A = options.atlasSize ?? 2048;
+  const measure = /** @type {CanvasRenderingContext2D} */ (document.createElement("canvas").getContext("2d"));
+  /** @type {Map<string, Line[]>} */
+  const layouts = new Map();
+  let version = 0;
+
+  // Fonts the app supplies, loaded with the FontFace API.
+  /** @type {Promise<any>[]} */
+  const loads = [];
+  for (const f of options.fonts ?? []) {
+    const face = new FontFace(f.family, `url(${JSON.stringify(f.url)})`, {
+      weight: String(f.weight ?? 400),
+      style: f.italic ? "italic" : "normal",
+    });
+    document.fonts.add(face);
+    loads.push(
+      face.load().then(
+        () => {
+          layouts.clear();
+          version++;
+        },
+        () => console.warn(`riso.artwork: couldn't load the font ${f.family} from ${f.url}`),
+      ),
+    );
+  }
+  const fontsReady = Promise.all(loads);
+
+  /** @param {TextStyle} st @param {number} size */
+  const fontCSS = (st, size) =>
+    `${st.italic ? "italic " : ""}${st.weight} ${size}px ${JSON.stringify(st.family)}, ${JSON.stringify(fallback)}, sans-serif`;
+
+  /** @param {any} o @returns {TextStyle} */
+  function styleOf(o) {
+    const size = o.size ?? DEFAULTS.size;
+    const [sx, sy] = o.stretch ?? DEFAULTS.stretch;
+    return {
+      family: o.font ?? fallback,
+      weight: o.weight ?? DEFAULTS.weight,
+      italic: !!o.italic,
+      size,
+      tracking: o.tracking ?? 0,
+      pitch: size * (o.leading ?? DEFAULTS.leading) * sy,
+      caps: !!o.caps,
+      sx,
+      sy,
+    };
+  }
+
+  /**
+   * Line breaks and widths, in artwork units: at spaces, or inside a word too long for the line.
+   * @param {string} text
+   * @param {TextStyle} st
+   * @param {number} maxW
+   */
+  function breakLines(text, st, maxW) {
+    const s = st.caps ? text.toUpperCase() : text;
+    const key = `${s}\u0000${fontCSS(st, 100)}|${st.size}|${st.tracking}|${st.sx}|${Math.round(maxW * 100)}`;
+    const hit = layouts.get(key);
+    if (hit) return hit;
+    measure.font = fontCSS(st, 100);
+    const k = st.size / 100;
+    if (NATIVE_TRACKING) /** @type {any} */ (measure).letterSpacing = `${st.tracking / k / st.sx}px`;
+    const width = (/** @type {string} */ t) =>
+      measure.measureText(t).width * k * st.sx + (NATIVE_TRACKING ? 0 : st.tracking * [...t].length);
+    /** @type {string[]} */
+    const out = [];
+    for (const para of s.split("\n")) {
+      let line = "";
+      for (const word of para.split(/(\s+)/)) {
+        const next = line + word;
+        if (width(next) <= maxW || !line.trim()) {
+          line = next;
+          continue;
+        }
+        out.push(line.trimEnd());
+        line = word.trimStart();
+      }
+      while (width(line) > maxW && line.length > 1) {
+        let n = line.length;
+        while (n > 1 && width(line.slice(0, n)) > maxW) n--;
+        out.push(line.slice(0, n));
+        line = line.slice(n);
+      }
+      out.push(line);
+    }
+    const lines = out.map((t) => ({
+      text: t,
+      x: 0,
+      y: 0,
+      width: Math.max(0, width(t) - (t ? st.tracking : 0)),
+    }));
+    if (layouts.size > 5000) layouts.clear();
+    layouts.set(key, lines);
+    return lines;
+  }
+
+  /**
+   * A text object's lines, placed in its box (artwork units, from the box's top-left; y is each
+   * line's baseline).
+   * @param {any} o
+   * @returns {{lines: Line[], style: TextStyle}}
+   */
+  function layout(o) {
+    const st = styleOf(o);
+    const inset = o.inset ?? DEFAULTS.inset;
+    const wrap = o.wrap ?? DEFAULTS.wrap;
+    const raw = breakLines(o.text ?? "", st, wrap ? Math.max(1, o.w - 2 * inset) : Number.POSITIVE_INFINITY);
+    const align = o.align ?? DEFAULTS.align;
+    const top =
+      (o.verticalAlign ?? DEFAULTS.verticalAlign) === "middle" ? (o.h - raw.length * st.pitch) / 2 : inset;
+    const lines = raw.map((l, i) => ({
+      text: l.text,
+      width: l.width,
+      x: align === "center" ? (o.w - l.width) / 2 : align === "right" ? o.w - inset - l.width : inset,
+      y: top + (i + 0.8) * st.pitch,
+    }));
+    return { lines, style: st };
+  }
+
+  // The atlas: one 2D canvas, packed in shelves, uploaded only when a piece is added.
+  const img = p.createImage(A, A);
+  const actx = /** @type {CanvasRenderingContext2D} */ (img.drawingContext ?? img.canvas.getContext("2d"));
+  actx.fillStyle = "#000";
+  actx.fillRect(0, 0, A, A);
+  img.setModified(true);
+  const atlas = { map: new Map(), x: 0, y: 0, row: 0, full: false, budget: BUDGET, pending: false };
+
+  /**
+   * A piece of the atlas for `key`, drawn by `draw` at `w`×`h` device pixels if it isn't there.
+   * Null when the frame's budget is spent or the atlas is full (it starts over next frame).
+   * @param {string} key
+   * @param {number} w
+   * @param {number} h
+   * @param {(c: CanvasRenderingContext2D) => void} drawFn
+   */
+  function piece(key, w, h, drawFn) {
+    const hit = atlas.map.get(key);
+    if (hit) return hit;
+    if (atlas.budget <= 0) {
+      atlas.pending = true;
+      return null;
+    }
+    const pw = Math.min(A, Math.ceil(w) + 2);
+    const ph = Math.min(A, Math.ceil(h) + 2);
+    if (atlas.x + pw > A) {
+      atlas.x = 0;
+      atlas.y += atlas.row;
+      atlas.row = 0;
+    }
+    if (atlas.y + ph > A) {
+      atlas.full = true;
+      atlas.pending = true;
+      return null;
+    }
+    const x = atlas.x + 1;
+    const y = atlas.y + 1;
+    atlas.x += pw;
+    atlas.row = Math.max(atlas.row, ph);
+    actx.save();
+    actx.fillStyle = "#000";
+    actx.fillRect(x - 1, y - 1, pw, ph);
+    actx.beginPath();
+    actx.rect(x, y, pw - 2, ph - 2);
+    actx.clip();
+    actx.translate(x, y);
+    actx.fillStyle = "#fff";
+    actx.strokeStyle = "#fff";
+    drawFn(actx);
+    actx.restore();
+    img.setModified(true);
+    atlas.budget--;
+    const e = { u0: x / A, v0: y / A, u1: (x + Math.min(w, pw - 2)) / A, v1: (y + Math.min(h, ph - 2)) / A };
+    atlas.map.set(key, e);
+    return e;
+  }
+
+  /** Before each frame: a new budget; a full atlas starts over. */
+  function frame() {
+    atlas.budget = BUDGET;
+    atlas.pending = false;
+    if (atlas.full) {
+      atlas.map.clear();
+      atlas.x = atlas.y = atlas.row = 0;
+      atlas.full = false;
+      actx.fillStyle = "#000";
+      actx.fillRect(0, 0, A, A);
+      img.setModified(true);
+    }
+  }
+
+  /**
+   * Emits a text object's instances (scene.js calls it with the object's transform).
+   * @param {any} o
+   * @param {import("./scene.js").Xf} t
+   * @param {import("./scene.js").Emit} emit
+   * @param {{inkOf: (o: any) => {ink: any}[], devicePx: number, visible: (cx: number, cy: number, hw: number, hh: number, angle: number) => null | number[], swatchInk: (id: string) => {ink: any}[]}} env
+   */
+  function emitText(o, t, emit, env) {
+    const { lines, style: st } = layout(o);
+    const [cx, cy] = apply(t, o.x + o.w / 2, o.y + o.h / 2);
+    const s = t.s;
+    const hw = (o.w / 2) * s;
+    const hh = (o.h / 2) * s;
+    const angle = t.angle + (o.rotate ?? 0) * D2R;
+    const x0 = cx - hw;
+    const y0 = cy - hh;
+    const box = [x0, y0, cx + hw, cy + hh];
+    const dev = env.devicePx * s; // device px per artwork unit
+    const outline = o.outline && o.outline.width > 0 ? o.outline : null;
+    const fillParts = outline?.only ? [] : env.inkOf(o);
+    const outlineParts = outline ? (outline.swatch ? env.swatchInk(outline.swatch) : env.inkOf(o)) : [];
+    if (outline?.swatch) for (const part of outlineParts) part.ink = { ...part.ink, holdback: 0 };
+    emit.style = solidStyle([cx, cy, hw, hh], angle);
+    // Too small to read: gray bars.
+    if (st.size * dev < 6) {
+      for (const part of fillParts.length ? fillParts : outlineParts) {
+        emit.item(part.ink, box, () => {
+          for (const l of lines) {
+            if (l.width > 0)
+              emit.push(
+                KIND.rect,
+                x0 + l.x * s,
+                y0 + (l.y - 0.45 * st.size) * s,
+                l.width * s,
+                st.size * 0.5 * s,
+                0,
+                0,
+                0.7,
+              );
+          }
+        });
+      }
+      return;
+    }
+    // The whole box, unless that piece would take more than half the atlas: then only the part on
+    // screen, rounded out so small pans reuse the piece. (A whole-box piece keeps its key while
+    // the card moves or turns.)
+    const res = 2 ** Math.ceil(Math.log2(Math.max(dev, 1 / 64)));
+    let crop = [0, 0, o.w, o.h];
+    if (Math.max(o.w, o.h) * res > A / 2) {
+      const vis = env.visible(cx, cy, hw, hh, angle);
+      if (!vis) return;
+      crop = vis.map((v) => v / s);
+    }
+    const [qx0, qy0, qx1, qy1] = crop; // artwork units within the box
+    const scale = Math.min(res, (A - 2) / Math.max(qx1 - qx0, qy1 - qy0, 1e-6));
+    const pw = (qx1 - qx0) * scale;
+    const ph = (qy1 - qy0) * scale;
+    const linesKey = lines.map((l) => l.text).join("\n");
+    /** @param {boolean} stroke */
+    const pieceFor = (stroke) =>
+      piece(
+        `${fontCSS(st, st.size)}|${st.tracking}|${st.sx}|${st.sy}|${stroke ? outline?.width : 0}|${o.w}|${o.h}|${o.align}|${o.verticalAlign}|${o.inset}|${scale}|${qx0},${qy0},${qx1},${qy1}|${linesKey}`,
+        pw,
+        ph,
+        (c) => {
+          c.scale(scale, scale);
+          c.translate(-qx0, -qy0);
+          c.font = fontCSS(st, st.size);
+          if (stroke && outline) {
+            c.lineJoin = "round";
+            c.lineWidth = outline.width / Math.sqrt(st.sx * st.sy);
+          }
+          for (const l of lines) {
+            c.save();
+            c.translate(l.x, l.y);
+            c.scale(st.sx, st.sy);
+            const tr = st.tracking / st.sx;
+            if (NATIVE_TRACKING) /** @type {any} */ (c).letterSpacing = `${tr}px`;
+            put(c, l.text, tr, stroke);
+            c.restore();
+          }
+        },
+      );
+    /** @param {{ink: any}[]} parts @param {boolean} stroke */
+    const emitParts = (parts, stroke) => {
+      if (!parts.length) return;
+      const e = pieceFor(stroke);
+      for (const part of parts) {
+        emit.item(part.ink, box, () => {
+          if (!e) {
+            for (const l of lines) {
+              if (l.width > 0)
+                emit.push(
+                  KIND.rect,
+                  x0 + l.x * s,
+                  y0 + (l.y - 0.45 * st.size) * s,
+                  l.width * s,
+                  st.size * 0.5 * s,
+                  0,
+                  0,
+                  0.35,
+                );
+            }
+            return;
+          }
+          emit.push(
+            KIND.glyph,
+            x0 + qx0 * s,
+            y0 + qy0 * s,
+            (qx1 - qx0) * s,
+            (qy1 - qy0) * s,
+            0,
+            0,
+            1,
+            e.u0,
+            e.v0,
+            e.u1,
+            e.v1,
+          );
+        });
+      }
+    };
+    emitParts(fillParts, false);
+    emitParts(outlineParts, true);
+  }
+
+  return {
+    layout,
+    emitText,
+    frame,
+    fontsReady,
+    get version() {
+      return version;
+    },
+    get pending() {
+      return atlas.pending;
+    },
+    atlas: img,
+  };
+}
+
+/** Draws a line with tracking, natively where the browser can. */
+function put(
+  /** @type {CanvasRenderingContext2D} */ c,
+  /** @type {string} */ s,
+  /** @type {number} */ tr,
+  /** @type {boolean} */ stroke,
+) {
+  const draw = (/** @type {string} */ t, /** @type {number} */ x) =>
+    stroke ? c.strokeText(t, x, 0) : c.fillText(t, x, 0);
+  if (!tr || NATIVE_TRACKING) {
+    draw(s, 0);
+    return;
+  }
+  let x = 0;
+  for (const ch of s) {
+    draw(ch, x);
+    x += c.measureText(ch).width + tr;
+  }
+}

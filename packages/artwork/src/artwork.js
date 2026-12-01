@@ -4,6 +4,7 @@
 import { createRenderer } from "./render.js";
 import { buildScene } from "./scene.js";
 import { parse } from "./schema.js";
+import { createTypesetter } from "./text.js";
 
 /**
  * @typedef {object} PlaceOptions
@@ -60,22 +61,54 @@ export class Placed {
   }
 }
 
+/**
+ * @typedef {object} ArtOptions
+ * @property {import("./text.js").FontSpec[]} [fonts] Fonts the artwork uses: family, weight,
+ *   italic and url (the package ships none).
+ * @property {string} [defaultFont] For text without a font, and when one hasn't loaded.
+ * @property {number} [atlasSize] The type atlas's size in pixels (default 2048).
+ */
+
 export class Art {
   /**
    * @param {any} press A riso.strands press.
-   * @param {{defaultFont?: string}} [options]
+   * @param {ArtOptions} [options]
    */
   constructor(press, options = {}) {
     this.press = press;
     this.p = press.p;
-    this.defaultFont = options.defaultFont ?? "sans-serif";
     /** @type {Placed[]} */
     this.placed = [];
     this.version = 0;
     this.lastKey = "";
     /** Stats from the last draw. */
-    this.stats = { batches: 0, instances: 0, drawn: false };
+    this.stats = { batches: 0, instances: 0, drawn: false, pending: false };
     this.renderer = createRenderer(this.p, press);
+    this.type = createTypesetter(this.p, options);
+    /** @type {(() => void)[]} */
+    this.waiting = [];
+    /** The last draw finished everything, and nothing has changed since. */
+    this.settled = false;
+  }
+
+  /**
+   * Resolves once the fonts are loaded and a draw has finished every piece of type on screen.
+   * Keep calling draw() (each frame) meanwhile.
+   * @returns {Promise<void>}
+   */
+  async ready() {
+    await this.type.fontsReady;
+    if (this.settled) return;
+    await new Promise((resolve) => this.waiting.push(() => resolve(undefined)));
+  }
+
+  /**
+   * A text object's lines as they print: each line's text, left edge, baseline and width, in
+   * artwork units from the text box's top-left. Measures without drawing.
+   * @param {any} textObject
+   */
+  layoutText(textObject) {
+    return this.type.layout(textObject).lines;
   }
 
   /**
@@ -119,6 +152,7 @@ export class Art {
 
   changed() {
     this.version++;
+    this.settled = false;
   }
 
   /** The drum that prints darkest (rich blacks hold the other inks back from it). */
@@ -147,6 +181,7 @@ export class Art {
     const darkest = this.darkest();
     const key = JSON.stringify([
       this.version,
+      this.type.version,
       v.x,
       v.y,
       v.zoom,
@@ -161,6 +196,7 @@ export class Art {
       return;
     }
     const k = press.pxPerUnit() / press.density();
+    this.type.frame();
     const scene = buildScene(this.placed, {
       W: p.width,
       H: p.height,
@@ -171,24 +207,38 @@ export class Art {
       darkest,
       drumOf: (/** @type {string} */ name) =>
         press.drums.find((/** @type {any} */ d) => d.inkName === name)?.index ?? -1,
+      drumDensity: press.drumDensity(),
+      text: (o, t, emit, env) => this.type.emitText(o, t, emit, env),
     });
-    const r = this.renderer.draw(scene, { darkest });
-    this.stats = { ...r, drawn: true };
-    this.lastKey = JSON.stringify([
-      this.version,
-      v.x,
-      v.y,
-      v.zoom,
-      p.width,
-      p.height,
-      press.drumDensity(),
-      darkest,
-      press.drums.map((/** @type {any} */ d) => d.version),
-    ]);
+    const r = this.renderer.draw(scene, { darkest, atlas: this.type.atlas });
+    const pending = this.type.pending;
+    this.settled = !pending;
+    this.stats = { ...r, drawn: true, pending };
+    // Type still waiting for the atlas: draw again next frame.
+    this.lastKey = pending
+      ? ""
+      : JSON.stringify([
+          this.version,
+          this.type.version,
+          v.x,
+          v.y,
+          v.zoom,
+          p.width,
+          p.height,
+          press.drumDensity(),
+          darkest,
+          press.drums.map((/** @type {any} */ d) => d.version),
+        ]);
+    if (!pending && this.waiting.length) {
+      this.type.fontsReady.then(() => {
+        for (const w of this.waiting.splice(0)) w();
+      });
+    }
   }
 
   /** Frees the GPU resources. */
   remove() {
+    this.waiting = [];
     this.renderer.remove();
   }
 }

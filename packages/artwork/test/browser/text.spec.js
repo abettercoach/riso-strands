@@ -1,0 +1,104 @@
+// Type: layout without drawing, printing through the atlas (the right way up), greeking, knockout
+// with a paper gap, outlines.
+import { expect, test } from "@playwright/test";
+import { SETUP, sketch } from "./helpers.js";
+
+test("layoutText wraps at the box's width less the inset, and places lines", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     const t = { type: "text", x: 0, y: 0, w: 120, h: 80, text: "one two three four five six", size: 16, inset: 10, align: "center" };
+     const lines = art.layoutText(t);
+     const caps = art.layoutText({ ...t, caps: true, text: "abc" });
+     const nowrap = art.layoutText({ ...t, wrap: false });
+     return { lines, caps, nowrap };`,
+  );
+  expect(r.lines.length).toBeGreaterThan(1);
+  for (const l of r.lines) {
+    expect(l.width).toBeLessThanOrEqual(100);
+    expect(Math.abs(l.x + l.width / 2 - 60)).toBeLessThan(0.01);
+  }
+  expect(r.lines[1].y - r.lines[0].y).toBeCloseTo(20, 5);
+  expect(r.caps[0].text).toBe("ABC");
+  expect(r.nowrap.length).toBe(1);
+});
+
+/** Ink pixels per row band of the drum, top to bottom, in the box. */
+const BANDS = `
+  const bands = (x0, x1, y0, y1, n) => {
+    const out = [];
+    for (let b = 0; b < n; b++) {
+      let c = 0;
+      for (let y = y0 + Math.floor(((y1 - y0) * b) / n); y < y0 + Math.floor(((y1 - y0) * (b + 1)) / n); y++)
+        for (let x = x0; x < x1; x++) if (drumAt(0, x, y) > 128) c++;
+      out.push(c);
+    }
+    return out;
+  };`;
+
+test("type prints through the atlas, the right way up, and ready() resolves", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}${BANDS}
+     art.place(doc([{ type: "text", x: 0, y: 0, w: 128, h: 64, text: "T", size: 56, align: "center", inset: 0, inks: { 0: 1 } }]));
+     art.draw();
+     const ready = art.ready().then(() => true);
+     art.draw();
+     // The T's bar is near the top of the letters, its stem below: the top band is wider.
+     const out = { bands: bands(30, 98, 0, 64, 4), stats: art.stats };
+     return Promise.race([ready, new Promise((r) => setTimeout(() => r(false), 2000))]).then((ok) => ({ ok, ...out }));`,
+  );
+  expect(r.ok).toBe(true);
+  expect(r.stats.instances).toBe(1);
+  const [b0, b1, b2, b3] = r.bands;
+  expect(b0 + b1 + b2 + b3).toBeGreaterThan(200);
+  // The bar's band has far more ink per row than the stem's.
+  expect(Math.max(b0, b1)).toBeGreaterThan(2 * Math.min(b2, b3) + 1);
+});
+
+test("text too small to read prints as gray bars", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     art.place(doc([{ type: "text", x: 0, y: 0, w: 400, h: 60, text: "small words here", size: 20, inset: 0, inks: { 0: 1 } }]), { scale: 0.2 });
+     art.draw();
+     let gray = 0; for (let x = 0; x < 40; x++) for (let y = 0; y < 12; y++) { const v = drumAt(0, x, y); if (v > 150 && v < 200) gray++; }
+     return gray;`,
+  );
+  expect(r).toBeGreaterThan(20);
+});
+
+test("knocked-out type opens a paper gap with a negative overlap; outlines print a ring", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     const field = { type: "rect", x: 0, y: 0, w: 128, h: 64, inks: { 0: 1 } };
+     const word = (extra) => ({ type: "text", x: 0, y: 0, w: 128, h: 64, text: "O", size: 50, align: "center", inset: 0, ...extra });
+     const holes = (items) => {
+       const pl = art.place(doc(items));
+       art.draw(); art.draw();
+       let n = 0; for (let x = 0; x < 128; x++) for (let y = 0; y < 64; y++) if (drumAt(0, x, y) < 128) n++;
+       pl.remove();
+       return n;
+     };
+     const fill = (items) => {
+       const pl = art.place(doc(items));
+       art.draw(); art.draw();
+       let n = 0; for (let x = 0; x < 128; x++) for (let y = 0; y < 64; y++) if (drumAt(0, x, y) > 128) n++;
+       pl.remove();
+       return n;
+     };
+     return {
+       ko: holes([field, word({ swatch: "paper" })]),
+       gap: holes([field, word({ swatch: "paper", overlap: -2 })]),
+       filled: fill([word({ inks: { 0: 1 } })]),
+       ring: fill([word({ inks: { 0: 1 }, outline: { width: 2, only: true } })]),
+     };`,
+  );
+  expect(r.ko).toBeGreaterThan(100);
+  expect(r.gap).toBeGreaterThan(r.ko * 1.2);
+  expect(r.ring).toBeGreaterThan(50);
+  expect(r.ring).not.toBe(r.filled);
+});

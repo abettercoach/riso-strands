@@ -164,14 +164,25 @@ function objectShader() {
   const hard = 1 - p.step(0, d - grow);
   const soft = p.clamp(0.5 - (d - grow) / px, 0, 1);
   // Type: coverage from the atlas, cut at 50% unless small enough to need the gray.
-  const gl = p.getTexture(
-    atlas,
-    p.mix(
-      p.vec2(g2.x, g2.y),
-      p.vec2(g2.z, g2.w),
-      p.clamp((wp - A) / p.max(B, p.vec2(0.000001, 0.000001)), 0, 1),
-    ),
-  ).r;
+  const uvA = p.vec2(g2.x, g2.y);
+  const uvB = p.vec2(g2.z, g2.w);
+  const uvLo = p.min(uvA, uvB);
+  const uvHi = p.max(uvA, uvB);
+  const guv = p.mix(uvA, uvB, p.clamp((wp - A) / p.max(B, p.vec2(0.000001, 0.000001)), 0, 1));
+  let gl = p.getTexture(atlas, guv).r;
+  if (k > 3.5 && k < 4.5 && p.abs(grow) > 0.0001) {
+    // Overlap and holdback on type: the max (grow) or min (shrink) over a ring at the distance.
+    const du = ((uvB - uvA) / p.max(B, p.vec2(0.000001, 0.000001))) * p.abs(grow);
+    let lo = gl;
+    let hi = gl;
+    for (let i = 0; i < 8; i++) {
+      const an = i * 0.785398;
+      const v8 = p.getTexture(atlas, p.clamp(guv + du * p.vec2(p.cos(an), p.sin(an)), uvLo, uvHi)).r;
+      lo = p.min(lo, v8);
+      hi = p.max(hi, v8);
+    }
+    gl = p.mix(lo, hi, p.step(0, grow));
+  }
   const glyphCut = p.mix(gl, p.step(0.5, gl), p.step(p.fwidth(gl), 0.5));
   let m = p.mix(hard, soft, thin);
   m = p.mix(m, glyphCut, sel(4)) * g1.w;
