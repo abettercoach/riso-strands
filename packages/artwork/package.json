@@ -1,0 +1,19 @@
+{
+  "name": "riso-strands-artwork",
+  "version": "0.1.0-beta.0",
+  "private": true,
+  "description": "Artwork for riso.strands: shapes, type, patterns and masks as data, printed by the press.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "default": "./dist/riso-strands-artwork.esm.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "peerDependencies": {
+    "p5": ">=2.4.0 <3"
+  }
+}

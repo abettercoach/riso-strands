@@ -1,0 +1,503 @@
+// The artwork schema (docs/artwork-schema.md): parsing, validation, limits for untrusted artwork,
+// and version upgrades. Plain data in, plain data out; nothing here draws.
+
+export const SCHEMA = "riso-artwork";
+export const VERSION = 1;
+
+export const SHAPES = /** @type {const} */ (["rect", "ellipse", "triangle", "line"]);
+export const TYPES = /** @type {const} */ ([...SHAPES, "text", "group", "frame"]);
+export const MODES = /** @type {const} */ (["cover", "add", "invert"]);
+export const PATTERNS = /** @type {const} */ ([
+  "lines",
+  "crosshatch",
+  "contour",
+  "stipple",
+  "woodgrain",
+  "weave",
+  "topographic",
+  "fingerprint",
+  "brick",
+  "rings",
+  "rays",
+  "ripple",
+  "spiral",
+  "waves",
+]);
+/** Patterns that grow from a point (`origin`). */
+export const FROM_POINT = new Set(["rings", "rays", "ripple", "spiral", "fingerprint"]);
+
+/** Limits applied to untrusted artwork; an app can lower them. */
+export const LIMITS = {
+  objects: 512,
+  masks: 64,
+  depth: 8,
+  textPerObject: 2000,
+  text: 10000,
+  /** Positions and sizes within ± this many root-frame sizes (or `extent` units without a frame). */
+  span: 16,
+  extent: 100000,
+};
+
+/** Defaults for fields left out (the renderer applies them; parsing doesn't write them). */
+export const DEFAULTS = {
+  mode: "cover",
+  knockout: false,
+  overlap: 0,
+  rotate: 0,
+  corner: 0,
+  size: 16,
+  weight: 400,
+  align: "left",
+  verticalAlign: "top",
+  tracking: 0,
+  leading: 1.25,
+  stretch: [1, 1],
+  inset: 0,
+  wrap: true,
+  pattern: { angle: 45, spacing: 8, weight: 0.4, origin: [0.5, 0.5], strands: 1, gaps: 0 },
+  clip: true,
+};
+
+const KNOWN = {
+  artwork: ["schema", "version", "units", "name", "swatches", "items"],
+  common: [
+    "type",
+    "swatch",
+    "inks",
+    "mode",
+    "knockout",
+    "overlap",
+    "holdback",
+    "pattern",
+    "rotate",
+    "name",
+    "locked",
+  ],
+  rect: ["x", "y", "w", "h", "corner", "stroke"],
+  ellipse: ["x", "y", "w", "h", "stroke"],
+  triangle: ["x", "y", "w", "h", "stroke", "points"],
+  line: ["points", "weight", "arrow"],
+  text: [
+    "x",
+    "y",
+    "w",
+    "h",
+    "text",
+    "font",
+    "weight",
+    "italic",
+    "size",
+    "align",
+    "verticalAlign",
+    "caps",
+    "tracking",
+    "leading",
+    "stretch",
+    "inset",
+    "wrap",
+    "outline",
+  ],
+  group: ["type", "name", "mask", "items", "rotate", "locked"],
+  frame: ["type", "name", "x", "y", "w", "h", "corner", "border", "clip", "items", "rotate", "locked"],
+  mask: ["type", "x", "y", "w", "h", "corner", "rotate", "points"],
+};
+
+/**
+ * @typedef {{path: string, message: string}} Issue
+ * @typedef {{untrusted?: boolean, limits?: Partial<typeof LIMITS>}} ParseOptions
+ * @typedef {{artwork: any | null, errors: Issue[], warnings: Issue[]}} ParseResult
+ */
+
+/**
+ * Parses artwork: JSON text or an object. Returns the artwork (a copy) and what's wrong with it;
+ * `artwork` is null when there are errors. Fields it doesn't know are kept, untouched, unless
+ * `untrusted`, which also enforces the limits (clamping sizes and amounts, with warnings).
+ * @param {unknown} input
+ * @param {ParseOptions} [options]
+ * @returns {ParseResult}
+ */
+export function parse(input, options = {}) {
+  const untrusted = !!options.untrusted;
+  const limits = { ...LIMITS, ...options.limits };
+  /** @type {Issue[]} */
+  const errors = [];
+  /** @type {Issue[]} */
+  const warnings = [];
+  let data = input;
+  if (typeof input === "string") {
+    try {
+      data = JSON.parse(input);
+    } catch (e) {
+      return { artwork: null, errors: [{ path: "", message: `not JSON: ${String(e)}` }], warnings };
+    }
+  }
+  if (!isObject(data))
+    return { artwork: null, errors: [{ path: "", message: "artwork must be an object" }], warnings };
+  const src = /** @type {Record<string, any>} */ (data);
+  if (src.schema !== SCHEMA) errors.push({ path: "schema", message: `must be "${SCHEMA}"` });
+  const version = src.version ?? VERSION;
+  if (!Number.isInteger(version) || version < 1)
+    errors.push({ path: "version", message: "must be a whole number" });
+  else if (version > VERSION) {
+    errors.push({
+      path: "version",
+      message: `version ${version} is newer than this package reads (${VERSION})`,
+    });
+  }
+  if (errors.length) return { artwork: null, errors, warnings };
+
+  const ctx = {
+    untrusted,
+    limits,
+    errors,
+    warnings,
+    objects: 0,
+    textTotal: 0,
+    /** @type {Set<string>} */
+    swatchIds: new Set(["paper"]),
+    span: limits.extent,
+  };
+  const out = untrusted ? {} : { ...src };
+  out.schema = SCHEMA;
+  out.version = VERSION;
+  const units = src.units ?? "px";
+  if (!["px", "mm", "in"].includes(units)) err(ctx, "units", 'must be "px", "mm" or "in"');
+  out.units = units;
+  if (src.name !== undefined) out.name = str(ctx, "name", src.name, 200);
+  if (src.swatches !== undefined) {
+    if (!isObject(src.swatches)) err(ctx, "swatches", "must be an object of swatch ids");
+    else {
+      /** @type {Record<string, any>} */
+      const sw = {};
+      for (const [id, s] of Object.entries(src.swatches)) {
+        if (Object.keys(sw).length >= 64) {
+          err(ctx, "swatches", "at most 64 swatches");
+          break;
+        }
+        if (!isObject(s)) {
+          err(ctx, `swatches.${id}`, "must be an object with inks");
+          continue;
+        }
+        const keep = untrusted ? {} : { ...s };
+        keep.inks = inks(ctx, `swatches.${id}.inks`, s.inks ?? {});
+        sw[id] = keep;
+        ctx.swatchIds.add(id);
+      }
+      out.swatches = sw;
+    }
+  }
+  if (!Array.isArray(src.items)) err(ctx, "items", "must be a list of objects");
+  else {
+    // Untrusted positions stay within a span of the root frame's size, or a fixed extent.
+    const root = src.items.length === 1 && src.items[0]?.type === "frame" ? src.items[0] : null;
+    if (root && Number.isFinite(root.w) && Number.isFinite(root.h)) {
+      ctx.span = Math.min(limits.extent, limits.span * Math.max(Math.abs(root.w), Math.abs(root.h), 1));
+    }
+    out.items = list(ctx, "items", src.items, 1);
+  }
+  return { artwork: errors.length ? null : out, errors, warnings };
+}
+
+/**
+ * @param {any} ctx
+ * @param {string} path
+ * @param {any[]} items
+ * @param {number} depth
+ */
+function list(ctx, path, items, depth) {
+  if (depth > ctx.limits.depth) {
+    err(ctx, path, `nested deeper than ${ctx.limits.depth}`);
+    return [];
+  }
+  const out = [];
+  for (let i = 0; i < items.length; i++) {
+    const o = object(ctx, `${path}[${i}]`, items[i], depth);
+    if (o) out.push(o);
+  }
+  return out;
+}
+
+/**
+ * @param {any} ctx
+ * @param {string} path
+ * @param {any} o
+ * @param {number} depth
+ */
+function object(ctx, path, o, depth) {
+  if (!isObject(o)) return err(ctx, path, "must be an object");
+  if (!TYPES.includes(o.type)) {
+    if (ctx.untrusted) {
+      warn(ctx, path, `unknown type "${o.type}" dropped`);
+      return null;
+    }
+    // Kept as it is: an app's own object type, not printed.
+    return { ...o };
+  }
+  if (++ctx.objects > ctx.limits.objects) {
+    if (ctx.objects === ctx.limits.objects + 1) err(ctx, path, `more than ${ctx.limits.objects} objects`);
+    return null;
+  }
+  const t = o.type;
+  /** @type {Record<string, any>} */
+  const out = ctx.untrusted ? { type: t } : { ...o };
+  const K = /** @type {Record<string, string[]>} */ (KNOWN);
+  const known = t === "group" || t === "frame" ? K[t] : [...K.common, ...K[t]];
+  if (ctx.untrusted) {
+    for (const k of Object.keys(o))
+      if (!known.includes(k)) warn(ctx, `${path}.${k}`, "unknown field dropped");
+  }
+  const P = (/** @type {string} */ k) => `${path}.${k}`;
+  if (o.name !== undefined) out.name = str(ctx, P("name"), o.name, 200);
+  if (o.locked !== undefined) out.locked = bool(ctx, P("locked"), o.locked);
+  if (o.rotate !== undefined) out.rotate = num(ctx, P("rotate"), o.rotate);
+
+  if (t === "group") {
+    if (o.mask !== undefined) {
+      if (!Array.isArray(o.mask)) err(ctx, P("mask"), "must be a list of shapes");
+      else {
+        if (o.mask.length > ctx.limits.masks) err(ctx, P("mask"), `at most ${ctx.limits.masks} mask shapes`);
+        out.mask = o.mask
+          .slice(0, ctx.limits.masks)
+          .map((/** @type {any} */ m, /** @type {number} */ i) => mask(ctx, `${P("mask")}[${i}]`, m));
+      }
+    }
+    out.items = Array.isArray(o.items)
+      ? list(ctx, P("items"), o.items, depth + 1)
+      : err(ctx, P("items"), "must be a list") || [];
+    return out;
+  }
+  if (t === "frame") {
+    for (const k of ["x", "y"]) if (o[k] !== undefined) out[k] = coord(ctx, P(k), o[k]);
+    out.w = size(ctx, P("w"), o.w);
+    out.h = size(ctx, P("h"), o.h);
+    if (o.corner !== undefined) out.corner = nonneg(ctx, P("corner"), o.corner);
+    if (o.clip !== undefined) out.clip = bool(ctx, P("clip"), o.clip);
+    if (o.border !== undefined) {
+      if (!isObject(o.border)) err(ctx, P("border"), "must be { width, swatch }");
+      else {
+        const b = ctx.untrusted ? {} : { ...o.border };
+        b.width = nonneg(ctx, `${P("border")}.width`, o.border.width);
+        if (o.border.swatch !== undefined)
+          b.swatch = swatchRef(ctx, `${P("border")}.swatch`, o.border.swatch);
+        out.border = b;
+      }
+    }
+    out.items = Array.isArray(o.items)
+      ? list(ctx, P("items"), o.items, depth + 1)
+      : err(ctx, P("items"), "must be a list") || [];
+    return out;
+  }
+
+  // Printed objects: ink fields.
+  if (o.swatch !== undefined) out.swatch = swatchRef(ctx, P("swatch"), o.swatch);
+  if (o.inks !== undefined) out.inks = inks(ctx, P("inks"), o.inks);
+  if (o.mode !== undefined) out.mode = oneOf(ctx, P("mode"), o.mode, MODES);
+  if (o.knockout !== undefined) out.knockout = bool(ctx, P("knockout"), o.knockout);
+  if (o.overlap !== undefined) out.overlap = coord(ctx, P("overlap"), o.overlap);
+  if (o.holdback !== undefined) out.holdback = nonneg(ctx, P("holdback"), o.holdback);
+  if (o.pattern !== undefined) out.pattern = pattern(ctx, P("pattern"), o.pattern);
+
+  if (t === "line") {
+    out.points = points(ctx, P("points"), o.points, 4);
+    if (o.weight !== undefined) out.weight = nonneg(ctx, P("weight"), o.weight);
+    if (o.arrow !== undefined) out.arrow = oneOf(ctx, P("arrow"), o.arrow, ["start", "end", "both"]);
+    return out;
+  }
+  for (const k of ["x", "y"]) out[k] = coord(ctx, P(k), o[k]);
+  for (const k of ["w", "h"]) out[k] = size(ctx, P(k), o[k]);
+  if (o.stroke !== undefined) out.stroke = nonneg(ctx, P("stroke"), o.stroke);
+  if (t === "rect" && o.corner !== undefined) out.corner = nonneg(ctx, P("corner"), o.corner);
+  if (t === "triangle" && o.points !== undefined) out.points = points(ctx, P("points"), o.points, 6, 6);
+  if (t === "text") text(ctx, path, o, out);
+  return out;
+}
+
+/**
+ * @param {any} ctx
+ * @param {string} path
+ * @param {any} o
+ * @param {Record<string, any>} out
+ */
+function text(ctx, path, o, out) {
+  const P = (/** @type {string} */ k) => `${path}.${k}`;
+  const s = typeof o.text === "string" ? o.text : err(ctx, P("text"), "must be a string") || "";
+  if (s.length > ctx.limits.textPerObject)
+    err(ctx, P("text"), `longer than ${ctx.limits.textPerObject} characters`);
+  ctx.textTotal += s.length;
+  if (ctx.textTotal > ctx.limits.text && ctx.textTotal - s.length <= ctx.limits.text) {
+    err(ctx, P("text"), `more than ${ctx.limits.text} characters of text in all`);
+  }
+  out.text = s;
+  if (o.font !== undefined) out.font = str(ctx, P("font"), o.font, 100);
+  if (o.weight !== undefined) {
+    const w = num(ctx, P("weight"), o.weight);
+    out.weight = ctx.untrusted ? clampTo(ctx, P("weight"), w, 1, 1000) : w;
+  }
+  for (const k of ["italic", "caps", "wrap"]) if (o[k] !== undefined) out[k] = bool(ctx, P(k), o[k]);
+  if (o.size !== undefined) out.size = size(ctx, P("size"), o.size);
+  if (o.align !== undefined) out.align = oneOf(ctx, P("align"), o.align, ["left", "center", "right"]);
+  if (o.verticalAlign !== undefined)
+    out.verticalAlign = oneOf(ctx, P("verticalAlign"), o.verticalAlign, ["top", "middle"]);
+  if (o.tracking !== undefined) out.tracking = coord(ctx, P("tracking"), o.tracking);
+  if (o.leading !== undefined)
+    out.leading = clampTo(ctx, P("leading"), num(ctx, P("leading"), o.leading), 0.1, 10);
+  if (o.inset !== undefined) out.inset = nonneg(ctx, P("inset"), o.inset);
+  if (o.stretch !== undefined) {
+    if (!Array.isArray(o.stretch) || o.stretch.length !== 2) err(ctx, P("stretch"), "must be [x, y]");
+    else
+      out.stretch = o.stretch.map((/** @type {any} */ v, /** @type {number} */ i) =>
+        clampTo(ctx, `${P("stretch")}[${i}]`, num(ctx, `${P("stretch")}[${i}]`, v), 0.01, 100),
+      );
+  }
+  if (o.outline !== undefined) {
+    if (!isObject(o.outline)) err(ctx, P("outline"), "must be { width, swatch, only }");
+    else {
+      const ol = ctx.untrusted ? {} : { ...o.outline };
+      ol.width = nonneg(ctx, `${P("outline")}.width`, o.outline.width);
+      if (o.outline.swatch !== undefined)
+        ol.swatch = swatchRef(ctx, `${P("outline")}.swatch`, o.outline.swatch);
+      if (o.outline.only !== undefined) ol.only = bool(ctx, `${P("outline")}.only`, o.outline.only);
+      out.outline = ol;
+    }
+  }
+}
+
+/** @param {any} ctx @param {string} path @param {any} m */
+function mask(ctx, path, m) {
+  if (!isObject(m) || !["rect", "ellipse", "triangle"].includes(m.type)) {
+    return err(ctx, path, "a mask shape is a rect, ellipse or triangle");
+  }
+  /** @type {Record<string, any>} */
+  const out = ctx.untrusted ? { type: m.type } : { ...m };
+  for (const k of ["x", "y"]) out[k] = coord(ctx, `${path}.${k}`, m[k]);
+  for (const k of ["w", "h"]) out[k] = size(ctx, `${path}.${k}`, m[k]);
+  if (m.corner !== undefined) out.corner = nonneg(ctx, `${path}.corner`, m.corner);
+  if (m.rotate !== undefined) out.rotate = num(ctx, `${path}.rotate`, m.rotate);
+  if (m.type === "triangle" && m.points !== undefined)
+    out.points = points(ctx, `${path}.points`, m.points, 6, 6);
+  return out;
+}
+
+/** @param {any} ctx @param {string} path @param {any} p */
+function pattern(ctx, path, p) {
+  if (!isObject(p)) return err(ctx, path, "must be { kind, ... }");
+  /** @type {Record<string, any>} */
+  const out = ctx.untrusted ? {} : { ...p };
+  out.kind = oneOf(ctx, `${path}.kind`, p.kind, PATTERNS);
+  if (p.angle !== undefined) out.angle = num(ctx, `${path}.angle`, p.angle);
+  if (p.spacing !== undefined)
+    out.spacing = clampTo(ctx, `${path}.spacing`, num(ctx, `${path}.spacing`, p.spacing), 0.01, ctx.span);
+  if (p.weight !== undefined)
+    out.weight = clampTo(ctx, `${path}.weight`, num(ctx, `${path}.weight`, p.weight), 0, 1);
+  for (const k of ["strands", "gaps"]) if (p[k] !== undefined) out[k] = amount(ctx, `${path}.${k}`, p[k]);
+  if (p.origin !== undefined) {
+    if (!Array.isArray(p.origin) || p.origin.length !== 2)
+      err(ctx, `${path}.origin`, "must be [x, y] (0–1 of the box)");
+    else
+      out.origin = p.origin.map((/** @type {any} */ v, /** @type {number} */ i) =>
+        clampTo(ctx, `${path}.origin[${i}]`, num(ctx, `${path}.origin[${i}]`, v), -1, 2),
+      );
+  }
+  return out;
+}
+
+/** Ink amounts by drum index or ink name: numbers 0–1 or gradients. @param {any} ctx @param {string} path @param {any} v */
+function inks(ctx, path, v) {
+  if (!isObject(v)) return err(ctx, path, "must be an object of ink amounts");
+  /** @type {Record<string, any>} */
+  const out = {};
+  for (const [k, a] of Object.entries(v)) {
+    if (!/^(\d|[A-Za-z][A-Za-z0-9]{0,40})$/.test(k)) {
+      err(ctx, `${path}.${k}`, "an ink is a drum index (0–5) or an ink name");
+      continue;
+    }
+    if (isObject(a)) {
+      /** @type {Record<string, any>} */
+      const g = { from: amount(ctx, `${path}.${k}.from`, a.from), to: amount(ctx, `${path}.${k}.to`, a.to) };
+      if (a.radial !== undefined) g.radial = bool(ctx, `${path}.${k}.radial`, a.radial);
+      if (a.angle !== undefined) g.angle = num(ctx, `${path}.${k}.angle`, a.angle);
+      out[k] = g;
+    } else out[k] = amount(ctx, `${path}.${k}`, a);
+  }
+  return out;
+}
+
+/** @param {any} ctx @param {string} path @param {any} v */
+function swatchRef(ctx, path, v) {
+  if (typeof v !== "string") return err(ctx, path, "must be a swatch id");
+  if (!ctx.swatchIds.has(v)) err(ctx, path, `no swatch "${v}" in the artwork's swatches`);
+  return v;
+}
+
+/** @param {any} ctx @param {string} path @param {any} v @param {number} min @param {number} [max] */
+function points(ctx, path, v, min, max = Infinity) {
+  if (!Array.isArray(v) || v.length < min || v.length > max || v.length % 2) {
+    return (
+      err(
+        ctx,
+        path,
+        max === min ? `must be ${min} numbers` : `must be an even list of at least ${min} numbers`,
+      ) || []
+    );
+  }
+  if (v.length > 2 * 4096) return err(ctx, path, "at most 4096 points") || [];
+  return v.map((p, i) => coord(ctx, `${path}[${i}]`, p));
+}
+
+// Values.
+
+const isObject = (/** @type {unknown} */ v) => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** @param {any} ctx @param {string} path @param {string} message @returns {null} */
+function err(ctx, path, message) {
+  ctx.errors.push({ path, message });
+  return null;
+}
+/** @param {any} ctx @param {string} path @param {string} message */
+function warn(ctx, path, message) {
+  ctx.warnings.push({ path, message });
+}
+/** @param {any} ctx @param {string} path @param {any} v */
+function num(ctx, path, v) {
+  if (typeof v !== "number" || !Number.isFinite(v)) {
+    err(ctx, path, "must be a finite number");
+    return 0;
+  }
+  return v;
+}
+/** In untrusted artwork, clamps with a warning. @param {any} ctx @param {string} path @param {number} v @param {number} lo @param {number} hi */
+function clampTo(ctx, path, v, lo, hi) {
+  if (v >= lo && v <= hi) return v;
+  if (!ctx.untrusted) return v;
+  warn(ctx, path, `clamped to ${lo}–${hi}`);
+  return Math.min(hi, Math.max(lo, v));
+}
+/** @param {any} ctx @param {string} path @param {any} v */
+const coord = (ctx, path, v) => clampTo(ctx, path, num(ctx, path, v), -ctx.span, ctx.span);
+/** @param {any} ctx @param {string} path @param {any} v */
+const size = (ctx, path, v) => clampTo(ctx, path, num(ctx, path, v), 0, ctx.span);
+/** @param {any} ctx @param {string} path @param {any} v */
+const nonneg = (ctx, path, v) => clampTo(ctx, path, num(ctx, path, v), 0, ctx.span);
+/** @param {any} ctx @param {string} path @param {any} v */
+function amount(ctx, path, v) {
+  const a = num(ctx, path, v);
+  if (a >= 0 && a <= 1) return a;
+  warn(ctx, path, "clamped to 0–1");
+  return Math.min(1, Math.max(0, a));
+}
+/** @param {any} ctx @param {string} path @param {any} v */
+function bool(ctx, path, v) {
+  if (typeof v !== "boolean") err(ctx, path, "must be true or false");
+  return !!v;
+}
+/** @param {any} ctx @param {string} path @param {any} v @param {number} max */
+function str(ctx, path, v, max) {
+  if (typeof v !== "string") return err(ctx, path, "must be a string") ?? "";
+  if (v.length > max) err(ctx, path, `longer than ${max} characters`);
+  return v;
+}
+/** @param {any} ctx @param {string} path @param {any} v @param {readonly string[]} options */
+function oneOf(ctx, path, v, options) {
+  if (!options.includes(v)) err(ctx, path, `must be one of ${options.join(", ")}`);
+  return v;
+}

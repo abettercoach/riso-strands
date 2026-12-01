@@ -2,6 +2,7 @@
 # the stack is ADR-0004.
 
 lib := "packages/riso-strands"
+art := "packages/artwork"
 
 # List recipes
 default:
@@ -15,12 +16,14 @@ setup:
 # Build the library (ESM + single file) and its type declarations
 build:
     cd {{lib}} && node build.mjs && pnpm exec tsc -p tsconfig.json
+    cd {{art}} && node build.mjs && pnpm exec tsc -p tsconfig.json
 
 # Rebuild on change and serve the repo at http://localhost:8000/examples/
 dev:
     #!/usr/bin/env bash
     set -euo pipefail
     cd {{lib}} && node build.mjs --watch &
+    cd {{art}} && node build.mjs --watch &
     python3 -m http.server 8000 --bind 127.0.0.1
 
 # Lint, typecheck, and test: run before every PR
@@ -29,6 +32,7 @@ check: lint typecheck test
 # Run all tests: unit (node:test) and browser (Playwright, on a fresh build)
 test: build
     cd {{lib}} && node --test test/
+    cd {{art}} && node --test test/
     cd {{lib}} && pnpm exec playwright test
 
 # Lint and format check (no changes)
@@ -38,6 +42,7 @@ lint:
 # Typecheck the JSDoc-typed sources
 typecheck:
     cd {{lib}} && pnpm exec tsc -p tsconfig.json --noEmit
+    cd {{art}} && pnpm exec tsc -p tsconfig.json --noEmit
 
 # Regenerate generated data: the ink table and color-model fixtures (Python reference), and the
 # grain screen's blue noise

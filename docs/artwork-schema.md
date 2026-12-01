@@ -98,7 +98,7 @@ Every object has `type`. Positions are from the parent's top-left (the frame's o
 | `verticalAlign` | `"top"` | `top`, `middle` | `valign` |
 | `caps` | false | all caps | `caps` |
 | `tracking` | 0 | added letter spacing, in units at this size | `tracking` |
-| `leading` | 1.25 | line pitch as a multiple of the size | `leading` |
+| `leading` | 1.25 | line pitch as a multiple of the size (times the vertical stretch) | `leading` |
 | `stretch` | `[1, 1]` | horizontal and vertical scale of the letters | `stretchX`, `stretchY` |
 | `inset` | 0 | padding inside the box before wrapping | (fixed 16 in the prototype) |
 | `wrap` | true | wrap at the box's width minus the inset; `false` breaks only at `\n` | |
@@ -106,10 +106,11 @@ Every object has `type`. Positions are from the parent's top-left (the frame's o
 
 The box's height doesn't clip type. Below about 6 device pixels, type prints as gray bars.
 
-**Patterns** (`pattern` on any shape or type): cut patterns, printed as solid ink, not through the
-drum's screen. Amounts and gradients still apply, so a pattern can fade.
+**Patterns** (`pattern` on any shape or type): cut patterns, drawn into the drums with hard
+edges, as in a hand-cut screen. The strands print at the object's amounts times `strands`, the
+gaps at its amounts times `gaps`, so a pattern can also sit over a tint.
 ```json
-{ "kind": "lines", "angle": 45, "spacing": 8, "weight": 0.4, "origin": [0.5, 0.5] }
+{ "kind": "lines", "angle": 45, "spacing": 8, "weight": 0.4, "origin": [0.5, 0.5], "strands": 1, "gaps": 0 }
 ```
 - `kind`: `lines`, `crosshatch`, `contour`, `stipple`, `woodgrain`, `weave`, `topographic`,
   `fingerprint`, `brick`, `rings`, `rays`, `ripple`, `spiral`, `waves` (ADR-0011's list; the
@@ -153,8 +154,8 @@ The limits are options; an app can lower them.
 A function in the package, `fromPrototype(card, { swatches, unitsPerMm })`, converts a card in the
 canvas prototype's format, so an app can convert its stored cards once and then store this format:
 - `sw` ids resolve through the deck's swatch table into the artwork's `swatches`.
-- `fill.from` / `fill.to` multiply each ink amount into a gradient; `fill.style` becomes `pattern`
-  or a gradient.
+- A gradient fill's `from` / `to` multiply each ink amount into a gradient per ink; a pattern
+  fill's become the pattern's `strands` / `gaps`.
 - `trap` and `hold` convert from millimeters; text gets `inset: 16`.
 - Flat `g` / `mask` objects become nested groups. Objects drawn before a group's lowest mask move
   before the group, unclipped, as the prototype draws them.
@@ -186,4 +187,3 @@ art.layoutText(textObject);            // lines, positions, widths, without prin
 - `overlap` below zero: today the press only shrinks the hole (erodes); a paper gap needs it to grow
   (dilate). Small, in the composer.
 - Holdback: erode the other inks' masks of a rich black; the same erosion, per drum.
-- Solid printing for patterns: a write that skips the drum's screen.
