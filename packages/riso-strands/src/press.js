@@ -679,6 +679,8 @@ export class Drum {
 
   /** Marks the drum changed, after drawing into `drum.framebuffer` directly. */
   touch() {
+    // What it holds is now the drum: later writes apply over it, not over a cleared drum.
+    this.fresh = false;
     this.version++;
   }
 

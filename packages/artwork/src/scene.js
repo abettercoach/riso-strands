@@ -1,0 +1,451 @@
+// Turns placed artwork into instances: one row of floats per shape, in drawing coordinates (the
+// coordinates a sketch draws in, before the press's view), plus the ink each run of instances
+// prints with. Drawing order is the order of the placements, then of each artwork's tree.
+
+import { DEFAULTS, PATTERNS } from "./schema.js";
+
+/** Floats per instance: 12 texels of RGB (alpha stays 1: p5 divides color by it). */
+export const TEXELS = 12;
+export const STRIDE = TEXELS * 3;
+
+/** Shape kinds the shader draws. */
+export const KIND = { rect: 0, ellipse: 1, segment: 2, triangle: 3, glyph: 4, rectLine: 5, ellipseLine: 6 };
+/** Fill codes: 0 solid, 1 linear, 2 radial, 3+ patterns in PATTERNS order. */
+export const FILL = { solid: 0, linear: 1, radial: 2 };
+
+const D2R = Math.PI / 180;
+const NO_CLIP = 1e9;
+
+/** Inches per unit, to convert between the artwork's units and the press's. */
+const INCHES = { px: 1 / 96, mm: 1 / 25.4, in: 1 };
+
+/**
+ * @typedef {object} Ink
+ * @property {number[]} amounts Per drum, 0–1. All zero: paper.
+ * @property {"cover" | "add" | "invert"} mode
+ * @property {boolean} knockout
+ * @property {number} overlap Drawing px.
+ * @property {number} holdback Drawing px.
+ * @property {boolean} pinned
+ */
+
+/**
+ * @typedef {object} Item
+ * @property {Ink} ink
+ * @property {string} key Same key, same ink: may share a batch.
+ * @property {number} start First instance.
+ * @property {number} count
+ * @property {[number, number, number, number]} box On the canvas, CSS px: x0, y0, x1, y1.
+ */
+
+/**
+ * A 2D placement transform: uniform scale, rotation, translation. Point q maps to
+ * (tx, ty) + R(angle) · (q · s).
+ * @typedef {{s: number, angle: number, cos: number, sin: number, tx: number, ty: number}} Xf
+ */
+
+/** @param {number} s @param {number} angle radians @param {number} tx @param {number} ty @returns {Xf} */
+export function xf(s, angle, tx, ty) {
+  return { s, angle, cos: Math.cos(angle), sin: Math.sin(angle), tx, ty };
+}
+/** @param {Xf} t @param {number} x @param {number} y @returns {[number, number]} */
+export function apply(t, x, y) {
+  const X = x * t.s;
+  const Y = y * t.s;
+  return [t.tx + t.cos * X - t.sin * Y, t.ty + t.sin * X + t.cos * Y];
+}
+/** t ∘ (translate(x, y) · rotate(a about (cx, cy))) for a child frame. @param {Xf} t */
+function child(
+  t,
+  /** @type {number} */ x,
+  /** @type {number} */ y,
+  /** @type {number} */ a,
+  /** @type {number} */ cx,
+  /** @type {number} */ cy,
+) {
+  // q (child) → x + c + R(a)(q − c) in the parent.
+  const ca = Math.cos(a);
+  const sa = Math.sin(a);
+  const ox = x + cx - (ca * cx - sa * cy);
+  const oy = y + cy - (sa * cx + ca * cy);
+  const [tx, ty] = apply(t, ox, oy);
+  return xf(t.s, t.angle + a, tx, ty);
+}
+
+/**
+ * @typedef {object} Placement
+ * @property {any} artwork Parsed artwork.
+ * @property {number} x
+ * @property {number} y
+ * @property {number} scale
+ * @property {number} rotate Degrees, about the root frame's center.
+ * @property {boolean} pinned
+ * @property {boolean} frame Print the root frame's border and clip.
+ */
+
+/**
+ * @typedef {object} SceneContext
+ * @property {number} W Canvas width, CSS px.
+ * @property {number} H
+ * @property {number} k CSS px per press unit at zoom 1.
+ * @property {string} units The press's units.
+ * @property {{x: number, y: number, zoom: number}} view In press units.
+ * @property {number} drums
+ * @property {number} darkest The drum that prints darkest.
+ * @property {(name: string) => number} drumOf Drum index for an ink name.
+ * @property {(o: any, t: Xf, emit: Emit) => void} [text] Emits a text object's pieces.
+ */
+
+/**
+ * @typedef {object} Emit
+ * @property {(ink: Ink, box: number[], fn: () => void) => void} item
+ * @property {(...v: number[]) => void} push
+ * @property {any} style
+ * @property {any} clip
+ * @property {any} mask
+ */
+
+/**
+ * Builds the instances for a list of placements.
+ * @param {Placement[]} placements
+ * @param {SceneContext} ctx
+ */
+export function buildScene(placements, ctx) {
+  /** @type {Float32Array} */
+  let data = new Float32Array(STRIDE * 256);
+  let n = 0;
+  /** @type {Item[]} */
+  const items = [];
+  let style = solidStyle([0, 0, 0, 0], 0);
+  let clip = [0, 0, NO_CLIP, NO_CLIP, 0, 0];
+  let mask = [0, 0];
+  let pinned = false;
+  /** Drawing coords → canvas CSS px, for batching. @type {(x: number, y: number) => [number, number]} */
+  let toCanvas = (x, y) => [x, y];
+
+  /** @param {number[]} v */
+  function push(...v) {
+    if ((n + 1) * STRIDE > data.length) {
+      const d = new Float32Array(data.length * 2);
+      d.set(data);
+      data = d;
+    }
+    const o = n * STRIDE;
+    for (let i = 0; i < 12; i++) data[o + i] = v[i] ?? 0;
+    // 12–14: rotation and its center (style), 15–26 style, 27–32 clip, 33–34 mask, 35 spare.
+    data.set(style.v, o + 12);
+    data.set(clip, o + 27);
+    data[o + 33] = mask[0];
+    data[o + 34] = mask[1];
+    n++;
+  }
+
+  /**
+   * @param {Ink} ink
+   * @param {number[]} b Drawing-coordinate box x0, y0, x1, y1 (unrotated is fine: it's padded).
+   * @param {() => void} fn
+   */
+  function item(ink, b, fn) {
+    const start = n;
+    fn();
+    if (n === start) return;
+    const r = Math.hypot(b[2] - b[0], b[3] - b[1]) / 2 + 2;
+    const cx = (b[0] + b[2]) / 2;
+    const cy = (b[1] + b[3]) / 2;
+    const [x0, y0] = toCanvas(cx - r, cy - r);
+    const [x1, y1] = toCanvas(cx + r, cy + r);
+    const key = `${ink.amounts.join()}|${ink.mode}|${ink.knockout ? 1 : 0}|${ink.overlap}|${ink.holdback}|${ink.pinned ? 1 : 0}`;
+    items.push({ ink: { ...ink, pinned }, key, start, count: n - start, box: [x0, y0, x1, y1] });
+  }
+
+  /** @type {Emit} */
+  const emit = {
+    item,
+    push,
+    get style() {
+      return style;
+    },
+    set style(s) {
+      style = s;
+    },
+    get clip() {
+      return clip;
+    },
+    set clip(c) {
+      clip = c;
+    },
+    get mask() {
+      return mask;
+    },
+    set mask(m) {
+      mask = m;
+    },
+  };
+
+  for (const pl of placements) {
+    const art = pl.artwork;
+    pinned = pl.pinned;
+    const { W, H, k, view } = ctx;
+    const unitScale =
+      INCHES[/** @type {keyof typeof INCHES} */ (art.units ?? "px")] /
+      INCHES[/** @type {keyof typeof INCHES} */ (pinned ? "px" : ctx.units)];
+    const s = unitScale * pl.scale * (pinned ? 1 : k);
+    const ox = -W / 2 + pl.x * (pinned ? 1 : k);
+    const oy = -H / 2 + pl.y * (pinned ? 1 : k);
+    toCanvas = pinned
+      ? (x, y) => [x + W / 2, y + H / 2]
+      : (x, y) => [(x + W / 2 - view.x * k) * view.zoom, (y + H / 2 - view.y * k) * view.zoom];
+    // Turns about the root frame's center (or the artwork's origin).
+    const root = art.items.length === 1 && art.items[0].type === "frame" ? art.items[0] : null;
+    const cx = root ? (root.x ?? 0) + root.w / 2 : 0;
+    const cy = root ? (root.y ?? 0) + root.h / 2 : 0;
+    const a = (pl.rotate ?? 0) * D2R;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const t = xf(s, a, ox + s * (cx - (ca * cx - sa * cy)), oy + s * (cy - (sa * cx + ca * cy)));
+    clip = [0, 0, NO_CLIP, NO_CLIP, 0, 0];
+    mask = [0, 0];
+    const swatches = { paper: { inks: {} }, ...art.swatches };
+    walk(art.items, t, { swatches, frame: pl.frame, root: true });
+  }
+
+  /**
+   * @param {any[]} list
+   * @param {Xf} t
+   * @param {{swatches: Record<string, any>, frame: boolean, root: boolean}} env
+   */
+  function walk(list, t, env) {
+    for (const o of list) {
+      if (o.type === "group") {
+        walk(o.items ?? [], t, { ...env, root: false });
+      } else if (o.type === "frame") {
+        frame(o, t, env);
+      } else if (o.type === "text") {
+        if (ctx.text) {
+          const before = clip;
+          ctx.text(o, t, emit);
+          clip = before;
+        }
+      } else if (o.type in { rect: 1, ellipse: 1, triangle: 1, line: 1 }) {
+        shape(o, t, env);
+      }
+    }
+  }
+
+  /** @param {any} o @param {Xf} t @param {{swatches: Record<string, any>, frame: boolean, root: boolean}} env */
+  function frame(o, t, env) {
+    const fx = o.x ?? 0;
+    const fy = o.y ?? 0;
+    const a = (o.rotate ?? 0) * D2R;
+    const inner = child(t, fx, fy, a, o.w / 2, o.h / 2);
+    const show = !(env.root && env.frame === false);
+    const before = clip;
+    if (show && (o.clip ?? DEFAULTS.clip)) {
+      const [ccx, ccy] = apply(inner, o.w / 2, o.h / 2);
+      clip = [ccx, ccy, (o.w / 2) * t.s, (o.h / 2) * t.s, inner.angle, (o.corner ?? 0) * t.s];
+    }
+    walk(o.items ?? [], inner, { ...env, root: false });
+    clip = before;
+    // The border prints after everything inside it.
+    if (show && o.border && o.border.width > 0) {
+      const ink = inkOf({ swatch: o.border.swatch }, env.swatches, t);
+      const [ccx, ccy] = apply(inner, o.w / 2, o.h / 2);
+      const hw = (o.w / 2) * t.s;
+      const hh = (o.h / 2) * t.s;
+      style = solidStyle([ccx, ccy, hw, hh], inner.angle);
+      for (const part of ink) {
+        item(part.ink, [ccx - hw, ccy - hh, ccx + hw, ccy + hh], () =>
+          push(
+            KIND.rectLine,
+            ccx - hw,
+            ccy - hh,
+            2 * hw,
+            2 * hh,
+            o.border.width * t.s,
+            (o.corner ?? 0) * t.s,
+            1,
+          ),
+        );
+      }
+    }
+  }
+
+  /** @param {any} o @param {Xf} t @param {{swatches: Record<string, any>}} env */
+  function shape(o, t, env) {
+    const parts = inkOf(o, env.swatches, t);
+    if (o.type === "line") {
+      const pts = o.points;
+      /** @type {[number, number][]} */
+      const P = [];
+      for (let i = 0; i < pts.length; i += 2) P.push(apply(t, pts[i], pts[i + 1]));
+      const xs = P.map((q) => q[0]);
+      const ys = P.map((q) => q[1]);
+      const b = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      const r = ((o.weight ?? 1) * t.s) / 2;
+      for (const part of parts) {
+        style = styleFor(o, part, b, 0, t.s);
+        item(part.ink, [b[0] - r, b[1] - r, b[2] + r, b[3] + r], () => {
+          for (let i = 1; i < P.length; i++)
+            push(KIND.segment, P[i - 1][0], P[i - 1][1], P[i][0], P[i][1], r, 0, 1);
+          if (P.length === 1) push(KIND.segment, P[0][0], P[0][1], P[0][0], P[0][1], r, 0, 1);
+          if (o.arrow) {
+            const ends = o.arrow === "both" ? [1, 0] : o.arrow === "start" ? [0] : [1];
+            for (const e of ends) {
+              const [q, prev] = e ? [P[P.length - 1], P[P.length - 2]] : [P[0], P[1]];
+              if (!prev) continue;
+              const a = Math.atan2(q[1] - prev[1], q[0] - prev[0]);
+              const L = r * 8 + 6 * t.s;
+              const sp = 0.42;
+              push(
+                KIND.triangle,
+                q[0] + Math.cos(a) * r * 1.6,
+                q[1] + Math.sin(a) * r * 1.6,
+                q[0] - Math.cos(a - sp) * L,
+                q[1] - Math.sin(a - sp) * L,
+                q[0] - Math.cos(a + sp) * L,
+                q[1] - Math.sin(a + sp) * L,
+                1,
+              );
+            }
+          }
+        });
+      }
+      return;
+    }
+    // Boxes: geometry around the box's center, unrotated; the shader turns it by `angle`.
+    const [cx, cy] = apply(t, o.x + o.w / 2, o.y + o.h / 2);
+    const hw = (o.w / 2) * t.s;
+    const hh = (o.h / 2) * t.s;
+    const angle = t.angle + (o.rotate ?? 0) * D2R;
+    const b = [cx - hw, cy - hh, cx + hw, cy + hh];
+    const st = o.stroke ? o.stroke * t.s : 0;
+    for (const part of parts) {
+      style = styleFor(o, part, [cx, cy, hw, hh], angle, t.s);
+      item(part.ink, b, () => {
+        if (o.type === "rect") {
+          if (st) push(KIND.rectLine, b[0], b[1], 2 * hw, 2 * hh, st, (o.corner ?? 0) * t.s, 1);
+          else push(KIND.rect, b[0], b[1], 2 * hw, 2 * hh, (o.corner ?? 0) * t.s, 0, 1);
+        } else if (o.type === "ellipse") {
+          if (st) push(KIND.ellipseLine, b[0], b[1], 2 * hw, 2 * hh, st, 0, 1);
+          else push(KIND.ellipse, b[0], b[1], 2 * hw, 2 * hh, 0, 0, 1);
+        } else {
+          // Triangle: its points relative to the box, unrotated, in drawing coordinates.
+          const local = o.points ?? [o.x + o.w / 2, o.y, o.x + o.w, o.y + o.h, o.x, o.y + o.h];
+          const q = [];
+          for (let i = 0; i < 6; i += 2)
+            q.push(cx + (local[i] - o.x - o.w / 2) * t.s, cy + (local[i + 1] - o.y - o.h / 2) * t.s);
+          if (!st) push(KIND.triangle, q[0], q[1], q[2], q[3], q[4], q[5], 1);
+          else {
+            for (const [i, j] of [
+              [0, 1],
+              [1, 2],
+              [2, 0],
+            ]) {
+              push(KIND.segment, q[2 * i], q[2 * i + 1], q[2 * j], q[2 * j + 1], st / 2, 0, 1);
+            }
+          }
+        }
+      });
+    }
+  }
+
+  /**
+   * An object's ink, as one or more parts: one when its gradients share a kind, angle and ratio
+   * (or it has none), else one per ink (the first carrying the knockout).
+   * @param {any} o
+   * @param {Record<string, any>} swatches
+   * @param {Xf} t
+   * @returns {{ink: Ink, ramp: null | {from: number, to: number, radial: boolean, angle: number}}[]}
+   */
+  function inkOf(o, swatches, t) {
+    const src = o.inks ?? swatches[o.swatch ?? ""]?.inks ?? {};
+    const amounts = new Array(ctx.drums).fill(0);
+    /** @type {Map<number, any>} */
+    const grads = new Map();
+    for (const [key, v] of Object.entries(src)) {
+      const d = /^\d+$/.test(key) ? Number(key) : ctx.drumOf(key);
+      if (!(d >= 0 && d < ctx.drums)) continue;
+      if (typeof v === "number") amounts[d] = v;
+      else {
+        const peak = Math.max(v.from, v.to);
+        amounts[d] = peak;
+        if (peak > 0)
+          grads.set(d, { from: v.from / peak, to: v.to / peak, radial: !!v.radial, angle: v.angle ?? 0 });
+      }
+    }
+    const base = {
+      mode: o.mode ?? "cover",
+      knockout: !!o.knockout,
+      overlap: (o.overlap ?? 0) * t.s,
+      holdback: (o.holdback ?? 0) * t.s,
+      pinned,
+    };
+    const g = [...grads.values()];
+    const same = g.every(
+      (x) => x.from === g[0].from && x.to === g[0].to && x.radial === g[0].radial && x.angle === g[0].angle,
+    );
+    const flat = amounts.some((v, i) => v > 0 && !grads.has(i));
+    if (g.length === 0 || (same && !flat)) return [{ ink: { ...base, amounts }, ramp: g[0] ?? null }];
+    // Split: each gradient ink on its own, the flat inks together.
+    const parts = [];
+    const flatAmounts = amounts.map((v, i) => (grads.has(i) ? 0 : v));
+    if (flatAmounts.some((v) => v > 0)) parts.push({ ink: { ...base, amounts: flatAmounts }, ramp: null });
+    for (const [d, r] of grads) {
+      const a = new Array(ctx.drums).fill(0);
+      a[d] = amounts[d];
+      parts.push({ ink: { ...base, amounts: a, knockout: parts.length === 0 && base.knockout }, ramp: r });
+    }
+    return parts;
+  }
+
+  /**
+   * The style row: rotation and center, fill (gradient or pattern), its box.
+   * @param {any} o
+   * @param {{ramp: any}} part
+   * @param {number[]} b Center x, y and half size (or, for lines, a box x0, y0, x1, y1).
+   * @param {number} angle Radians.
+   * @param {number} scale Drawing px per artwork unit.
+   */
+  function styleFor(o, part, b, angle, scale) {
+    const box =
+      o.type === "line" ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, (b[2] - b[0]) / 2, (b[3] - b[1]) / 2] : b;
+    if (o.pattern) {
+      const p = { ...DEFAULTS.pattern, ...o.pattern };
+      const code = 3 + PATTERNS.indexOf(p.kind);
+      const s = style0(box, angle);
+      s.v.set(
+        [code, p.strands, p.gaps, p.angle * D2R, p.spacing * scale, p.weight, p.origin[0], p.origin[1]],
+        3,
+      );
+      return s;
+    }
+    const r = part.ramp;
+    if (!r) return solidStyle(box, o.type === "line" ? 0 : angle);
+    const s = style0(box, angle);
+    s.v.set([r.radial ? FILL.radial : FILL.linear, r.from, r.to, r.angle * D2R, 0, 0, 0, 0], 3);
+    return s;
+  }
+  return { data: data.subarray(0, n * STRIDE), count: n, items };
+}
+
+/** @param {number[]} box center x, y, half w, half h @param {number} angle */
+export function style0(box, angle) {
+  // 12 angle, 13–14 center; 15 fill code, 16–17 from/to (or strands/gaps), 18 angle, 19 spacing,
+  // 20 weight, 21–22 origin; 23–26 style box (center, half size).
+  const v = new Float32Array(15);
+  v[0] = angle;
+  v[1] = box[0];
+  v[2] = box[1];
+  v[11] = box[0];
+  v[12] = box[1];
+  v[13] = box[2];
+  v[14] = box[3];
+  return { v };
+}
+/** @param {number[]} box @param {number} angle */
+export function solidStyle(box, angle) {
+  const s = style0(box, angle);
+  s.v[4] = 1;
+  s.v[5] = 1;
+  return s;
+}

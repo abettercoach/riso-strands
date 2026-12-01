@@ -34,6 +34,7 @@ test: build
     cd {{lib}} && node --test test/
     cd {{art}} && node --test test/
     cd {{lib}} && pnpm exec playwright test
+    cd {{art}} && pnpm exec playwright test
 
 # Lint and format check (no changes)
 lint:
