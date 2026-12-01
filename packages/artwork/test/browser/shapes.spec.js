@@ -197,3 +197,16 @@ test("a card converted from the prototype's format places and draws", async ({ p
   expect(r.stats.instances).toBe(4);
   expect(r.top).toBeLessThan(r.bottom);
 });
+
+test("the minified builds draw the same (the shader callback survives minifying)", async ({ page }) => {
+  const body = `${SETUP()}
+    art.place(doc([{ type: "rect", x: 10, y: 10, w: 40, h: 20, inks: { 0: 0.5 }, pattern: { kind: "rings" } },
+      { type: "group", mask: [{ type: "ellipse", x: 60, y: 0, w: 60, h: 60 }], items: [{ type: "rect", x: 60, y: 0, w: 60, h: 60, inks: { 0: 1 } }] },
+      { type: "text", x: 0, y: 30, w: 60, h: 34, text: "Hi", size: 24, inks: { 0: 1 } }]));
+    art.draw();
+    const fb = press.drum(0).framebuffer; fb.loadPixels();
+    return Array.from(fb.pixels).filter((_, i) => i % 4 === 0);`;
+  const full = await sketch(page, body);
+  const min = await sketch(page, body, { min: true });
+  expect(min).toEqual(full);
+});

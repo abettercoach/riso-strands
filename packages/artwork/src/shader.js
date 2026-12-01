@@ -15,10 +15,13 @@ import { MASK_FLOATS, STRIDE } from "./scene.js";
  * @param {any} st `{ data, rows, first, amount, grow, px, pin, atlas }`
  */
 export function buildObjectShader(p, st) {
-  return p.buildColorShader(objectShader, { p, st, STRIDE, MASK_FLOATS });
+  // Only free names (p, st) survive minifying, so constants travel on st.
+  st.stride = STRIDE;
+  st.maskFloats = MASK_FLOATS;
+  return p.buildColorShader(objectShader, { p, st });
 }
 
-// The p5.strands callback: it sees only `p`, `st`, `STRIDE` and `MASK_FLOATS` (its scope). The
+// The p5.strands callback: it sees only `p` and `st` (its scope). The
 // data is packed one number per 8-bit texel (pack.js); `dec` unpacks it.
 function objectShader() {
   const data = p.uniformTexture(() => st.data);
@@ -45,7 +48,7 @@ function objectShader() {
 
   p.objectInputs.begin();
   const v = (p.instanceIndex + first + 0.5) / rows;
-  const D = (/** @type {number} */ j) => dec(p.getTexture(data, p.vec2((j + 0.5) / STRIDE, v)));
+  const D = (/** @type {number} */ j) => dec(p.getTexture(data, p.vec2((j + 0.5) / st.stride, v)));
   const T = (/** @type {number} */ k) => p.vec3(D(k * 3), D(k * 3 + 1), D(k * 3 + 2));
   const t0 = T(0); // kind, ax, ay
   const t1 = T(1); // bx, by, p1
@@ -116,7 +119,8 @@ function objectShader() {
     for (let i = 0; i < 64; i++) {
       if (i < c1.w) {
         const mv = (c1.z + i + 0.5) / maskRows;
-        const M = (/** @type {number} */ j) => dec(p.getTexture(masks, p.vec2((j + 0.5) / MASK_FLOATS, mv)));
+        const M = (/** @type {number} */ j) =>
+          dec(p.getTexture(masks, p.vec2((j + 0.5) / st.maskFloats, mv)));
         const m0 = p.vec4(M(0), M(1), M(2), 0); // kind, center
         const m1 = p.vec4(M(3), M(4), M(5), 0); // half size, angle
         const m2 = p.vec4(M(6), M(7), M(8), 0); // corner, triangle a

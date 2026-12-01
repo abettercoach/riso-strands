@@ -26,3 +26,6 @@ test-results/
 
 # agent worktrees
 .claude/worktrees/
+
+# packed releases (just pack)
+release/
