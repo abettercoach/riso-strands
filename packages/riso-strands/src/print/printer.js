@@ -159,7 +159,9 @@ function anchor(state, config, size, view, sheet) {
     // ruling and fade the screen into the tone it averages to, as a print does seen from afar.
     if (!view.exact && !fadeFar && cell * z < MIN_CELL)
       cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * z)));
-    screens.push(fadeFar && config.screens[i] !== "grain" ? smooth(MIN_CELL * 0.55, MIN_CELL * 1.1, cell * z) : 1);
+    screens.push(
+      fadeFar && config.screens[i] !== "grain" ? smooth(MIN_CELL * 0.55, MIN_CELL * 1.1, cell * z) : 1,
+    );
     cells.push(cell * z);
     phases.push(screenPhase(config.screens[i], d.angle, cell, V));
   });
