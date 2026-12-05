@@ -13,6 +13,10 @@
 ### Artwork
 
 - Type off the canvas isn't set into the atlas, so a large board's type no longer overflows it.
+- Zooming no longer flickers type to gray bars: type not set yet at the new size shows its last
+  piece, stretched, until it is. Pieces cover the lines (not the whole text box), sharpness steps by
+  half octaves (not whole ones), and zoomed-in crops snap to a grid that stays put within an
+  octave, so far less type is set again while zooming.
 - When the type on screen is more than the atlas holds, it starts over once, then leaves what didn't
   fit as gray bars until the view changes, instead of starting over every frame and never settling.
 
