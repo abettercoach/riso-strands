@@ -167,6 +167,7 @@ function drumSource(i, screen, fx, baked, pinned = false) {
   const inv${i} = p.uniformFloat(() => ${d}.invert);
   const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
 `;
+  if (screen !== "solid") s += anchored(pinned, `scr${i}`, "Float", `${d}.screenShown`, `${d}.screenPin`);
   if (screen !== "grain" && screen !== "solid") {
     if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);\n`;
     // The cell on screen, and where the screen's cells fall at this canvas's corner: fractional
@@ -294,6 +295,8 @@ ${fx.has("wobble") ? wobble(i) : ""}  const uv${i} = ${fx.has("wobble") ? `(sp${
   } else {
     s += `  let a${i} = v${i};\n`;
   }
+  // Zoomed far out (view.far "fade"), the screen gives way to the tone it averages to.
+  if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});\n`;
 
   // The ink film varies; the stencil doesn't. So these multiply the screened coverage, and a
   // solid stays solid. Roller streaks run along the feed; density drifts slowly across the sheet.

@@ -38,6 +38,9 @@
   <button data-zoom="0.4">0.4</button>
   <button data-zoom="1">1</button>
   <button data-zoom="2.5">2.5</button>
+  <span>Far out</span>
+  <button data-far="coarsen">coarser dots</button>
+  <button data-far="fade">fade to tone</button>
   <label>Wobble <input id="wob" type="range" min="0" max="2" step="0.05"> <span id="wobv"></span></label>
 </div>
 <script>
@@ -47,6 +50,7 @@
   const url = new URLSearchParams(location.search);
   const mode = url.get("mode") ?? "fast2";
   const strength = Number(url.get("wobble") ?? 1);
+  let far = url.get("far") ?? "fade";
   // fast 2× is "full" capped at 2: the print is at 2× either way on a 3× phone (fast caps it at 2),
   // and the drums go from 1× to 2×.
   const MODES = {
@@ -84,7 +88,7 @@
   view.x = 110 - box.width / 2 / view.zoom;
   view.y = 165 - box.height / 2 / view.zoom;
 
-  function pane(el, tag, opts, wobble, label) {
+  function pane(el, tag, opts, wobble, label, bottom) {
     new p5((p) => {
       let press, art, seen, me;
       p.setup = () => {
@@ -106,20 +110,21 @@
         const v = press.view;
         if (v.x !== seen.x || v.y !== seen.y || v.zoom !== seen.zoom) Object.assign(view, { x: v.x, y: v.y, zoom: v.zoom });
         Object.assign(press.view, view);
+        press.view.far = bottom ? far : "coarsen";
         seen = { ...view };
         const t0 = performance.now();
         art.draw();
         press.print();
         const ms = performance.now() - t0;
         const d = press.density(), dd = press.drumDensity();
-        tag.textContent = `${me.label}\nprint ${d}×  drums ${dd}×  zoom ${view.zoom.toFixed(2)}\ncpu ${ms.toFixed(1)} ms  ${p.frameRate().toFixed(0)} fps`;
+        tag.textContent = `${me.label}${bottom ? `, far: ${far === "fade" ? "fade to tone" : "coarser dots"}` : ""}\nprint ${d}×  drums ${dd}×  zoom ${view.zoom.toFixed(2)}\ncpu ${ms.toFixed(1)} ms  ${p.frameRate().toFixed(0)} fps`;
       };
       p.windowResized = () => { const r = el.getBoundingClientRect(); p.resizeCanvas(r.width, r.height); };
     });
   }
 
   pane(document.getElementById("a"), document.getElementById("ta"), MODES.fast1, null, "today: fast 1×, no wobble");
-  pane(document.getElementById("b"), document.getElementById("tb"), MODES[mode], strength, `${{ fast1: "fast 1×", fast2: "fast 2×", full: "full" }[mode]}, wobble ${strength}`);
+  pane(document.getElementById("b"), document.getElementById("tb"), MODES[mode], strength, `${{ fast1: "fast 1×", fast2: "fast 2×", full: "full" }[mode]}, wobble ${strength}`, true);
 
   for (const b of document.querySelectorAll("[data-mode]")) {
     b.classList.toggle("on", b.dataset.mode === mode);
@@ -133,6 +138,10 @@
       for (const q of panes) Object.assign(q.press.view, view);
     };
   }
+  const farButtons = document.querySelectorAll("[data-far]");
+  const showFar = () => { for (const b of farButtons) b.classList.toggle("on", b.dataset.far === far); };
+  for (const b of farButtons) b.onclick = () => { far = b.dataset.far; url.set("far", far); history.replaceState(null, "", "?" + url); showFar(); };
+  showFar();
   const wob = document.getElementById("wob"), wobv = document.getElementById("wobv");
   wob.value = strength; wobv.textContent = strength.toFixed(2);
   wob.oninput = () => {

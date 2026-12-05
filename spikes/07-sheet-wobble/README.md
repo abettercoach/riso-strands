@@ -15,13 +15,20 @@ paper instead, so type reads when zoomed out and wobbles when zoomed in, with sh
 - `index.html`: today's default (fast, 1× drums, no wobble) beside the chosen mode with the
   wobble. Modes: fast 1×, fast 2× (`quality: "full"`, `maxDensity: 2`: on a 3× phone the print is
   at 2× either way, so this is fast with 2× drums) and full. Zoom 0.4 / 1 / 2.5, pinch, and a
-  strength slider. Run `just dev` and open `/spikes/07-sheet-wobble/`, or serve the repo on the
+  strength slider. "Far out" picks what the screen does once its dots get too small for a pixel
+  (under about 3.9 device pixels): coarser dots (today: the ruling doubles, so a card shows fewer
+  dots than it really has) or fade to tone (the ruling stays true and the screen fades into the
+  flat tone it averages to, as a print seen from across a room; `press.view.far = "fade"` on this
+  branch). Run `just dev` and open `/spikes/07-sheet-wobble/`, or serve the repo on the
   local network for a phone.
 
 ## What it showed
 Mac (Chrome, 400 × 800 at 3×):
 - fast 2× with wobble 1: at zoom 1 the words are crisp where today's are blobby; at 2.5 the
   edges and pattern strokes wave. Wobble 2 waves clearly at 2.5.
+- Fade to tone: dots stay their true size down to about zoom 0.26 (at 2×, 13 lpi), then fade;
+  at 0.15 the cards are clean tone with legible words, where today's are coarse dots and
+  unreadable words.
 - Still to measure: the owner's iPhone 15, fps and the look per mode, and which strength
   matches the default's zoomed-in character.
 

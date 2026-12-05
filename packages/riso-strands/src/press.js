@@ -76,6 +76,8 @@ const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet", "wobble"];
  * @property {number} zoom 1 = actual size (units at the press's dpi).
  * @property {boolean} exact Keep the set ruling and fine texture at any zoom (no coarsening when
  *   zoomed out).
+ * @property {"coarsen" | "fade"} far SPIKE: zoomed out past what a pixel can show, coarsen the
+ *   ruling or fade the screen into flat tone.
  * @typedef {import("./print/source.js").Effect} Effect
  * @typedef {Partial<Record<Effect, number | boolean>>} Effects
  * @typedef {Partial<Record<Effect, number | boolean>> & {rate?: number, registration?: number}} Boil
@@ -159,7 +161,7 @@ export class Press {
     /** Set to a number of seconds to drive time yourself (e.g. when recording). */
     this.time = /** @type {number | null} */ (null);
     /** @type {PressView} */
-    this.view = { show: "print", x: 0, y: 0, zoom: 1, exact: false };
+    this.view = { show: "print", x: 0, y: 0, zoom: 1, exact: false, far: "coarsen" };
     /** @type {number[] | undefined} */
     this.sheet = options.sheet;
     /** @type {number | undefined} */
@@ -465,7 +467,7 @@ export class Press {
     fit(p, this.cache, pd);
     const v = this.view;
     if (!(v.zoom > 0)) throw new Error(`riso: view.zoom must be above 0, got ${v.zoom}`);
-    this.state.view = { at: [v.x * k, v.y * k], zoom: v.zoom, exact: v.exact };
+    this.state.view = { at: [v.x * k, v.y * k], zoom: v.zoom, exact: v.exact, far: v.far };
     this.state.sheet = this.sheet && [this.sheet[0] * k, this.sheet[1] * k];
     const show = this.view.show;
     const fx = this.effectStrengths();

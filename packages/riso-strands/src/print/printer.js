@@ -23,6 +23,9 @@ import { bakeSources, printSource } from "./source.js";
  * @property {number} [cellShown] Set by the printer: the cell on screen, in device pixels.
  * @property {number} [cellPin] Set by the printer: the cell for pinned drawing.
  * @property {number[]} [phasePin] Set by the printer: the screen phase for pinned drawing.
+ * @property {number} [screenShown] Set by the printer: how much of the screen shows (1), or of
+ *   flat tone (0).
+ * @property {number} [screenPin] Set by the printer: the same, for pinned drawing.
  */
 
 /**
@@ -30,6 +33,8 @@ import { bakeSources, printSource } from "./source.js";
  * @property {number[]} at The sheet position at the canvas's top-left, in sheet pixels.
  * @property {number} zoom Device pixels per sheet pixel.
  * @property {boolean} [exact] Don't coarsen rulings or fade fine texture when zoomed out.
+ * @property {"coarsen" | "fade"} [far] SPIKE: when cells get too small to show, coarsen the
+ *   ruling (default) or fade the screen into flat tone at the set ruling.
  */
 
 /**
@@ -113,6 +118,7 @@ export function place(state, config, size) {
   state.drums.forEach((d, i) => {
     d.cellShown = sheet.cells[i];
     d.phase = sheet.phases[i];
+    d.screenShown = sheet.screens[i];
   });
   if (!config.pinned) return;
   const pin = anchor(state, config, size, { at: [0, 0], zoom: 1, exact: true }, size);
@@ -120,6 +126,7 @@ export function place(state, config, size) {
   state.drums.forEach((d, i) => {
     d.cellPin = pin.cells[i];
     d.phasePin = pin.phases[i];
+    d.screenPin = pin.screens[i];
   });
 }
 
@@ -143,10 +150,16 @@ function anchor(state, config, size, view, sheet) {
   const cells = [];
   /** @type {number[][]} */
   const phases = [];
+  /** How much of the screen shows (1), or of flat tone (0). @type {number[]} */
+  const screens = [];
+  const fadeFar = !view.exact && view.far === "fade";
   state.drums.forEach((d, i) => {
     let cell = d.cell;
-    // Coarsen by powers of two, so each step's cells nest in the next.
-    if (!view.exact && cell * z < MIN_CELL) cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * z)));
+    // Coarsen by powers of two, so each step's cells nest in the next. Or (SPIKE) keep the
+    // ruling and fade the screen into the tone it averages to, as a print does seen from afar.
+    if (!view.exact && !fadeFar && cell * z < MIN_CELL)
+      cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * z)));
+    screens.push(fadeFar && config.screens[i] !== "grain" ? smooth(MIN_CELL * 0.55, MIN_CELL * 1.1, cell * z) : 1);
     cells.push(cell * z);
     phases.push(screenPhase(config.screens[i], d.angle, cell, V));
   });
@@ -165,6 +178,7 @@ function anchor(state, config, size, view, sheet) {
   return {
     cells,
     phases,
+    screens,
     at: {
       zoom: z,
       // The canvas corner relative to the sheet's center, clamped near the sheet so it keeps its
