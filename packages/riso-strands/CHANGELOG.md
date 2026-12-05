@@ -13,6 +13,8 @@
 ### Artwork
 
 - Type off the canvas isn't set into the atlas, so a large board's type no longer overflows it.
+- Type takes its pattern and its gradient (they were dropped: patterned or faded type printed
+  solid).
 - Zooming no longer flickers type to gray bars: type not set yet at the new size shows its last
   piece, stretched, until it is. Pieces cover the lines (not the whole text box), sharpness steps by
   half octaves (not whole ones), and zoomed-in crops snap to a grid that stays put within an
