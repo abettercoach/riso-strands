@@ -170,7 +170,20 @@ export function createTypesetter(p, options) {
   actx.fillStyle = "#000";
   actx.fillRect(0, 0, A, A);
   img.setModified(true);
-  const atlas = { map: new Map(), x: 0, y: 0, row: 0, full: false, budget: BUDGET, pending: false };
+  // `fullKey` is the view the atlas last filled up in; filling up again in the same view leaves it
+  // `saturated`: what didn't fit stays as bars until the view changes, instead of starting over
+  // every frame.
+  const atlas = {
+    map: new Map(),
+    x: 0,
+    y: 0,
+    row: 0,
+    full: false,
+    budget: BUDGET,
+    pending: false,
+    fullKey: "",
+    saturated: false,
+  };
 
   /**
    * A piece of the atlas for `key`, drawn by `draw` at `w`×`h` device pixels if it isn't there.
@@ -183,6 +196,7 @@ export function createTypesetter(p, options) {
   function piece(key, w, h, drawFn) {
     const hit = atlas.map.get(key);
     if (hit) return hit;
+    if (atlas.saturated) return null;
     if (atlas.budget <= 0) {
       atlas.pending = true;
       return null;
@@ -221,11 +235,21 @@ export function createTypesetter(p, options) {
     return e;
   }
 
-  /** Before each frame: a new budget; a full atlas starts over. */
-  function frame() {
+  /**
+   * Before each frame: a new budget; a full atlas starts over, once per view (`key`).
+   * @param {string} [key] What the frame shows: the view and the artwork's version.
+   */
+  function frame(key = "") {
     atlas.budget = BUDGET;
     atlas.pending = false;
+    if (key !== atlas.fullKey) atlas.saturated = false;
     if (atlas.full) {
+      if (key && key === atlas.fullKey) {
+        atlas.saturated = true;
+        return;
+      }
+      atlas.fullKey = key;
+      atlas.saturated = false;
       atlas.map.clear();
       atlas.x = atlas.y = atlas.row = 0;
       atlas.full = false;
@@ -252,6 +276,8 @@ export function createTypesetter(p, options) {
     const x0 = cx - hw;
     const y0 = cy - hh;
     const box = [x0, y0, cx + hw, cy + hh];
+    // Off the canvas: nothing to set (a board's type would otherwise all go into the atlas).
+    if (!env.visible(cx, cy, hw, hh, angle)) return;
     const dev = env.devicePx * s; // device px per artwork unit
     const outline = o.outline && o.outline.width > 0 ? o.outline : null;
     const fillParts = outline?.only ? [] : env.inkOf(o);
