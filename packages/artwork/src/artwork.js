@@ -241,7 +241,19 @@ export class Art {
       return;
     }
     const k = press.pxPerUnit() / press.density();
-    this.type.frame();
+    // What the type shows: the artwork and the view (not the drums, which this draw changes).
+    this.type.frame(
+      JSON.stringify([
+        this.version,
+        this.type.version,
+        v.x,
+        v.y,
+        v.zoom,
+        p.width,
+        p.height,
+        press.drumDensity(),
+      ]),
+    );
     const scene = buildScene(this.placed, {
       W: p.width,
       H: p.height,

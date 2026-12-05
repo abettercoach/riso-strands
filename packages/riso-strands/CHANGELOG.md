@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Artwork
+
+- Type off the canvas isn't set into the atlas, so a large board's type no longer overflows it.
+- When the type on screen is more than the atlas holds, it starts over once, then leaves what didn't
+  fit as gray bars until the view changes, instead of starting over every frame and never settling.
+
 ## 0.2.0-beta.1 (2026-12-05)
 
 ### The display, quality, and zoomed out (ADR-0013)
