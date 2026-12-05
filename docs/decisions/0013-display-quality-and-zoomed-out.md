@@ -78,10 +78,21 @@ the screen's dots stay on their grid. It's in millimeters, not a share of the do
 wander comes from the master's resolution and the ink's spread into the paper, the same at any
 ruling. Strength 1 is about 0.13 mm; `edges: 0` turns off both the raggedness and the wander.
 
-How much of it shows follows the zoom, as the owner chose by eye on the spike: none at zoom 0.4
-and below, rising evenly per doubling to full at zoom 2 and above (about 0.3 of full at zoom 1).
-Full is strength 0.5 (about 0.065 mm). This belongs to the display: with `zoomedOut: "fade"` and
-`"coarsen"` the wander follows the curve; with `"exact"` it prints at full strength at any zoom.
+How much of it shows follows how big the paper looks, as the owner chose by eye on the spike:
+none at zoom 0.4 and below, rising evenly per doubling to full at zoom 2 and above (about 0.3 of
+full at zoom 1). Full is strength 0.5 (about 0.065 mm).
+
+- **The curve lives in the library, in the display.** Apps only set `press.view.zoom`; they never
+  change `press.effects` as they zoom. The press says how much the ink wanders; the display decides
+  how much of it this screen shows, like fade to tone.
+- **It's keyed to the paper's size on screen,** canvas pixels per millimeter of paper (`inch / 25.4
+  × zoom`), not to the zoom number: none below about 1.5 px/mm, full above about 7.6 px/mm. At the
+  default 96 per inch these are the owner's zoom 0.4 and 2; with another `inch` the look stays the
+  same at the same size on screen.
+- **`zoomedOut: "fade"` and `"coarsen"` apply it; `"exact"` turns it off** (full strength at any
+  zoom).
+- **Fixed for now.** The two endpoints can become display settings later (for example
+  `display.wobbleFrom` / `wobbleTo`, names to decide then) without breaking anything.
 
 ### Canvas pixels per inch
 `dpi` (canvas pixels per inch of paper at zoom 1, default 96) becomes `display.inch`, so "dpi"
