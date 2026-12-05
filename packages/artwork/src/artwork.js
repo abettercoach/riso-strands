@@ -4,7 +4,7 @@
 import { boundsOf, hitTest, inside, placementFrame } from "./hit.js";
 import { createRenderer } from "./render.js";
 import { buildScene } from "./scene.js";
-import { parse } from "./schema.js";
+import { PARSED, parse } from "./schema.js";
 import { createTypesetter } from "./text.js";
 
 /**
@@ -18,6 +18,25 @@ import { createTypesetter } from "./text.js";
  *   canvas (ADR-0009). Default false.
  * @property {boolean} [frame] Print the root frame's border and clip. Default true.
  */
+
+/**
+ * @typedef {object} ParseOptions
+ * @property {Partial<typeof import("./schema.js").LIMITS>} [limits] Limits for artwork that isn't
+ *   parsed yet (default: `LIMITS`, for untrusted artwork). Parse it yourself to skip this.
+ */
+
+/**
+ * Artwork ready to draw: as it is if it came out of parse(), else parsed now (throws if it doesn't).
+ * @param {any} artwork
+ * @param {ParseOptions} options
+ */
+function ready(artwork, options) {
+  if (artwork && typeof artwork === "object" && PARSED.has(artwork)) return artwork;
+  const r = parse(artwork, { limits: options.limits });
+  if (!r.artwork)
+    throw new Error(`riso.artwork: ${r.errors.map((e) => `${e.path}: ${e.message}`).join("; ")}`);
+  return r.artwork;
+}
 
 /**
  * Artwork placed on the press: moves cheaply, prints in drawing order.
@@ -50,9 +69,14 @@ export class Placed {
     this.art.changed();
   }
 
-  /** Replaces its artwork (after an edit). @param {any} artwork */
-  set(artwork) {
-    this.artwork = artwork;
+  /**
+   * Replaces its artwork (after an edit). Like place(): parsed artwork as it is, anything else
+   * parsed now (throws if it doesn't).
+   * @param {any} artwork
+   * @param {ParseOptions} [options]
+   */
+  set(artwork, options = {}) {
+    this.artwork = ready(artwork, options);
     this.art.changed();
   }
 
@@ -157,21 +181,14 @@ export class Art {
   }
 
   /**
-   * Places artwork (parsed, or anything `parse()` accepts) on the press. Throws if it doesn't
-   * parse; parse untrusted artwork yourself with `{ untrusted: true }` first.
+   * Places artwork on the press: as it is if it came out of `parse()`, else parsed now with
+   * `options.limits` (default `LIMITS`); throws if it doesn't parse. Parse untrusted artwork
+   * yourself with `{ untrusted: true }` first.
    * @param {any} artwork
-   * @param {PlaceOptions} [options]
+   * @param {PlaceOptions & ParseOptions} [options]
    */
   place(artwork, options = {}) {
-    let a = artwork;
-    if (!(a && a.schema === "riso-artwork" && Array.isArray(a.items) && a.__parsed)) {
-      const r = parse(artwork);
-      if (!r.artwork)
-        throw new Error(`riso.artwork: ${r.errors.map((e) => `${e.path}: ${e.message}`).join("; ")}`);
-      a = r.artwork;
-      Object.defineProperty(a, "__parsed", { value: true });
-    }
-    const pl = new Placed(this, a, options);
+    const pl = new Placed(this, ready(artwork, options), options);
     this.placed.push(pl);
     this.changed();
     return pl;

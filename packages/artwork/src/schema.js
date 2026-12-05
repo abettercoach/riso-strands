@@ -195,8 +195,12 @@ export function parse(input, options = {}) {
     }
     out.items = list(ctx, "items", src.items, 1);
   }
+  if (!errors.length) PARSED.add(out);
   return { artwork: errors.length ? null : out, errors, warnings };
 }
+
+/** Artwork that came out of parse(): place() and set() take it as it is. */
+export const PARSED = new WeakSet();
 
 /**
  * @param {any} ctx
