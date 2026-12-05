@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Artwork
+
+- `placed.set()` parses like `art.place()`: artwork from `parse()` as it is, anything else parsed
+  (it used to take anything unchecked). Both take `{ limits }` in their options, for boards bigger
+  than untrusted artwork may be (#85).
+
 ## 0.2.0-beta.2 (2026-12-05)
 
 ### Drawing straight into a drum

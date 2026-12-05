@@ -210,3 +210,29 @@ test("the minified builds draw the same (the shader callback survives minifying)
   const min = await sketch(page, body, { min: true });
   expect(min).toEqual(full);
 });
+
+test("place() and set() parse the same way: parsed artwork as it is, else with the limits given", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     const big = doc(Array.from({ length: 600 }, (_, i) => ({ type: "rect", x: i % 30, y: Math.floor(i / 30), w: 1, h: 1, inks: { 0: 1 } })));
+     const err = (f) => { try { f(); return ""; } catch (e) { return e.message; } };
+     const tooMany = err(() => art.place(big));
+     const pl = art.place(big, { limits: { objects: 1000 } });
+     const setTooMany = err(() => pl.set(big));
+     const setLimits = err(() => pl.set(big, { limits: { objects: 1000 } }));
+     const parsed = riso.artwork.parse(big, { limits: { objects: 1000 } }).artwork;
+     const setParsed = err(() => pl.set(parsed));
+     const placeParsed = err(() => art.place(parsed));
+     const setBad = err(() => pl.set(doc([{ type: "rect", x: "no" }])));
+     return { tooMany, setTooMany, setLimits, setParsed, placeParsed, setBad };`,
+  );
+  expect(r.tooMany).toContain("more than 512 objects");
+  expect(r.setTooMany).toContain("more than 512 objects");
+  expect(r.setLimits).toBe("");
+  expect(r.setParsed).toBe("");
+  expect(r.placeParsed).toBe("");
+  expect(r.setBad).toContain("riso.artwork");
+});

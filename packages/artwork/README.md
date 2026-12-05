@@ -30,7 +30,9 @@ and the press's public API (ADR-0011).
   unknown fields and is held to limits (`riso.artwork.LIMITS`).
 - `riso.artwork.fromPrototype(card, { swatches })`: converts the canvas prototype's cards.
 - `art.place(artwork, { x, y, scale, rotate, pinned, frame })` → `placed`; `placed.move({...})`,
-  `placed.set(artwork)`, `placed.remove()`; `art.order([...])`.
+  `placed.set(artwork)`, `placed.remove()`; `art.order([...])`. Both `place()` and `set()` take
+  artwork from `parse()` as it is and parse anything else with the limits for untrusted artwork
+  (`LIMITS`), or `{ limits }` given in their options; a board you trust can be bigger.
 - `art.draw()` draws into the drums (replacing them); `await art.ready()` waits for fonts and type.
 - `art.hit(placed, x, y)` → `{ object, path, groups }`; `art.bounds(placed, path)`;
   `art.placedAt(x, y)`; `art.layoutText(textObject)` → lines with positions and widths.
