@@ -261,7 +261,7 @@ test("view.show displays one drum's master as black on white", async ({ page }) 
   expect(r[1]).toEqual([255, 255, 255]);
 });
 
-test("fast quality: the print at 2× at most, drums at 1×; full: both at the canvas's density", async ({
+test("quality presets set the print's and the separations' density; either can be set directly", async ({
   page,
 }) => {
   const r = await sketch(
@@ -270,27 +270,73 @@ test("fast quality: the print at 2× at most, drums at 1×; full: both at the ca
      const press = riso.createPress(p, { inks: ["blue"], screens: "solid", effects: false });
      press.drum(0).offset = [0, 0];
      const shape = () => { p.noStroke(); p.fill(255); p.rect(-64, -32, 64, 64); };
-     press.drum(0).draw(shape);
-     press.print();
-     const fast = { drum: press.drum(0).framebuffer.density, print: press.cache.density, ink: p.get(20, 32)[0], paper: p.get(100, 32)[0] };
-     press.quality = "full";
-     press.drum(0).draw(shape);
-     const full = press.drum(0).framebuffer.density;
+     const at = (display) => {
+       Object.assign(press.display, { pixelDensity: undefined, masterDensity: undefined }, display);
+       press.drum(0).draw(shape);
+       press.print();
+       return [press.cache.density, press.drum(0).framebuffer.density];
+     };
+     const out = {
+       normal: at({ quality: "normal" }),
+       full: at({ quality: "full" }),
+       fast: at({ quality: "fast" }),
+       fastest: at({ quality: "fastest" }),
+       pixel: at({ quality: "normal", pixelDensity: 1.5 }),
+       light3: at({ quality: "full", masterDensity: "light" }),
+       ink: p.get(20, 32)[0], paper: p.get(100, 32)[0],
+     };
      p.resizeCanvas(64, 32);
      press.print();
-     const resized = [press.drum(0).framebuffer.width, press.drum(0).framebuffer.density];
-     press.quality = "best";
-     let error = "";
-     try { press.print(); } catch (e) { error = e.message; }
-     return { fast, full, canvas: p.pixelDensity(), resized, error };`,
+     out.resized = [press.drum(0).framebuffer.width, press.drum(0).framebuffer.density];
+     press.display.quality = "best";
+     try { press.print(); } catch (e) { out.error = e.message; }
+     return out;`,
   );
-  expect(r.fast.drum).toBe(1);
-  expect(r.fast.print).toBe(2);
-  expect(r.fast.ink).toBeLessThan(r.fast.paper - 50);
-  expect(r.full).toBe(3);
-  expect(r.canvas).toBe(3);
-  expect(r.resized).toEqual([64, 3]);
-  expect(r.error).toContain('"fast" or "full"');
+  expect(r.normal).toEqual([2, 2]);
+  expect(r.full).toEqual([3, 3]);
+  expect(r.fast).toEqual([2, 1]);
+  expect(r.fastest).toEqual([1, 1]);
+  expect(r.pixel).toEqual([1.5, 1.5]);
+  expect(r.light3).toEqual([3, 2]);
+  expect(r.ink).toBeLessThan(r.paper - 50);
+  expect(r.resized).toEqual([64, 2]);
+  expect(r.error).toContain('"full", "normal", "fast" or "fastest"');
+});
+
+test("a press on the new names never warns, printing, panning and zooming", async ({ page }) => {
+  const warnings = [];
+  page.on("console", (m) => {
+    if (m.type() === "warning") warnings.push(m.text());
+  });
+  await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["blue", "yellow"], screens: ["dot", "grain"], effects: { mottle: true } });
+     press.drum(0).draw(() => { p.fill(255); p.rect(-30, -20, 60, 40); });
+     const s = press.swatch({ yellow: 0.5 }, { pinned: true });
+     s.draw(() => p.rect(0, 0, 20, 20));
+     for (const zoom of [0.2, 1, 3]) { press.view.zoom = zoom; press.view.x = 5; press.print(); }
+     press.display.show = 0; press.print();
+     return 0;`,
+  );
+  expect(warnings).toEqual([]);
+});
+
+test("the old options still work, as the display's, and say where they went", async ({ page }) => {
+  const warnings = [];
+  page.on("console", (m) => {
+    if (m.type() === "warning") warnings.push(m.text());
+  });
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["blue"], quality: "full", dpi: 120, antialias: 2,
+       view: { zoom: 2 }, display: { zoomedOut: "coarsen" } });
+     return { quality: press.display.quality, ppi: press.display.ppi, antialias: press.display.antialias,
+       zoom: press.view.zoom, zoomedOut: press.display.zoomedOut, old: press.quality };`,
+  );
+  expect(r).toEqual({ quality: "full", ppi: 120, antialias: 2, zoom: 2, zoomedOut: "coarsen", old: "full" });
+  for (const name of ["quality", "dpi", "antialias"]) {
+    expect(warnings.filter((w) => w.includes(`riso: ${name} is deprecated`))).toHaveLength(1);
+  }
 });
 
 test("helpful errors", async ({ page }) => {

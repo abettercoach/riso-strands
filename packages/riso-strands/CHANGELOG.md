@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### The display, quality, and zoomed out (ADR-0013)
+
+- `press.display` holds how this screen renders the print; `press.view` is now only where you're
+  looking (`x`, `y`, `zoom`). Both can start in `createPress(p, { view, display })`.
+- `display.quality`: `"full"`, `"normal"` (the new default), `"fast"` (unchanged: separations at
+  1×) or `"fastest"`. It sets `display.pixelDensity` (the print: `"device"` or a number) and
+  `display.masterDensity` (the separations: `"dense"`, `"light"`, `"lightest"`) unless they're set.
+- **The default now draws the separations at 2×** (was 1×): small type stays readable. Set
+  `display.quality = "fast"` for the old look and cost.
+- `display.zoomedOut`: `"fade"` (the new default) keeps the ruling true and fades the screen into
+  its tone when its cells get too small for the screen; `"coarsen"` is the old behavior; `"exact"`
+  is the old `view.exact`.
+- `edges` now also makes edges wander on the paper (about 0.065 mm at full strength): none at zoom
+  0.4, all of it from zoom 2 (by how big the paper looks, so it follows `display.ppi` too).
+- Renamed, working through the beta with a warning once: `quality` → `display.quality`, `dpi` →
+  `display.ppi`, `antialias` → `display.antialias`, `maxDensity` → `display.pixelDensity`,
+  `view.exact` → `display.zoomedOut = "exact"`, `view.show` → `display.show`.
+
 ## 0.2.0-beta.0 (2026-12-01)
 
 ### The view and the sheet (ADR-0009, #46)

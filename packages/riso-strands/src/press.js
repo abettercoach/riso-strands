@@ -61,19 +61,89 @@ const BOIL_DEFAULTS = {
 };
 const REGISTRATION_MM = 0.15;
 // Noise fields that move with boil; tooth and paper texture share the sheet.
-const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
+// "wobble" is the edges' wander on the paper (ADR-0013): it moves with the edges' boil.
+const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet", "wobble"];
+
+/** Quality presets: [pixelDensity, masterDensity] (ADR-0013). */
+const QUALITY = /** @type {Record<string, ["device" | number, "dense" | "light" | "lightest"]>} */ ({
+  full: ["device", "dense"],
+  normal: [2, "dense"],
+  fast: [2, "light"],
+  fastest: [1, "lightest"],
+});
+const ZOOMED_OUT = ["fade", "coarsen", "exact"];
+
+/** Old names and where they went (ADR-0013); each warns once. */
+const RENAMED = {
+  dpi: "display.ppi",
+  antialias: "display.antialias",
+  quality: "display.quality",
+  maxDensity: "display.pixelDensity",
+  "view.exact": 'display.zoomedOut = "exact"',
+  "view.show": "display.show",
+};
+const warned = new Set();
+/** @param {keyof typeof RENAMED} name */
+function deprecated(name) {
+  if (warned.has(name)) return;
+  warned.add(name);
+  console.warn(`riso: ${name} is deprecated; use ${RENAMED[name]} (removed at 1.0).`);
+}
+
+/**
+ * The view: x, y and zoom, plus the old exact and show, forwarding to the display.
+ * @param {PressDisplay} display
+ * @param {Partial<PressView>} [start]
+ * @returns {PressView}
+ */
+function makeView(display, start = {}) {
+  const view = { x: 0, y: 0, zoom: 1 };
+  Object.defineProperties(view, {
+    exact: {
+      get: () => display.zoomedOut === "exact",
+      set: (v) => {
+        deprecated("view.exact");
+        display.zoomedOut = v ? "exact" : "fade";
+      },
+    },
+    show: {
+      get: () => display.show,
+      set: (v) => {
+        deprecated("view.show");
+        display.show = v;
+      },
+    },
+  });
+  return Object.assign(view, start);
+}
 
 /**
  * @typedef {import("./color/data.js").InkName | import("./color/types.js").Ink} InkSpec
  * @typedef {(typeof SCREENS)[number]} ScreenType
  * @typedef {"print" | number | string} ViewShow
- * @typedef {object} PressView What the canvas shows (ADR-0009).
- * @property {ViewShow} show The print, or one drum's master.
+ * @typedef {object} PressView Where you're looking (ADR-0009, ADR-0013).
  * @property {number} x The sheet position at the canvas's left edge, in the press's units.
  * @property {number} y ... and at its top edge.
- * @property {number} zoom 1 = actual size (units at the press's dpi).
- * @property {boolean} exact Keep the set ruling and fine texture at any zoom (no coarsening when
- *   zoomed out).
+ * @property {number} zoom 1 = actual size (`display.ppi` canvas pixels per inch of paper).
+ * @property {boolean} [exact] Deprecated: `display.zoomedOut = "exact"`.
+ * @property {ViewShow} [show] Deprecated: `display.show`.
+ * @typedef {"full" | "normal" | "fast" | "fastest"} Quality
+ * @typedef {object} PressDisplay How this screen renders the print (ADR-0013).
+ * @property {Quality} quality Between look and speed: sets `pixelDensity` and `masterDensity`
+ *   unless they're set. "full": the device's density, separations as dense; "normal" (default):
+ *   2 (or the device's, if lower), as dense; "fast": 2, separations one step lighter; "fastest":
+ *   1 for both.
+ * @property {"device" | number} [pixelDensity] Device pixels per canvas pixel for the print: the
+ *   dots, inks and texture. Never above the device's.
+ * @property {"dense" | "light" | "lightest"} [masterDensity] How sharply the separations (the
+ *   shapes and type in the drums) are drawn: as dense as the print, one step lighter, or 1.
+ * @property {"fade" | "coarsen" | "exact"} zoomedOut Detail too small for the screen: "fade"
+ *   (default) fades the screen into its tone and the fine texture away; "coarsen" doubles the
+ *   ruling so dots stay visible; "exact" keeps the true ruling and texture at any zoom.
+ * @property {number} ppi Canvas pixels per inch of paper at zoom 1. Default 96, the web's inch
+ *   (not the screen's physical ppi).
+ * @property {number} antialias MSAA samples for shapes drawn into the drums. Default 4.
+ * @property {ViewShow} show The print (default), or one drum's master, by index or ink name.
  * @typedef {import("./print/source.js").Effect} Effect
  * @typedef {Partial<Record<Effect, number | boolean>>} Effects
  * @typedef {Partial<Record<Effect, number | boolean>> & {rate?: number, registration?: number}} Boil
@@ -86,18 +156,19 @@ const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
  * @property {ScreenType | ScreenType[]} [screens] Per drum, or one for all: "dot" (default),
  *   "square", "elliptical", "line", "grain", "bayer" or "solid".
  * @property {"mm" | "in" | "px"} [units] For offsets. Default "mm".
- * @property {number} [dpi] Canvas pixels (CSS) per inch. Default 96.
  * @property {number} [lpi] Default screen ruling. Default 13, Riso Room's on-screen size.
- * @property {number} [antialias] MSAA samples for shapes drawn into the drums. Default 4.
- * @property {"fast" | "full"} [quality] "fast" (default) prints at no more than 2× pixel density
- *   and draws shapes into the drums at no more than 1×; "full" uses the canvas's density for both.
+ * @property {Partial<PressView>} [view] Where to start looking: x, y, zoom.
+ * @property {Partial<PressDisplay>} [display] How this screen renders the print.
+ * @property {number} [dpi] Deprecated: `display.ppi`.
+ * @property {number} [antialias] Deprecated: `display.antialias`.
+ * @property {"fast" | "full" | Quality} [quality] Deprecated: `display.quality`.
  * @property {boolean | Effects} [effects] Texture effects: all but mottle (default), none, or strengths by
  *   name, with `false` leaving an effect out of the shader.
  * @property {number} [seed] The random seed for the print texture. Default random.
  * @property {number[]} [sheet] [width, height] in the press's units: misregistration turns about its
  *   center. Default: the canvas at zoom 1.
- * @property {number} [maxDensity] Caps the pixel density of the print and the drums, below what
- *   `quality` picks, for devices short on GPU memory.
+ * @property {number} [maxDensity] Deprecated: `display.pixelDensity`. Caps the print's and the
+ *   drums' pixel density.
  */
 
 /**
@@ -149,18 +220,29 @@ export class Press {
 
     this.p = p;
     this.units = units;
-    this.dpi = options.dpi ?? 96;
     /** @type {ScreenType[]} */
     this.screens = screens;
     this.paper = options.paper ?? "natural";
     this.order = options.inks.map((_, i) => i);
     /** Set to a number of seconds to drive time yourself (e.g. when recording). */
     this.time = /** @type {number | null} */ (null);
+    for (const k of /** @type {const} */ (["dpi", "antialias", "quality", "maxDensity"])) {
+      if (options[k] !== undefined) deprecated(k);
+    }
+    /** @type {PressDisplay} */
+    this.display = {
+      quality: /** @type {Quality} */ (options.quality ?? "normal"),
+      zoomedOut: "fade",
+      ppi: options.dpi ?? 96,
+      antialias: options.antialias ?? 4,
+      show: "print",
+      ...options.display,
+    };
     /** @type {PressView} */
-    this.view = { show: "print", x: 0, y: 0, zoom: 1, exact: false };
+    this.view = makeView(this.display, options.view);
     /** @type {number[] | undefined} */
     this.sheet = options.sheet;
-    /** @type {number | undefined} */
+    /** Deprecated: a cap on the print's and the drums' pixel density (`display.pixelDensity`). @type {number | undefined} */
     this.maxDensity = options.maxDensity;
     /** Set once anything is drawn pinned; the print shader then reads the pinned mark. */
     this.pinnedUsed = false;
@@ -180,18 +262,9 @@ export class Press {
      * @type {Boil}
      */
     this.boil = {};
-    /**
-     * "fast" prints at no more than 2× pixel density (scaled up to the canvas) and draws shapes into
-     * the drums at no more than 1×; "full" uses the canvas's density for both. Measured on an
-     * iPhone 15, 3× doesn't hold 60 fps, nor do 2× drums when shapes change every frame.
-     * @type {"fast" | "full"}
-     */
-    this.quality = options.quality ?? "fast";
     /** The random seed for the print texture. Set it for repeatable prints. */
     this.seed = options.seed ?? Math.floor(Math.random() * 1000);
 
-    /** MSAA samples for the sheets that shapes are drawn into. */
-    this.antialias = options.antialias ?? 4;
     this.composer = createComposer(this);
 
     const mmToUnits = { mm: 1, in: 1 / 25.4, px: 96 / 25.4 }[units];
@@ -281,7 +354,8 @@ export class Press {
   pxPerUnit() {
     const pd = this.density();
     if (this.units === "px") return pd;
-    return (this.units === "mm" ? this.dpi / 25.4 : this.dpi) * pd;
+    const ppi = this.display.ppi;
+    return (this.units === "mm" ? ppi / 25.4 : ppi) * pd;
   }
 
   /** The press's clock, in seconds. */
@@ -350,7 +424,7 @@ export class Press {
     st.bakeShift = [rand(seed, 98, 0) * 500, rand(seed, 98, 1) * 500];
 
     FIELDS.forEach((f, k) => {
-      const a = f === "sheet" ? sheet : amount(/** @type {Effect} */ (f));
+      const a = f === "sheet" ? sheet : amount(/** @type {Effect} */ (f === "wobble" ? "edges" : f));
       // Each pull moves the field around its base position: by up to 2 noise units at amount 1
       // (an unrelated pattern), less for a gentler change.
       const s = boils ? 4 * a : 0;
@@ -372,21 +446,67 @@ export class Press {
     return { jitter, boiling };
   }
 
-  /** The pixel density the drums and the print are drawn at; the print is then scaled to the canvas. */
+  /** The quality preset's pixel density and master density (ADR-0013). */
+  preset() {
+    const q = QUALITY[this.display.quality];
+    if (!q) {
+      throw new Error(
+        `riso: display.quality is "full", "normal", "fast" or "fastest", got "${this.display.quality}"`,
+      );
+    }
+    return q;
+  }
+
+  /** The pixel density the print is drawn at (the display's `pixelDensity`); it's then scaled to the canvas. */
   density() {
-    const pd = Math.min(this.p.pixelDensity(), this.maxDensity ?? Infinity);
-    if (this.quality === "full") return pd;
-    if (this.quality !== "fast") throw new Error(`riso: quality is "fast" or "full", got "${this.quality}"`);
-    return Math.min(pd, 2);
+    const device = this.p.pixelDensity();
+    const want = this.display.pixelDensity ?? this.preset()[0];
+    const d = want === "device" ? device : Math.min(device, want);
+    if (!(d > 0)) throw new Error(`riso: display.pixelDensity is "device" or a number above 0, got ${want}`);
+    return Math.min(d, this.maxDensity ?? Infinity);
   }
 
   /**
-   * The pixel density of the drums and the sheets shapes are drawn into. "fast" keeps them at 1×
-   * at most: the print samples them smoothly and draws the dots and texture at its own density,
-   * and a quarter of the pixels is what holds a 3× phone at 60 fps when shapes change every frame.
+   * The pixel density the separations (the drums, and the sheets shapes are drawn into) are drawn
+   * at: the display's `masterDensity`, relative to the print's. The print samples them smoothly.
    */
   drumDensity() {
-    return this.quality === "full" ? this.density() : Math.min(this.density(), 1);
+    const d = this.density();
+    const m = this.display.masterDensity ?? this.preset()[1];
+    if (m === "dense") return d;
+    if (m === "light") return Math.max(1, d - 1);
+    if (m === "lightest") return Math.min(d, 1);
+    throw new Error(`riso: display.masterDensity is "dense", "light" or "lightest", got "${m}"`);
+  }
+
+  /** Deprecated: `display.quality`. */
+  get quality() {
+    deprecated("quality");
+    return this.display.quality;
+  }
+  set quality(v) {
+    deprecated("quality");
+    this.display.quality = v;
+  }
+
+  /** Deprecated: `display.ppi`. */
+  get dpi() {
+    deprecated("dpi");
+    return this.display.ppi;
+  }
+  set dpi(v) {
+    deprecated("dpi");
+    this.display.ppi = v;
+  }
+
+  /** Deprecated: `display.antialias`. */
+  get antialias() {
+    deprecated("antialias");
+    return this.display.antialias;
+  }
+  set antialias(v) {
+    deprecated("antialias");
+    this.display.antialias = v;
   }
 
   /** Recomputes the overlap colors when inks, density, order or paper change. */
@@ -463,13 +583,22 @@ export class Press {
     fit(p, this.cache, pd);
     const v = this.view;
     if (!(v.zoom > 0)) throw new Error(`riso: view.zoom must be above 0, got ${v.zoom}`);
-    this.state.view = { at: [v.x * k, v.y * k], zoom: v.zoom, exact: v.exact };
+    const zoomedOut = this.display.zoomedOut;
+    if (!ZOOMED_OUT.includes(zoomedOut)) {
+      throw new Error(`riso: display.zoomedOut is "fade", "coarsen" or "exact", got "${zoomedOut}"`);
+    }
+    this.state.view = {
+      at: [v.x * k, v.y * k],
+      zoom: v.zoom,
+      zoomedOut,
+      pxPerMm: (this.display.ppi / 25.4) * v.zoom,
+    };
     this.state.sheet = this.sheet && [this.sheet[0] * k, this.sheet[1] * k];
-    const show = this.view.show;
+    const show = this.display.show;
     const fx = this.effectStrengths();
     // The master view shows the stencil, so no ink or paper texture.
     this.state.fx = Object.fromEntries(EFFECTS.map((e) => [e, show === "print" ? fx[e] || 0 : 0]));
-    this.state.tu = (this.dpi * pd) / 120;
+    this.state.tu = (this.display.ppi * pd) / 120;
     const { jitter, boiling } = this.updatePull(fx);
     this.ensurePrinter(fx, boiling);
     for (const d of this.drums) d.updateUniforms(k, pd, jitter[d.index]);
@@ -701,7 +830,7 @@ export class Drum {
     u.offset = [(this.offset[0] + jitter[0]) * k, (this.offset[1] + jitter[1]) * k];
     u.rotation = this.rotation * rad;
     u.angle = this.screen.angle * rad;
-    u.cell = (this.press.dpi * pd) / this.screen.lpi;
+    u.cell = (this.press.display.ppi * pd) / this.screen.lpi;
     u.visible = this.visible ? 1 : 0;
     u.invert = this.invert ? 1 : 0;
   }

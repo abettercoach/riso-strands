@@ -1,5 +1,6 @@
 // The press's view (ADR-0009): panning moves the print and its texture together, far from the
-// origin as near it; zoomed out, rulings coarsen unless exact; maxDensity caps the density.
+// origin as near it; zoomed out, the display fades, coarsens or keeps detail (ADR-0013); the
+// edges' wander follows how big the paper looks; maxDensity caps the density.
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -116,24 +117,89 @@ test("far from the origin, panning still lines up and the print keeps its tones"
   expect(Math.abs(mean(r.far) - mean(r.near))).toBeLessThan(1);
 });
 
-test("zoomed out, rulings coarsen to about 3.5 device pixels; exact keeps them", async ({ page }) => {
+test("zoomed out: fade keeps the ruling and fades the screen to tone; coarsen doubles it; exact keeps both", async ({
+  page,
+}) => {
   const r = await sketch(
     page,
     `const press = riso.createPress(p, { inks: ["blue"], effects: false });
      press.drum(0).draw(() => { p.fill(128); p.rect(-64, -32, 128, 64); });
      press.print();
-     const at1 = press.state.drums[0].cellShown;
+     const at1 = [press.state.drums[0].cellShown, press.state.drums[0].screenShown];
      press.view.zoom = 0.1;
      press.print();
-     const coarse = press.state.drums[0].cellShown;
-     press.view.exact = true;
+     const fade = [press.state.drums[0].cellShown, press.state.drums[0].screenShown];
+     // Faded to tone, the print is flat: every pixel alike.
+     const shades = new Set();
+     p.loadPixels();
+     for (let i = 0; i < p.pixels.length; i += 4) shades.add(p.pixels[i]);
+     press.display.zoomedOut = "coarsen";
      press.print();
-     return { at1, coarse, exact: press.state.drums[0].cellShown };`,
+     const coarsen = [press.state.drums[0].cellShown, press.state.drums[0].screenShown];
+     press.display.zoomedOut = "exact";
+     press.print();
+     const exact = [press.state.drums[0].cellShown, press.state.drums[0].screenShown];
+     return { at1, fade, shades: shades.size, coarsen, exact };`,
   );
-  expect(r.at1).toBeCloseTo(96 / 13, 5);
-  expect(r.coarse).toBeGreaterThanOrEqual(3.5);
-  expect(r.coarse).toBeLessThan(7);
-  expect(r.exact).toBeCloseTo((96 / 13) * 0.1, 5);
+  expect(r.at1[0]).toBeCloseTo(96 / 13, 5);
+  expect(r.at1[1]).toBe(1);
+  expect(r.fade[0]).toBeCloseTo((96 / 13) * 0.1, 5);
+  expect(r.fade[1]).toBe(0);
+  expect(r.shades).toBeLessThanOrEqual(3);
+  expect(r.coarsen[0]).toBeGreaterThanOrEqual(3.5);
+  expect(r.coarsen[0]).toBeLessThan(7);
+  expect(r.coarsen[1]).toBe(1);
+  expect(r.exact[0]).toBeCloseTo((96 / 13) * 0.1, 5);
+  expect(r.exact[1]).toBe(1);
+});
+
+test("view.exact still works, as display.zoomedOut, and warns once", async ({ page }) => {
+  const warnings = [];
+  page.on("console", (m) => {
+    if (m.type() === "warning") warnings.push(m.text());
+  });
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["blue"], effects: false });
+     press.view.exact = true;
+     const a = press.display.zoomedOut;
+     press.view.exact = true;
+     return { a, exact: press.view.exact };`,
+  );
+  expect(r.a).toBe("exact");
+  expect(r.exact).toBe(true);
+  expect(warnings.filter((w) => w.includes("view.exact"))).toHaveLength(1);
+});
+
+test("the edges' wander follows how big the paper looks: none at zoom 0.4, all at 2, all when exact", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["blue"], effects: { edges: 1 } });
+     press.drum(0).draw(() => { p.fill(255); p.rect(-30, -20, 60, 40); });
+     const at = (zoom) => { press.view.zoom = zoom; press.print(); return press.state.at.fx.wobble; };
+     const out = { far: at(0.3), z04: at(0.4), z1: at(1), z2: at(2), z4: at(4) };
+     press.display.zoomedOut = "exact";
+     out.exact = at(0.3);
+     press.display.zoomedOut = "fade";
+     // The same size on screen at twice the canvas pixels per inch: the same wander.
+     press.display.ppi = 192;
+     out.ppi = at(0.5);
+     press.effects.edges = false;
+     press.print();
+     out.off = press.state.fx.edges;
+     return out;`,
+  );
+  expect(r.far).toBe(0);
+  expect(r.z04).toBeCloseTo(0, 5);
+  // ln(2.5) / ln(5) of full (0.5) at zoom 1.
+  expect(r.z1).toBeCloseTo((0.5 * Math.log(2.5)) / Math.log(5), 5);
+  expect(r.z2).toBeCloseTo(0.5, 5);
+  expect(r.z4).toBeCloseTo(0.5, 5);
+  expect(r.exact).toBeCloseTo(0.5, 5);
+  expect(r.ppi).toBeCloseTo(r.z1, 5);
+  expect(r.off).toBe(0);
 });
 
 test("zoom scales the drawing about the view's top-left", async ({ page }) => {

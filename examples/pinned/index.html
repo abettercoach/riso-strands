@@ -44,7 +44,7 @@
       const cnv = p.createCanvas(W, H, p.WEBGL);
       cnv.parent(document.querySelector("main"));
       cnv.elt.style.display = "block";
-      press = riso.createPress(p, { inks: ["black"], units: "px", seed: 4, quality: url.get("quality") ?? "fast" });
+      press = riso.createPress(p, { inks: ["black"], units: "px", seed: 4, display: { quality: url.get("quality") ?? "normal" } });
       press.view.zoom = Number(url.get("zoom") ?? 1);
       press.view.x = Number(url.get("x") ?? 0);
       press.view.y = Number(url.get("y") ?? 0);
