@@ -256,7 +256,8 @@ function objectShader() {
     pat = cutPattern(fs, wp - sc, s0, s1, sh, d, grow, px);
     m = m * p.mix(s0.z, s0.y, pat);
   }
-  p.finalColor.set(p.vec4(amount * ramp, pin, amount * ramp, m));
+  // Red: coverage. Green over blue: the pinned mark (blue 0, so the mark is green alone).
+  p.finalColor.set(p.vec4(amount * ramp, pin, 0.0, m));
   p.finalColor.end();
 
   // Cut patterns, in the shape's own frame (they turn with it), wobbling a little as if cut by

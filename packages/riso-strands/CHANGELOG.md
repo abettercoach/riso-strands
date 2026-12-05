@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Drawing straight into a drum
+
+- The pinned mark is now green above blue (was green alone). Gray drawn straight into
+  `drum.framebuffer` (red = green = blue), as a shader writing coverage into every channel does,
+  prints on the sheet instead of being read as pinned, which froze its screen and texture to the
+  canvas. To draw pinned directly, write green 1 and blue 0. The press's and the artwork package's
+  own drawing is unchanged.
+
 ### Artwork
 
 - Type off the canvas isn't set into the atlas, so a large board's type no longer overflows it.

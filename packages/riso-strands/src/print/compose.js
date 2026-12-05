@@ -21,9 +21,10 @@
 // depends only on how many writes a drum takes and which of them erode: a handful of shaders
 // however swatches are combined (#47).
 //
-// The drum's red channel is its coverage. Its green channel marks pinned drawing (ADR-0009): each
-// write sets it to 1 (pinned) or 0 (on the sheet) under its mask, so the mark follows whatever was
-// drawn last at a pixel, and the print anchors that pixel's screen and texture to the canvas.
+// The drum's red channel is its coverage. The pinned mark (ADR-0009) is green above blue: each write
+// sets green to 1 (pinned) or 0 (on the sheet) under its mask and blue to 0, so the mark follows
+// whatever was drawn last at a pixel, and the print anchors that pixel's screen and texture to the
+// canvas. Gray drawn straight into drum.framebuffer has green equal to blue: not pinned.
 
 import { drawFilter, fit } from "./draw.js";
 
@@ -260,7 +261,7 @@ function source(fresh, writes) {
   s += "  p.filterColor.begin();\n  const uv = p.filterColor.texCoord;\n";
   s += fresh
     ? "  let d = 0.0;\n  let f = 0.0;\n"
-    : "  const pv = p.getTexture(prev, uv);\n  let d = pv.r;\n  let f = pv.g;\n";
+    : "  const pv = p.getTexture(prev, uv);\n  let d = pv.r;\n  let f = p.clamp(pv.g - pv.b, 0.0, 1.0);\n";
   writes.forEach((w, j) => {
     // getTexture un-premultiplies, so a direct draw's r is the drawn gray and a its coverage.
     s += `  const t${j} = p.getTexture(sheet${j}, uv);
@@ -302,6 +303,6 @@ function source(fresh, writes) {
   f = ${over("f", `pin${j}`, `m${j}`)};
 `;
   });
-  s += "  p.filterColor.set([d, f, d, 1.0]);\n  p.filterColor.end();\n}";
+  s += "  p.filterColor.set([d, f, 0.0, 1.0]);\n  p.filterColor.end();\n}";
   return s;
 }

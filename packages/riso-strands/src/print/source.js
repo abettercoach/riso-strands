@@ -402,11 +402,13 @@ export function printSource(config) {
   const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
   if (pinned) {
-    // Pinned where any drum's last drawing at this pixel was pinned (the drums' green channel).
+    // Pinned where any drum's last drawing at this pixel was pinned: its green channel above its
+    // blue (the pinned mark). Gray written straight into a drum has them equal, so it isn't.
     s += "  let pin = 0.0;\n";
     for (let i = 0; i < drums; i++) {
       s += `  const pd${i} = p.uniformTexture(() => state.drums[${i}].framebuffer);
-  pin = p.max(pin, p.getTexture(pd${i}, px / size).g);
+  const pv${i} = p.getTexture(pd${i}, px / size);
+  pin = p.max(pin, pv${i}.g - pv${i}.b);
 `;
     }
     s += "  pin = p.step(0.5, pin);\n";

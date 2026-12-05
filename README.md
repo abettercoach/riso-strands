@@ -71,6 +71,9 @@ random, as dithered separations do on a press.
   `press.seed`, `press.time` (drives the boil, for recordings).
 - Per drum (`press.drum(i | inkName)`): `ink`, `density`, `offset` and `rotation`
   (misregistration), `screen.angle`, `screen.lpi`, `visible`, `invert`.
+- Drawing straight into a drum (your own shader, for example): take `drum.framebuffer`, draw,
+  then call `drum.touch()`. Red is the ink (white = full). Gray (red = green = blue) prints on the
+  sheet; to draw pinned, write green 1 and blue 0.
 - Swatches (`press.swatch(amounts, { mode, knockout, overlap, over })`): modes `cover`, `add`,
   `invert`; `knockout` clears the other inks under the shape; `overlap` hides the paper gaps
   misregistration opens (negative: opens a paper gap). An amount can be a gradient,
