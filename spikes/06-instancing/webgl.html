@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spike #53 A: objects through p5 instancing (WebGL)</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 16px; background: #eee; }
+    #stage canvas { width: 100% !important; max-width: 960px; height: auto !important; display: block; }
+    pre { background: #fff; padding: 8px; white-space: pre-wrap; font-size: 12px; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+  <script src="riso-strands.js"></script>
+  <script src="objects.js"></script>
+  <script src="harness.js"></script>
+</head>
+<body>
+  <h1>Spike #53 A: 1,000 objects into the drums, p5 instancing + p5.strands (WebGL)</h1>
+  <p>Keys: 1–3 show a drum's master, 0 the print. <a href="#bench" onclick="setTimeout(() => location.reload())">Run the bench</a>
+    (about a minute; the picture stands still while it runs). Options:
+    <code>?n=1000&amp;drums=3&amp;path=direct|draw&amp;prim=model|rect</code>.</p>
+  <div id="stage"></div>
+  <pre id="results"></pre>
+  <script src="webgl.js"></script>
+</body>
+</html>

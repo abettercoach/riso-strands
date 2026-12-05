@@ -1,0 +1,92 @@
+{
+  "env": {
+    "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+    "maxTextureSize": 16384,
+    "colorBufferFloat": true,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
+    "canvas": "1920×1080 @1×",
+    "devicePixelRatio": 1,
+    "gpuTimer": true,
+    "date": "2026-11-30T07:59:32.300Z",
+    "dataFormat": "float"
+  },
+  "precision": {
+    "values": 64,
+    "exact": true,
+    "maxRelativeError": 0,
+    "worst": null,
+    "format": "float"
+  },
+  "results": [
+    {
+      "name": "print only (3 drums, no objects drawn)",
+      "cpuMs": 0.1,
+      "syncedMs": 1.2,
+      "syncedP90": 3.3,
+      "gpuMs": 0.65
+    },
+    {
+      "name": "1,000 objects → 1 drum, direct",
+      "cpuMs": 0.1,
+      "syncedMs": 1.2,
+      "syncedP90": 1.6,
+      "gpuMs": 0.64
+    },
+    {
+      "name": "1,000 objects → 3 drums, direct",
+      "cpuMs": 0.1,
+      "syncedMs": 1.4,
+      "syncedP90": 2.4,
+      "gpuMs": 0.92
+    },
+    {
+      "name": "1,000 objects → 1 drum, drum.draw()",
+      "cpuMs": 0.1,
+      "syncedMs": 1.3,
+      "syncedP90": 1.5,
+      "gpuMs": 0.82
+    },
+    {
+      "name": "1,000 objects → 3 drums, drum.draw()",
+      "cpuMs": 0.1,
+      "syncedMs": 1.9,
+      "syncedP90": 2,
+      "gpuMs": 1.36
+    },
+    {
+      "name": "1,000 objects → 3 drums, direct, instances().rect()",
+      "cpuMs": 0.1,
+      "syncedMs": 1.3,
+      "syncedP90": 1.4,
+      "gpuMs": 0.83
+    },
+    {
+      "name": "4,000 objects → 3 drums, direct",
+      "cpuMs": 0.2,
+      "syncedMs": 2.6,
+      "syncedP90": 2.7,
+      "gpuMs": 2.03
+    },
+    {
+      "name": "10,000 objects → 3 drums, direct",
+      "cpuMs": 0.3,
+      "syncedMs": 5.2,
+      "syncedP90": 5.3,
+      "gpuMs": 4.42
+    },
+    {
+      "name": "print only again (the first test can include warm-up)",
+      "cpuMs": 0,
+      "syncedMs": 0.9,
+      "syncedP90": 1.1,
+      "gpuMs": 0.42
+    },
+    {
+      "name": "for comparison: 1,000 ordinary rect()/ellipse() calls → 3 drums, drum.draw(), solid",
+      "cpuMs": 45.5,
+      "syncedMs": 51.3,
+      "syncedP90": 52.9,
+      "gpuMs": 4.51
+    }
+  ]
+}
