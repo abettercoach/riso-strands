@@ -1,6 +1,6 @@
 # ADR-0013: The display, quality presets, and what's shown when zoomed out
 
-- **Status:** Proposed
+- **Status:** Accepted, 2026-12-05
 - **Deciders:** Owner
 - **Supersedes:** ADR-0008. **Amends:** ADR-0006 (`quality`, `dpi`, `antialias`, `maxDensity`),
   ADR-0009 (`press.view`).

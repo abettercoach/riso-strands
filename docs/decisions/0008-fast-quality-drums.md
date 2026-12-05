@@ -1,6 +1,6 @@
 # ADR-0008: "fast" quality draws the drums at 1×
 
-- **Status:** Accepted, 2026-11-28
+- **Status:** Superseded by ADR-0013 ("fast" keeps this meaning; the default is now "normal")
 - **Deciders:** Owner
 - **Amends:** ADR-0006 (`quality`).
 
