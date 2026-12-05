@@ -719,8 +719,10 @@ export class Drum {
   }
 
   /**
-   * The drum's coverage as a p5.Framebuffer (red channel, white = full ink), with every waiting
-   * write applied. Get it right before drawing into it directly, then call touch().
+   * The drum's coverage as a p5.Framebuffer, with every waiting write applied. Get it right before
+   * drawing into it directly, then call touch(). Red is the ink (white = full). Green above blue
+   * marks pinned drawing (ADR-0009): drawing gray (red = green = blue) is on the sheet; to draw
+   * pinned, write green 1 and blue 0.
    */
   get framebuffer() {
     this.press.composer.flush();

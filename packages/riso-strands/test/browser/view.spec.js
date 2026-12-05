@@ -313,3 +313,36 @@ test("the pin follows drawing order: sheet drawing over a pinned card is anchore
   expect(region(r[1], 52, 58, 20, 44)).toEqual(region(r[0], 52, 58, 20, 44));
   expect(region(r[1], 68, 84)).not.toEqual(region(r[0], 68, 84));
 });
+
+test("gray drawn straight into a drum prints on the sheet; green over blue pins it", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["blue"], effects: false, units: "px", seed: 5 });
+     press.boil.rate = 0;
+     // Something pinned elsewhere, so the print reads the pinned mark.
+     press.swatch({ blue: 1 }, { pinned: true }).draw(() => p.rect(-64, -32, 4, 4));
+     const fb = press.drum(0).framebuffer;
+     fb.begin();
+     p.push(); p.noStroke();
+     p.fill(128); p.rect(-60, -32, 56, 64);        // left: gray, as a shader writing coverage everywhere would
+     p.fill(128, 255, 0); p.rect(4, -32, 56, 64);  // right: ink 50%, marked pinned
+     p.pop();
+     fb.end();
+     press.drum(0).touch();
+     press.print();
+     const a = read();
+     press.view.x = 3; press.view.y = 2;
+     press.print();
+     const b = read();
+     // Share of pixels that changed, per half (rows of the canvas, 4 bytes a pixel).
+     const changed = (x0, x1) => {
+       let n = 0, all = 0;
+       for (let y = 4; y < 60; y++) for (let x = x0; x < x1; x++) { const i = (y * 128 + x) * 4; all++; if (Math.abs(a[i] - b[i]) > 8) n++; }
+       return n / all;
+     };
+     return { sheet: changed(8, 56), pinned: changed(72, 120) };`,
+  );
+  // The gray half's screen moved with the view under the same drawing; the pinned half's didn't.
+  expect(r.sheet).toBeGreaterThan(0.1);
+  expect(r.pinned).toBeLessThan(0.01);
+});

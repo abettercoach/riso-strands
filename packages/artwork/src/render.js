@@ -4,8 +4,8 @@
 //   cover   BLEND      d·(1 − m) + a·m
 //   add     LIGHTEST   max(d, a·m)
 //   invert  EXCLUSION  d + a·m·(1 − 2d)
-// The drum's green channel marks pinned drawing (ADR-0009); cover sets it exactly, add and invert
-// only where they draw pinned.
+// Green above blue marks pinned drawing (ADR-0009): each draw writes green (1 pinned, 0 not) and
+// blue 0. Cover sets the mark exactly, add and invert only where they draw pinned.
 
 import { pack } from "./pack.js";
 import { MASK_FLOATS, STRIDE } from "./scene.js";

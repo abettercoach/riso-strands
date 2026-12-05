@@ -33,9 +33,10 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   option (`[width, height]`) is what misregistration turns about and what export covers; outside
   the sheet each drum keeps the shift it has at the sheet's edge.
   Drawing with `pinned: true` stays put on the screen, its halftone and texture anchored to the
-  canvas, in the same print and drawing order. Each write marks its pixels pinned or not in the
-  drum's green channel; the print takes the canvas's screen and texture where any drum's mark is
-  set, and reads still texture there from the noise texture (the bakes are in sheet space). No sheet edge.
+  canvas, in the same print and drawing order. A drum's red channel is its ink; each write marks
+  its pixels pinned or not as green above blue (green 1 and blue 0 is pinned, so gray drawn straight
+  into `drum.framebuffer` is on the sheet); the print takes the canvas's screen and texture where
+  any drum's mark is set, and reads still texture there from the noise texture (the bakes are in sheet space). No sheet edge.
 - **Press, view, display** *(ADR-0013)*: the press holds what's printed (would it change a real
   print or an export?), `press.view` where you're looking (`x`, `y`, `zoom`), and `press.display`
   how this screen renders it. Each can be set at creation and changed live under the same names.
