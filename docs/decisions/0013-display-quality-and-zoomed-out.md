@@ -77,7 +77,11 @@ the pixel, by a noise field in sheet units, so every edge waves by fractions of 
 the screen's dots stay on their grid. It's in millimeters, not a share of the dot: on a press the
 wander comes from the master's resolution and the ink's spread into the paper, the same at any
 ruling. Strength 1 is about 0.13 mm; `edges: 0` turns off both the raggedness and the wander.
-Zoomed out it shrinks below a pixel and fades with the other fine effects; zoomed in it shows.
+
+How much of it shows follows the zoom, as the owner chose by eye on the spike: none at zoom 0.4
+and below, rising evenly per doubling to full at zoom 2 and above (about 0.3 of full at zoom 1).
+Full is strength 0.5 (about 0.065 mm). This belongs to the display: with `zoomedOut: "fade"` and
+`"coarsen"` the wander follows the curve; with `"exact"` it prints at full strength at any zoom.
 
 ### Canvas pixels per inch
 `dpi` (canvas pixels per inch of paper at zoom 1, default 96) becomes `display.inch`, so "dpi"
@@ -98,8 +102,8 @@ The old names keep working as aliases, with a warning once.
 
 ## Consequences
 - Sketches and apps that set nothing get 2× separations: crisp type, four times the separation
-  pixels of the old default. The owner's iPhone drew the artwork example in 2.0 ms at 1×; the 2×
-  cost there is to measure before release, and `"fast"` is one word away.
+  pixels of the old default. On the owner's iPhone 15 the spike ran smoothly in every mode, `"full"`
+  included; weaker devices keep `"fast"` one word away.
 - Zoomed far out, the board reads as clean tone and type rather than coarse dots.
 - The docs describe separations and masters as above, and the places that call a drum a "master"
   are corrected (see the open question).
@@ -107,5 +111,4 @@ The old names keep working as aliases, with a warning once.
 ## Open questions
 1. **`masterDensity` or `separationDensity`.** The drums hold separations; masters exist only
    inside the print. "Master" is the more familiar riso word; "separation" is the exact one.
-2. **The wobble's default strength.** 1 (about 0.13 mm) unless the owner picks another on the spike.
-3. **`display.inch`.** Proposed with this ADR; not yet discussed in full.
+2. **`display.inch`.** Proposed with this ADR; not yet discussed in full.
