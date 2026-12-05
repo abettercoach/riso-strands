@@ -7,6 +7,7 @@
   <script src="../../node_modules/p5/lib/p5.min.js"></script>
   <script src="../../packages/riso-strands/dist/riso-strands.js"></script>
   <script src="../shared/perf.js"></script>
+  <script src="../shared/pan-zoom.js"></script>
   <style>
     body { margin: 0; background: #ddd; font: 13px system-ui; }
     main { position: relative; width: 1200px; margin: 16px auto; }
@@ -16,7 +17,7 @@
 </head>
 <body>
 <main>
-  <div class="label" style="left: 8px; top: 8px">the board: drag to pan, scroll to zoom</div>
+  <div class="label" style="left: 8px; top: 8px">the board: drag to pan; pinch or mouse wheel to zoom</div>
   <div class="label" style="left: 868px; top: 8px">pinned, 300 px</div>
   <div class="label" style="left: 868px; top: 372px">pinned, 40 / 80 / 150 px</div>
 </main>
@@ -57,6 +58,7 @@
         };
       }
       perfMeter(p, press);
+      panZoom(p, press, { inside: (x, y) => x < 860 && y < H, minZoom: 0.05 });
     };
 
     function setEffects(on) {
@@ -136,30 +138,6 @@
       press.print();
     };
 
-    let drag = null;
-    p.mousePressed = () => {
-      if (p.mouseX >= 0 && p.mouseX < 860 && p.mouseY >= 0 && p.mouseY < H) drag = [p.mouseX, p.mouseY];
-    };
-    p.mouseDragged = () => {
-      if (!drag) return;
-      press.view.x -= (p.mouseX - drag[0]) / press.view.zoom;
-      press.view.y -= (p.mouseY - drag[1]) / press.view.zoom;
-      drag = [p.mouseX, p.mouseY];
-    };
-    p.mouseReleased = () => {
-      drag = null;
-    };
-    p.mouseWheel = (e) => {
-      if (p.mouseX < 0 || p.mouseX >= 860 || p.mouseY < 0 || p.mouseY >= H) return;
-      const v = press.view;
-      const k = Math.exp(-e.delta * 0.0015);
-      const zoom = Math.min(8, Math.max(0.05, v.zoom * k));
-      // Keep the sheet point under the cursor in place.
-      v.x += p.mouseX / v.zoom - p.mouseX / zoom;
-      v.y += p.mouseY / v.zoom - p.mouseY / zoom;
-      v.zoom = zoom;
-      return false;
-    };
     p.keyPressed = () => {
       if (p.key === "t") lowText = !lowText;
       if (p.key === "e") setEffects(press.effects.streaks === false);

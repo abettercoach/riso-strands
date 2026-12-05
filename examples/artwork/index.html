@@ -8,16 +8,19 @@
   <script src="../../packages/riso-strands/dist/riso-strands.js"></script>
   <script src="../../packages/artwork/dist/riso-strands-artwork.js"></script>
   <script src="../shared/perf.js"></script>
+  <script src="../shared/pan-zoom.js"></script>
   <style>
     body { margin: 0; background: #ddd; overflow: hidden; }
     canvas { display: block; touch-action: none; }
+    #move { position: fixed; right: 12px; top: 12px; font: 14px system-ui, sans-serif; padding: 8px 12px; border-radius: 8px; border: 1px solid #0003; background: #f5f0e4; }
   </style>
 </head>
 <body>
 <script>
   // Artwork on a board: cards made of shapes, type, patterns, gradients and knockouts, placed on
-  // the sheet, plus a header pinned to the screen. Drag to pan, scroll to zoom; "m" moves every
-  // card each frame (the cost of a board being dragged). URL: ?cards=40&quality=full.
+  // the sheet, plus a header pinned to the screen. Drag to pan; pinch, ctrl + scroll or the mouse
+  // wheel to zoom. "Move cards" (or "m") turns every card each frame, the cost of a board being
+  // dragged. URL: ?cards=40&quality=full&maxDensity=2.
   const url = new URLSearchParams(location.search);
   const N = Number(url.get("cards") ?? 40);
   const WORDS = ["belonging", "courage", "play", "honesty", "rest", "curiosity", "care", "craft", "humor", "patience"];
@@ -37,7 +40,7 @@
           swatch: "b", pattern: { kind, spacing: 7 + r(6) * 5, weight: 0.45, origin: [r(7), r(8)] }, rotate: r(9) * 90 },
         { type: "rect", x: 30, y: 250, w: 300, h: 80, corner: 12, swatch: "a" },
         { type: "text", x: 30, y: 250, w: 300, h: 80, text: word, size: 46, weight: 700, align: "center",
-          verticalAlign: "middle", swatch: "paper", knockout: true, overlap: -1.2, tracking: -1 },
+          verticalAlign: "middle", swatch: "paper", knockout: true },
         { type: "text", x: 24, y: 18, w: 312, h: 40, text: String(i + 1).padStart(3, "0"), size: 20, swatch: "a" },
       ] }],
     };
@@ -47,27 +50,40 @@
     let press;
     let art;
     let moving = false;
+    let header;
     const cards = [];
+    const toggleMoving = () => {
+      moving = !moving;
+      document.getElementById("move").textContent = moving ? "Stop" : "Move cards";
+    };
 
     p.setup = () => {
       p.createCanvas(window.innerWidth, window.innerHeight, p.WEBGL);
-      press = riso.createPress(p, { inks: ["black", "black"], units: "px", seed: 3, quality: url.get("quality") ?? "fast" });
+      const maxDensity = url.has("maxDensity") ? Number(url.get("maxDensity")) : undefined;
+      press = riso.createPress(p, { inks: ["black", "black"], units: "px", seed: 3, quality: url.get("quality") ?? "fast", maxDensity });
       press.drum(1).screen.angle = 15;
       art = riso.artwork(press, { defaultFont: "Georgia" });
       const cols = Math.ceil(Math.sqrt(N));
       for (let i = 0; i < N; i++) {
         cards.push(art.place(card(i), { x: 40 + (i % cols) * 200, y: 120 + Math.floor(i / cols) * 200, scale: 0.5, rotate: (i % 5) - 2 }));
       }
-      art.place(
+      // The header, pinned to the screen's bottom-left, clear of the performance meter.
+      header = art.place(
         { schema: "riso-artwork", version: 1, units: "px", items: [
           { type: "rect", x: 0, y: 0, w: 520, h: 76, corner: 8, inks: { 0: 1 } },
           { type: "text", x: 0, y: 0, w: 520, h: 76, text: "artwork, pinned", size: 40, weight: 700, inset: 20,
             verticalAlign: "middle", swatch: "paper", knockout: true },
         ] },
-        { x: 16, y: 16, pinned: true },
+        { x: 16, y: p.height - 92, pinned: true, scale: Math.min(1, (p.width - 32) / 520) },
       );
       perfMeter(p, press);
-      window.board = { p, press, art, cards, move: (on) => { moving = on; } };
+      panZoom(p, press);
+      const btn = document.createElement("button");
+      btn.id = "move";
+      btn.textContent = "Move cards";
+      btn.onclick = () => toggleMoving();
+      document.body.append(btn);
+      window.board = { p, press, art, cards, move: (on) => { if (on !== moving) toggleMoving(); } };
     };
 
     p.draw = () => {
@@ -81,25 +97,11 @@
       press.print();
     };
 
-    let drag = null;
-    p.mousePressed = () => { drag = [p.mouseX, p.mouseY]; };
-    p.mouseDragged = () => {
-      if (!drag) return;
-      press.view.x -= (p.mouseX - drag[0]) / press.view.zoom;
-      press.view.y -= (p.mouseY - drag[1]) / press.view.zoom;
-      drag = [p.mouseX, p.mouseY];
+    p.keyPressed = () => { if (p.key === "m") toggleMoving(); };
+    p.windowResized = () => {
+      p.resizeCanvas(window.innerWidth, window.innerHeight);
+      header.move({ y: p.height - 92, scale: Math.min(1, (p.width - 32) / 520) });
     };
-    p.mouseReleased = () => { drag = null; };
-    p.mouseWheel = (e) => {
-      const v = press.view;
-      const zoom = Math.min(8, Math.max(0.1, v.zoom * Math.exp(-e.delta * 0.0015)));
-      v.x += p.mouseX / v.zoom - p.mouseX / zoom;
-      v.y += p.mouseY / v.zoom - p.mouseY / zoom;
-      v.zoom = zoom;
-      return false;
-    };
-    p.keyPressed = () => { if (p.key === "m") moving = !moving; };
-    p.windowResized = () => p.resizeCanvas(window.innerWidth, window.innerHeight);
   });
 </script>
 </body>
