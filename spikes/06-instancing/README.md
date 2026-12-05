@@ -235,3 +235,9 @@ Open the pages, press **Run the bench**, and copy the table. iPhone: WebGPU only
 - **Open until the owner runs it:** the iPhone 15 numbers, whether Safari on the phone gives a
   `FLOAT` data texture and exact precision (if not, the packed fallback becomes required work), and
   a look at the drawn objects (edges, stripes, overlap).
+
+## Outcome
+Settled by ADR-0011: the artwork package (`packages/artwork/`) is built on this approach. It packs
+the object data into 8-bit textures (#69), so the float-texture check on the phone no longer
+matters. On the owner's iPhone 15 the artwork example ran at 60 fps (2.0 ms of drawing), so the
+iPhone and Safari rows above were left unmeasured.
