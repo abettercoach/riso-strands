@@ -126,3 +126,23 @@ test("type off the canvas isn't set; more type than the atlas holds settles as b
   expect(r.manySettled).toBe(true);
   expect(r.draws).toBeLessThan(20);
 });
+
+test("zooming, type not set yet shows its last piece stretched, not bars", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const art = riso.artwork(press);
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     // More words than one frame's budget sets, all on the canvas.
+     art.place(doc(Array.from({ length: 40 }, (_, i) => ({ type: "text", x: (i % 8) * 16, y: Math.floor(i / 8) * 12, w: 16, h: 12, text: "W" + i, size: 9, inks: { 0: 1 } }))));
+     for (let i = 0; i < 10 && (i === 0 || art.stats.pending); i++) art.draw();
+     const settled = !art.stats.pending;
+     // A zoom step: every piece needs setting again, more than a frame's budget.
+     press.view.zoom = 1.2;
+     art.draw();
+     return { settled, pending: art.stats.pending, bars: art.type.bars };`,
+  );
+  expect(r.settled).toBe(true);
+  expect(r.pending).toBe(true);
+  expect(r.bars).toBe(0);
+});

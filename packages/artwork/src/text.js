@@ -183,6 +183,12 @@ export function createTypesetter(p, options) {
     pending: false,
     fullKey: "",
     saturated: false,
+    // Starting over bumps the generation; the last piece of each text is kept while it's current.
+    gen: 0,
+    /** Texts drawn as gray bars this frame because their type wasn't set yet. */
+    bars: 0,
+    /** @type {Map<string, {e: any, q: number[], gen: number}>} */
+    last: new Map(),
   };
 
   /**
@@ -242,6 +248,7 @@ export function createTypesetter(p, options) {
   function frame(key = "") {
     atlas.budget = BUDGET;
     atlas.pending = false;
+    atlas.bars = 0;
     if (key !== atlas.fullKey) atlas.saturated = false;
     if (atlas.full) {
       if (key && key === atlas.fullKey) {
@@ -251,6 +258,7 @@ export function createTypesetter(p, options) {
       atlas.fullKey = key;
       atlas.saturated = false;
       atlas.map.clear();
+      atlas.gen++;
       atlas.x = atlas.y = atlas.row = 0;
       atlas.full = false;
       actx.fillStyle = "#000";
@@ -305,15 +313,34 @@ export function createTypesetter(p, options) {
       }
       return;
     }
-    // The whole box, unless that piece would take more than half the atlas: then only the part on
-    // screen, rounded out so small pans reuse the piece. (A whole-box piece keeps its key while
-    // the card moves or turns.)
-    const res = 2 ** Math.ceil(Math.log2(Math.max(dev, 1 / 64)));
+    // The lines' area (with room for ascenders, descenders, italics and outlines), not the whole
+    // box: a word in a big box would otherwise take the box's worth of atlas. If that piece would
+    // take more than half the atlas, only the part on screen, rounded out so small pans reuse it.
+    // (A piece keeps its key while the card moves or turns.)
+    // Resolution in half-octave steps at or above the screen's: at most 1.41× the pixels needed
+    // each way (whole octaves cost up to 4× the atlas).
+    const res = 2 ** (Math.ceil(2 * Math.log2(Math.max(dev, 1 / 64))) / 2);
+    const m = st.size * 0.3 + (outline ? outline.width : 0);
     let crop = [0, 0, o.w, o.h];
-    if (Math.max(o.w, o.h) * res > A / 2) {
+    if (lines.length) {
+      const lx0 = Math.min(...lines.map((l) => l.x)) - m;
+      const lx1 = Math.max(...lines.map((l) => l.x + l.width)) + m;
+      const ly0 = Math.min(...lines.map((l) => l.y)) - st.size * st.sy - m;
+      const ly1 = Math.max(...lines.map((l) => l.y)) + st.size * 0.35 * st.sy + m;
+      crop = [Math.max(0, lx0), Math.max(0, ly0), Math.min(o.w, lx1), Math.min(o.h, ly1)];
+      if (crop[2] <= crop[0] || crop[3] <= crop[1]) return;
+    }
+    if (Math.max(crop[2] - crop[0], crop[3] - crop[1]) * res > A / 2) {
       const vis = env.visible(cx, cy, hw, hh, angle);
       if (!vis) return;
-      crop = vis.map((v) => v / s);
+      const v = vis.map((x) => x / s);
+      crop = [
+        Math.max(crop[0], v[0]),
+        Math.max(crop[1], v[1]),
+        Math.min(crop[2], v[2]),
+        Math.min(crop[3], v[3]),
+      ];
+      if (crop[2] <= crop[0] || crop[3] <= crop[1]) return;
     }
     const [qx0, qy0, qx1, qy1] = crop; // artwork units within the box
     const scale = Math.min(res, (A - 2) / Math.max(qx1 - qx0, qy1 - qy0, 1e-6));
@@ -345,10 +372,26 @@ export function createTypesetter(p, options) {
           }
         },
       );
+    // The piece's text, whatever its resolution or crop: what to show while a new piece waits.
+    /** @param {boolean} stroke */
+    const idFor = (stroke) =>
+      `${fontCSS(st, st.size)}|${st.tracking}|${st.sx}|${st.sy}|${stroke ? outline?.width : 0}|${o.w}|${o.h}|${o.align}|${o.verticalAlign}|${o.inset}|${linesKey}`;
     /** @param {{ink: any}[]} parts @param {boolean} stroke */
     const emitParts = (parts, stroke) => {
       if (!parts.length) return;
-      const e = pieceFor(stroke);
+      const id = idFor(stroke);
+      let e = pieceFor(stroke);
+      let q = [qx0, qy0, qx1, qy1];
+      if (e) {
+        if (atlas.last.size > 5000) atlas.last.clear();
+        atlas.last.set(id, { e, q, gen: atlas.gen });
+      } else {
+        // Not set yet (a zoom step, a new crop): the last piece of this text, stretched, rather
+        // than gray bars, while it's still in the atlas.
+        const last = atlas.last.get(id);
+        if (last && last.gen === atlas.gen) ({ e, q } = last);
+        else atlas.bars++;
+      }
       for (const part of parts) {
         emit.item(part.ink, box, () => {
           if (!e) {
@@ -369,10 +412,10 @@ export function createTypesetter(p, options) {
           }
           emit.push(
             KIND.glyph,
-            x0 + qx0 * s,
-            y0 + qy0 * s,
-            (qx1 - qx0) * s,
-            (qy1 - qy0) * s,
+            x0 + q[0] * s,
+            y0 + q[1] * s,
+            (q[2] - q[0]) * s,
+            (q[3] - q[1]) * s,
             0,
             0,
             1,
@@ -398,6 +441,10 @@ export function createTypesetter(p, options) {
     },
     get pending() {
       return atlas.pending;
+    },
+    /** Texts drawn as gray bars in the last frame, waiting for their type. */
+    get bars() {
+      return atlas.bars;
     },
     atlas: img,
   };
