@@ -33,7 +33,7 @@ looking, and how this screen renders it.
 |---|---|---|
 | `press` | what's printed: inks, paper, order, screens and ruling, effects, misregistration, seed, sheet, units | rarely |
 | `press.view` | where you're looking: `x`, `y`, `zoom` | every frame, from gestures |
-| `press.display` | how this screen renders it: `quality`, `pixelDensity`, `masterDensity`, `zoomedOut`, `antialias`, `inch`, `show` | per device, per setting, or a proof toggle |
+| `press.display` | how this screen renders it: `quality`, `pixelDensity`, `masterDensity`, `zoomedOut`, `antialias`, `ppi`, `show` | per device, per setting, or a proof toggle |
 
 The test for each setting: would it change a real print, or an export at 600 dpi? Then it's the
 press's. If it only changes how this screen shows the print, it's the display's. Every
@@ -85,18 +85,20 @@ full at zoom 1). Full is strength 0.5 (about 0.065 mm).
 - **The curve lives in the library, in the display.** Apps only set `press.view.zoom`; they never
   change `press.effects` as they zoom. The press says how much the ink wanders; the display decides
   how much of it this screen shows, like fade to tone.
-- **It's keyed to the paper's size on screen,** canvas pixels per millimeter of paper (`inch / 25.4
+- **It's keyed to the paper's size on screen,** canvas pixels per millimeter of paper (`ppi / 25.4
   × zoom`), not to the zoom number: none below about 1.5 px/mm, full above about 7.6 px/mm. At the
-  default 96 per inch these are the owner's zoom 0.4 and 2; with another `inch` the look stays the
+  default 96 per inch these are the owner's zoom 0.4 and 2; with another `ppi` the look stays the
   same at the same size on screen.
 - **`zoomedOut: "fade"` and `"coarsen"` apply it; `"exact"` turns it off** (full strength at any
   zoom).
 - **Fixed for now.** The two endpoints can become display settings later (for example
   `display.wobbleFrom` / `wobbleTo`, names to decide then) without breaking anything.
 
-### Canvas pixels per inch
-`dpi` (canvas pixels per inch of paper at zoom 1, default 96) becomes `display.inch`, so "dpi"
-stays free for its print meaning (a master's 600 dpi, export).
+### Pixels per inch
+`dpi` (canvas pixels per inch of paper at zoom 1, default 96) becomes `display.ppi`: pixels in the
+image per inch of paper, as print prep and photography use it. "dpi" stays free for what the
+machine puts on paper (a master's 600 dpi, export). The docs say it isn't the screen's physical
+ppi: 96 is the web's standard inch.
 
 ### Moving over (through the beta; removed at 1.0)
 | Before | Now |
@@ -105,7 +107,7 @@ stays free for its print meaning (a master's 600 dpi, export).
 | `quality: "full"` | `display.quality: "full"` |
 | `maxDensity: n` | `display.pixelDensity: n` |
 | `antialias` | `display.antialias` |
-| `dpi` | `display.inch` |
+| `dpi` | `display.ppi` |
 | `press.view.exact = true` | `press.display.zoomedOut = "exact"` |
 | `press.view.show` | `press.display.show` |
 
@@ -119,7 +121,7 @@ The old names keep working as aliases, with a warning once.
 - The docs describe separations and masters as above, and the places that call a drum a "master"
   are corrected (see the open question).
 
-## Open questions
-1. **`masterDensity` or `separationDensity`.** The drums hold separations; masters exist only
-   inside the print. "Master" is the more familiar riso word; "separation" is the exact one.
-2. **`display.inch`.** Proposed with this ADR; not yet discussed in full.
+## Names
+`masterDensity` for now, though the drums hold separations (masters exist only inside the print):
+"master" is the more familiar riso word. The docs describe what it controls in the exact terms
+above; renaming it to `separationDensity` stays open until 1.0.
