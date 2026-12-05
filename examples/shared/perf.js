@@ -116,7 +116,9 @@ function perfMeter(p, press) {
       `draw ${drawMs.toFixed(1).padStart(5)} ms   GPU ${ext ? (gpu === null ? "  …" : gpu.toFixed(1).padStart(5)) + " ms" : "n/a"}`,
     ];
     if (press)
-      lines.push(`print ${printed.reduce((a, b) => a + b, 0)}/${printed.length} frames   ${press.quality}`);
+      lines.push(
+        `print ${printed.reduce((a, b) => a + b, 0)}/${printed.length} frames   ${press.display.quality}`,
+      );
     text.textContent = lines.join("\n");
     plot();
   }

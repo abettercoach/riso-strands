@@ -17,7 +17,7 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
 
 ## The press API *(ADR-0005)*
 - `riso.createPress(p, options)` makes a press: one drum per ink (up to 6), printing onto a WEBGL
-  canvas. Build options (ink count, screen types, effects, quality) rebuild the shader; live
+  canvas. Build options (ink count, screen types, effects) rebuild the shader; live
   properties (inks, density, offsets, screen angle and lpi, paper, order, invert, boil, time) are
   uniforms, free to change every frame.
 - The sketch draws into drums (`drum.draw(fn)`, `begin()` / `end()`) or with swatches: a shape
@@ -26,18 +26,30 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   (`riso.gradient(from, to, { angle | radial })`) across the swatch's `over` area: a box, the
   sheet, or `"drawn"` (measured by a GPU readback; for occasional drawing). *(ADR-0010)*
 - `press.print()` skips work when nothing changed and nothing boils. `press.time` drives boil, so
-  recordings repeat. `press.view` shows the print or the masters.
+  recordings repeat. `press.display.show` shows the print or one drum's master.
 - **The view and the sheet** *(ADR-0009)*: `press.view.x`, `y` (sheet position at the canvas's
   top-left, in the press's units) and `zoom` pan and zoom the print; drawing stays in sheet units
-  and the texture is anchored to the sheet. Zoomed out, rulings finer than about 3.5 device pixels
-  per line coarsen for display and sub-pixel texture fades, unless `press.view.exact`. The `sheet`
+  and the texture is anchored to the sheet. The `sheet`
   option (`[width, height]`) is what misregistration turns about and what export covers; outside
   the sheet each drum keeps the shift it has at the sheet's edge.
   Drawing with `pinned: true` stays put on the screen, its halftone and texture anchored to the
   canvas, in the same print and drawing order. Each write marks its pixels pinned or not in the
   drum's green channel; the print takes the canvas's screen and texture where any drum's mark is
-  set, and reads still texture there from the noise texture (the bakes are in sheet space). No sheet edge; `maxDensity` caps the press's pixel
-  density for low-memory devices.
+  set, and reads still texture there from the noise texture (the bakes are in sheet space). No sheet edge.
+- **Press, view, display** *(ADR-0013)*: the press holds what's printed (would it change a real
+  print or an export?), `press.view` where you're looking (`x`, `y`, `zoom`), and `press.display`
+  how this screen renders it. Each can be set at creation and changed live under the same names.
+- **How a frame works, in riso terms:** the drums hold separations, one grayscale image per ink,
+  traced from the artwork for the current view at `masterDensity`; each print screens them into
+  dots (making the masters, the stencils) and pulls them with the inks, misregistration and
+  texture, in one pass at `pixelDensity`. `display.quality` (`"full"`, `"normal"`, `"fast"`,
+  `"fastest"`) sets both densities unless they're set.
+- **Zoomed out** *(ADR-0013)*: screen cells under about 3.5 device pixels fade into the tone they
+  average to (`display.zoomedOut: "fade"`, default), coarsen by powers of two (`"coarsen"`), or
+  stay true (`"exact"`); fine texture finer than a pixel fades unless exact. The edges' wander
+  (the separation read a little off by a noise field in sheet units) shows by how big the paper
+  looks: none below 1.5 canvas pixels per millimeter, all above 7.6 (zoom 0.4 and 2 at
+  `display.ppi` 96).
 - **The color it prints** *(ADR-0009)*: `press.color(...inks)` is the p5 color of one ink or an
   overprint at the current densities, order and paper; `press.lightness(...inks)` its L\*.
 - Texture effects: `edges`, `tooth` (ink skips the paper's valleys), `paperTexture`, `pinholes`,
@@ -46,9 +58,8 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   how much each effect changes per pull, and `registration` jitter (default 0.15 mm). By default
   the ink boils (pinholes, streaks, drift, mottle) and the paper and edges don't. `press.seed`
   makes the texture repeatable.
-- `press.quality`: `"fast"` (default) prints at no more than 2× pixel density and scales the
-  print up to the canvas, and draws shapes into the drums at no more than 1× (ADR-0008);
-  `"full"` uses the canvas's density for both. On a 3× phone, 3× doesn't hold 60 fps.
+- Edges also wander on the paper (part of `edges`, about 0.065 mm at full strength), shown by zoom
+  as above.
 - Experimental until M4.
 
 ## Artwork *(ADR-0011, `docs/artwork-schema.md`)*

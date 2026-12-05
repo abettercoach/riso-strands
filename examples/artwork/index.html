@@ -20,7 +20,8 @@
   // Artwork on a board: cards made of shapes, type, patterns, gradients and knockouts, placed on
   // the sheet, plus a header pinned to the screen. Drag to pan; pinch, ctrl + scroll or the mouse
   // wheel to zoom. "Move cards" (or "m") turns every card each frame, the cost of a board being
-  // dragged. URL: ?cards=40&quality=full&maxDensity=2.
+  // dragged. URL: ?cards=40&quality=fast&zoomedOut=coarsen
+  // (quality: full, normal, fast, fastest; zoomedOut: fade, coarsen, exact).
   const url = new URLSearchParams(location.search);
   const N = Number(url.get("cards") ?? 40);
   const WORDS = ["belonging", "courage", "play", "honesty", "rest", "curiosity", "care", "craft", "humor", "patience"];
@@ -59,8 +60,8 @@
 
     p.setup = () => {
       p.createCanvas(window.innerWidth, window.innerHeight, p.WEBGL);
-      const maxDensity = url.has("maxDensity") ? Number(url.get("maxDensity")) : undefined;
-      press = riso.createPress(p, { inks: ["black", "black"], units: "px", seed: 3, quality: url.get("quality") ?? "fast", maxDensity });
+      press = riso.createPress(p, { inks: ["black", "black"], units: "px", seed: 3,
+        display: { quality: url.get("quality") ?? "normal", zoomedOut: url.get("zoomedOut") ?? "fade" } });
       press.drum(1).screen.angle = 15;
       art = riso.artwork(press, { defaultFont: "Georgia" });
       const cols = Math.ceil(Math.sqrt(N));

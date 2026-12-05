@@ -46,8 +46,8 @@ As a module: `import { createPress } from "riso-strands"`. In global mode, leave
 ## What you can change
 **Build options** (`createPress(p, options)`; changing one rebuilds the shader):
 `inks` (1–6 of the 77 measured inks in `riso.inks`, or custom), `screens` (per drum, below),
-`effects`, `quality` (`"fast"` or `"full"`), `antialias`,
-`units` (`"mm"`, `"in"`, `"px"`), `dpi`, `lpi`, `seed`.
+`effects`, `units` (`"mm"`, `"in"`, `"px"`), `lpi`, `seed`, and the starting `view` and
+`display` (below).
 
 **Screens**, the way each drum turns grays into ink (`examples/screens` shows them all):
 
@@ -68,8 +68,7 @@ random, as dithered separations do on a press.
 
 **Live**, any frame:
 - `press.paper` (a name from `riso.papers` or `[r, g, b]`), `press.order` (print order),
-  `press.seed`, `press.time` (drives the boil, for recordings), `press.view.show` (`"print"` or
-  one drum's master).
+  `press.seed`, `press.time` (drives the boil, for recordings).
 - Per drum (`press.drum(i | inkName)`): `ink`, `density`, `offset` and `rotation`
   (misregistration), `screen.angle`, `screen.lpi`, `visible`, `invert`.
 - Swatches (`press.swatch(amounts, { mode, knockout, overlap, over })`): modes `cover`, `add`,
@@ -79,12 +78,28 @@ random, as dithered separations do on a press.
   sheet if omitted, or `"drawn"`). `swatch.amounts` can change between draws
   (`examples/gradients`).
 - `press.effects`: strengths 0–1 for `edges`, `tooth`, `paperTexture`, `pinholes`, `streaks`,
-  `drift`, `mottle` (off by default); `false` leaves one out of the shader.
+  `drift`, `mottle` (off by default); `false` leaves one out of the shader. `edges` is the
+  stencil's cut edge: fine raggedness, and a wander of up to about 0.065 mm on the paper that
+  shows as you zoom in (none at zoom 0.4, all of it from zoom 2).
 - `press.boil`: `rate` (new pulls per second, default 12, 0 freezes), which effects change per
   pull, and `registration` jitter.
-- `press.view.x`, `y`, `zoom` pan and zoom the print over the sheet, its texture anchored to the
-  sheet; `press.view.exact` keeps the ruling when zoomed out. `pinned: true` on a swatch or a drum
-  draw keeps that drawing put on the screen. Options: `sheet` (`[w, h]`), `maxDensity`.
+- **Where you're looking**, `press.view`: `x`, `y`, `zoom` pan and zoom the print over the sheet,
+  its texture anchored to the sheet. `pinned: true` on a swatch or a drum draw keeps that drawing
+  put on the screen. Option: `sheet` (`[w, h]`).
+- **How this screen renders it**, `press.display` (ADR-0013):
+  - `quality`: `"full"`, `"normal"` (default), `"fast"` or `"fastest"`, from sharpest to
+    quickest. It sets the two densities below unless you set them.
+  - `pixelDensity`: device pixels per canvas pixel for the print (dots, inks, texture):
+    `"device"` or a number, never above the device's.
+  - `masterDensity`: how sharply the separations (the shapes and type in the drums) are drawn:
+    `"dense"` (as the print), `"light"` (one step lower) or `"lightest"` (1).
+  - `zoomedOut`: detail too small for the screen: `"fade"` (default; the screen fades into its
+    tone, as a print does from across a room), `"coarsen"` (the ruling doubles so dots stay
+    visible) or `"exact"` (the true ruling and texture at any zoom, moiré and all).
+  - `ppi`: canvas pixels per inch of paper at zoom 1 (default 96, the web's inch; not your
+    screen's physical ppi). `antialias`. `show`: `"print"` or one drum's master.
+  - The old `quality`, `dpi`, `antialias`, `maxDensity`, `view.exact` and `view.show` still
+    work through the beta, with a warning once.
 - `press.color(...inks)`: the p5 color one ink or an overprint prints, solid on the paper, at the
   current densities and order (no inks: the paper). `press.lightness(...inks)`: its L\* (0–100).
 
@@ -93,9 +108,12 @@ The full design: [`docs/architecture.md`](docs/architecture.md); the API decisio
 
 ## Speed
 The print is one shader pass; swatches and drum drawing cost one pass per drum per frame.
-`quality: "fast"` (the default) prints at no more than 2× pixel density and draws shapes into the
-drums at no more than 1×, which is what keeps a 3× phone at 60 fps; `"full"` uses the screen's
-full density for both. The examples show a perf meter (`?perf=0` hides it).
+`display.quality` trades look for speed. `"normal"` (the default) prints and draws the
+separations at 2× (or the device's density, if lower): crisp dots and type. `"fast"` draws the
+separations at 1×, a quarter of the pixels, for apps that move a lot of artwork on weak devices
+(softer type); `"fastest"` prints at 1× too; `"full"` uses the screen's full density. On an
+iPhone 15 every preset held 60 fps on the artwork example. The examples show a perf meter
+(`?perf=0` hides it).
 
 ## Using it from another repo (while private)
 `just pack` builds `release/riso-strands-<version>.zip`: `riso-strands.js` (one file, global

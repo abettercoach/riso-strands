@@ -139,6 +139,17 @@ function anchored(pinned, name, kind, sheet, canvas) {
 `;
 }
 
+// Part of the edges effect: edges wander by a size on the paper, as a stencil's cut edge and the
+// ink's spread do (ADR-0013). The separation is read a little off from the pixel, by a noise field
+// in texture units, so every edge waves by fractions of a millimeter while the screen's dots stay
+// on their grid. `fxWobble` (set by the printer) is the edges' strength times how much of the
+// wander this view shows.
+const WOBBLE_AMP = 0.6; // texture units (1/120 in) at fxWobble 1
+/** @param {number} i */
+const wobble = (i) => `  const wq${i} = sp${i} / tu * 0.15 + oWobble${i};
+  const wob${i} = [${nz(`wq${i}`, "g")} - 0.5, ${nz(`wq${i} + [17.3, 5.1]`, "b")} - 0.5] * fxWobble * ${lit(WOBBLE_AMP * 2)} * tu;
+`;
+
 /**
  * One drum's coverage, as strands statements that define `a<i>`.
  * @param {number} i
@@ -156,6 +167,7 @@ function drumSource(i, screen, fx, baked, pinned = false) {
   const inv${i} = p.uniformFloat(() => ${d}.invert);
   const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
 `;
+  if (screen !== "solid") s += anchored(pinned, `scr${i}`, "Float", `${d}.screenShown`, `${d}.screenPin`);
   if (screen !== "grain" && screen !== "solid") {
     if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);\n`;
     // The cell on screen, and where the screen's cells fall at this canvas's corner: fractional
@@ -169,7 +181,7 @@ function drumSource(i, screen, fx, baked, pinned = false) {
   s += `  const mq${i} = p.clamp(sheetQ + px / zoom, sheetH * -1.0, sheetH);
   const sp${i} = px + ([mr${i}.x * mq${i}.x - mr${i}.y * mq${i}.y, mr${i}.y * mq${i}.x + mr${i}.x * mq${i}.y] - [mr${i}.z, mr${i}.w]) * zoom;
   const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, size.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, size.y);
-  const uv${i} = sp${i} / size;
+${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i} + wob${i})` : `sp${i}`} / size;
   const raw${i} = p.getTexture(drum${i}, uv${i}).r;
   // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
@@ -283,6 +295,8 @@ function drumSource(i, screen, fx, baked, pinned = false) {
   } else {
     s += `  let a${i} = v${i};\n`;
   }
+  // Zoomed far out (view.far "fade"), the screen gives way to the tone it averages to.
+  if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});\n`;
 
   // The ink film varies; the stencil doesn't. So these multiply the screened coverage, and a
   // solid stays solid. Roller streaks run along the feed; density drifts slowly across the sheet.
@@ -343,6 +357,7 @@ export function printSource(config) {
     fx.has("streaks") ||
     fx.has("drift") ||
     fx.has("mottle") ||
+    fx.has("edges") ||
     boilsSheet ||
     boilsEdges ||
     (pinned && fields.length > 0);
@@ -403,9 +418,10 @@ export function printSource(config) {
   if (screens.includes("grain")) s += view("grain", "Vector4", "grain");
   const cap = (/** @type {string} */ n) => n[0].toUpperCase() + n.slice(1);
   for (const e of EFFECTS) if (fx.has(e)) s += view(`fx${cap(e)}`, "Float", `fx.${e}`);
+  if (fx.has("edges")) s += view("fxWobble", "Float", "fx.wobble");
   // Noise-field offsets, per drum: the pull's offset plus where the canvas sits.
-  for (const f of ["streaks", "drift", "mottle"]) {
-    if (!fx.has(/** @type {Effect} */ (f))) continue;
+  for (const f of ["streaks", "drift", "mottle", "wobble"]) {
+    if (!fx.has(/** @type {Effect} */ (f === "wobble" ? "edges" : f))) continue;
     for (let i = 0; i < drums; i++) s += view(`o${cap(f)}${i}`, "Vector2", `${f}[${i}]`);
   }
   if (boilsEdges || (pinned && fx.has("edges")))

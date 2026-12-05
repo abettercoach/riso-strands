@@ -23,13 +23,19 @@ import { bakeSources, printSource } from "./source.js";
  * @property {number} [cellShown] Set by the printer: the cell on screen, in device pixels.
  * @property {number} [cellPin] Set by the printer: the cell for pinned drawing.
  * @property {number[]} [phasePin] Set by the printer: the screen phase for pinned drawing.
+ * @property {number} [screenShown] Set by the printer: how much of the screen shows (1), or of
+ *   flat tone (0).
+ * @property {number} [screenPin] Set by the printer: the same, for pinned drawing.
  */
 
 /**
  * @typedef {object} View Which part of the sheet the canvas shows (ADR-0009).
  * @property {number[]} at The sheet position at the canvas's top-left, in sheet pixels.
  * @property {number} zoom Device pixels per sheet pixel.
- * @property {boolean} [exact] Don't coarsen rulings or fade fine texture when zoomed out.
+ * @property {"fade" | "coarsen" | "exact"} [zoomedOut] What happens to detail too small for the
+ *   screen (ADR-0013). Default "fade".
+ * @property {number} [pxPerMm] Canvas pixels per millimeter of paper at this zoom: how big the
+ *   paper looks, which sets how much of the edges' wander shows.
  */
 
 /**
@@ -113,13 +119,23 @@ export function place(state, config, size) {
   state.drums.forEach((d, i) => {
     d.cellShown = sheet.cells[i];
     d.phase = sheet.phases[i];
+    d.screenShown = sheet.screens[i];
   });
   if (!config.pinned) return;
-  const pin = anchor(state, config, size, { at: [0, 0], zoom: 1, exact: true }, size);
+  // Pinned drawing is at zoom 1: nothing is too small, and the paper is its size at zoom 1.
+  const zoom = state.view?.zoom ?? 1;
+  const pinView = {
+    at: [0, 0],
+    zoom: 1,
+    zoomedOut: state.view?.zoomedOut,
+    pxPerMm: (state.view?.pxPerMm ?? PX_PER_MM) / zoom,
+  };
+  const pin = anchor(state, config, size, pinView, size);
   state.atPin = pin.at;
   state.drums.forEach((d, i) => {
     d.cellPin = pin.cells[i];
     d.phasePin = pin.phases[i];
+    d.screenPin = pin.screens[i];
   });
 }
 
@@ -143,14 +159,27 @@ function anchor(state, config, size, view, sheet) {
   const cells = [];
   /** @type {number[][]} */
   const phases = [];
+  /** How much of the screen shows (1), or of the flat tone it averages to (0). @type {number[]} */
+  const screens = [];
+  const mode = view.zoomedOut ?? "fade";
+  const exact = mode === "exact";
   state.drums.forEach((d, i) => {
     let cell = d.cell;
-    // Coarsen by powers of two, so each step's cells nest in the next.
-    if (!view.exact && cell * z < MIN_CELL) cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * z)));
+    // Too small for the screen: "coarsen" doubles the ruling (each step's cells nest in the
+    // next); "fade" keeps it and fades the screen into its tone, as a print seen from afar.
+    if (mode === "coarsen" && cell * z < MIN_CELL) cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * z)));
+    screens.push(
+      mode === "fade" && config.screens[i] !== "grain"
+        ? smooth(MIN_CELL * 0.55, MIN_CELL * 1.1, cell * z)
+        : 1,
+    );
     cells.push(cell * z);
     phases.push(screenPhase(config.screens[i], d.angle, cell, V));
   });
-  const fade = view.exact ? 1 : smooth(0.2, 0.6, tuD);
+  const fade = exact ? 1 : smooth(0.2, 0.6, tuD);
+  const fxIn = state.fx ?? {};
+  // The edges' wander on the paper, scaled by how much of it this view shows.
+  const wobble = (fxIn.edges ?? 0) * WOBBLE_FULL * (exact ? 1 : wobbleShown(view.pxPerMm ?? PX_PER_MM * z));
   const fx = state.fx ?? {};
   const f = state.fields ?? {};
   const N = NOISE_TILE;
@@ -165,6 +194,7 @@ function anchor(state, config, size, view, sheet) {
   return {
     cells,
     phases,
+    screens,
     at: {
       zoom: z,
       // The canvas corner relative to the sheet's center, clamped near the sheet so it keeps its
@@ -172,11 +202,15 @@ function anchor(state, config, size, view, sheet) {
       sheetQ: [0, 1].map((k) => Math.min(Math.max(V[k] - C[k], -C[k] * 2 - size[k] / z), C[k] * 2)),
       sheetH: C,
       tu: tuD,
-      fx: Object.fromEntries(Object.entries(fx).map(([e, v]) => [e, FINE_FX.includes(e) ? v * fade : v])),
+      fx: {
+        ...Object.fromEntries(Object.entries(fx).map(([e, v]) => [e, FINE_FX.includes(e) ? v * fade : v])),
+        wobble,
+      },
       streaks: perDrum("streaks", [0.04, 0.0015], [13, 0, 0]),
       drift: perDrum("drift", [0.003, 0.003], [5, 0, 0]),
       mottle: perDrum("mottle", [0.05, 0.05], [3, 0, 0]),
       edges: perDrum("edges", [0.45, 0.45], [7, 0, 0]),
+      wobble: perDrum("wobble", [0.15, 0.15], [9, 0, 0]),
       // Pinned pixels read mottle's reach from the noise texture (in the sheet it's baked).
       reach: perDrum("mottle", [0.02, 0.02], [4, 20.5, 23.7]),
       sheet: [...at("sheet", [0.6, 0.6], [0, 0]), ...at("sheet", [0.9, 0.09], [31.7, 12.9])],
@@ -190,6 +224,23 @@ function anchor(state, config, size, view, sheet) {
       grain: [wrap(Vt[0], 1), wrap(Vt[1], 1), wrap(Math.floor(Vt[0]), 64), wrap(Math.floor(Vt[1]), 64)],
     },
   };
+}
+
+/** Canvas pixels per millimeter of paper at zoom 1 and the web's 96 per inch. */
+const PX_PER_MM = 96 / 25.4;
+/** The edges' wander at full strength, as a share of the shader's amplitude (about 0.065 mm). */
+const WOBBLE_FULL = 0.5;
+/**
+ * How much of the edges' wander shows, by how big the paper looks (canvas pixels per millimeter):
+ * none at 1.5 and below, all at 7.6 and above, evenly per doubling between. The owner's choice by
+ * eye on spike 07: zoom 0.4 to 2 at 96 per inch (ADR-0013). Fixed for now; the endpoints can become
+ * display settings later.
+ */
+export const WOBBLE_SHOWN = [0.4 * PX_PER_MM, 2 * PX_PER_MM];
+/** @param {number} pxPerMm */
+export function wobbleShown(pxPerMm) {
+  const [a, b] = WOBBLE_SHOWN;
+  return Math.min(1, Math.max(0, Math.log(pxPerMm / a) / Math.log(b / a)));
 }
 
 /** @param {number} a @param {number} b @param {number} x */

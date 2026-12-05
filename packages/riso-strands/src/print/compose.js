@@ -65,7 +65,7 @@ export function createComposer(press) {
 
   function sheet(/** @type {number} */ i) {
     if (!sheets[i]) {
-      sheets[i] = p.createFramebuffer({ antialias: press.antialias, depth: false });
+      sheets[i] = p.createFramebuffer({ antialias: press.display.antialias, depth: false });
       use[i] = "free";
     }
     fit(p, sheets[i], press.drumDensity());
