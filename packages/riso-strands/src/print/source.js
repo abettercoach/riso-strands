@@ -44,6 +44,7 @@ export const EFFECTS = /** @type {const} */ ([
   "streaks",
   "drift",
   "mottle",
+  "wobble",
 ]);
 
 /**
@@ -139,6 +140,16 @@ function anchored(pinned, name, kind, sheet, canvas) {
 `;
 }
 
+// Edges wander by a size on the paper, as a stencil's cut edge and the ink's spread do: the drum
+// is read a little off from the pixel, by a noise field in texture units, so every edge waves by
+// fractions of a millimeter while the screen's dots stay on their grid. Zoomed out, the wander is
+// smaller than a pixel and edges read sharp; zoomed in, it shows. (SPIKE: amplitude and scale.)
+const WOBBLE_AMP = 0.6; // texture units (1/120 in) at strength 1
+/** @param {number} i */
+const wobble = (i) => `  const wq${i} = sp${i} / tu * 0.15 + oWobble${i};
+  const wob${i} = [${nz(`wq${i}`, "g")} - 0.5, ${nz(`wq${i} + [17.3, 5.1]`, "b")} - 0.5] * fxWobble * ${lit(WOBBLE_AMP * 2)} * tu;
+`;
+
 /**
  * One drum's coverage, as strands statements that define `a<i>`.
  * @param {number} i
@@ -169,7 +180,7 @@ function drumSource(i, screen, fx, baked, pinned = false) {
   s += `  const mq${i} = p.clamp(sheetQ + px / zoom, sheetH * -1.0, sheetH);
   const sp${i} = px + ([mr${i}.x * mq${i}.x - mr${i}.y * mq${i}.y, mr${i}.y * mq${i}.x + mr${i}.x * mq${i}.y] - [mr${i}.z, mr${i}.w]) * zoom;
   const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, size.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, size.y);
-  const uv${i} = sp${i} / size;
+${fx.has("wobble") ? wobble(i) : ""}  const uv${i} = ${fx.has("wobble") ? `(sp${i} + wob${i})` : `sp${i}`} / size;
   const raw${i} = p.getTexture(drum${i}, uv${i}).r;
   // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
@@ -343,6 +354,7 @@ export function printSource(config) {
     fx.has("streaks") ||
     fx.has("drift") ||
     fx.has("mottle") ||
+    fx.has("wobble") ||
     boilsSheet ||
     boilsEdges ||
     (pinned && fields.length > 0);
@@ -404,7 +416,7 @@ export function printSource(config) {
   const cap = (/** @type {string} */ n) => n[0].toUpperCase() + n.slice(1);
   for (const e of EFFECTS) if (fx.has(e)) s += view(`fx${cap(e)}`, "Float", `fx.${e}`);
   // Noise-field offsets, per drum: the pull's offset plus where the canvas sits.
-  for (const f of ["streaks", "drift", "mottle"]) {
+  for (const f of ["streaks", "drift", "mottle", "wobble"]) {
     if (!fx.has(/** @type {Effect} */ (f))) continue;
     for (let i = 0; i < drums; i++) s += view(`o${cap(f)}${i}`, "Vector2", `${f}[${i}]`);
   }

@@ -61,7 +61,7 @@ import { bakeSources, printSource } from "./source.js";
 /** Rulings finer than this many device pixels per line on screen are coarsened (ADR-0009). */
 export const MIN_CELL = 3.5;
 /** Effects whose texture is finer than a pixel when zoomed out, so fade with the zoom. */
-const FINE_FX = ["edges", "tooth", "pinholes"];
+const FINE_FX = ["edges", "tooth", "pinholes", "wobble"];
 /** Pinhole cells are named modulo this, so their hash keeps its precision far out. */
 const PIN_WRAP = 4096;
 /**
@@ -177,6 +177,7 @@ function anchor(state, config, size, view, sheet) {
       drift: perDrum("drift", [0.003, 0.003], [5, 0, 0]),
       mottle: perDrum("mottle", [0.05, 0.05], [3, 0, 0]),
       edges: perDrum("edges", [0.45, 0.45], [7, 0, 0]),
+      wobble: perDrum("wobble", [0.15, 0.15], [9, 0, 0]),
       // Pinned pixels read mottle's reach from the noise texture (in the sheet it's baked).
       reach: perDrum("mottle", [0.02, 0.02], [4, 20.5, 23.7]),
       sheet: [...at("sheet", [0.6, 0.6], [0, 0]), ...at("sheet", [0.9, 0.09], [31.7, 12.9])],

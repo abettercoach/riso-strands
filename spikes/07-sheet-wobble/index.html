@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>Spike 07: wobble on the paper</title>
+  <script src="../../node_modules/p5/lib/p5.min.js"></script>
+  <script src="../../packages/riso-strands/dist/riso-strands.js"></script>
+  <script src="../../packages/artwork/dist/riso-strands-artwork.js"></script>
+  <script src="../../examples/shared/pan-zoom.js"></script>
+  <style>
+    body { margin: 0; background: #ddd; overflow: hidden; font: 13px system-ui, sans-serif; }
+    #wrap { position: fixed; inset: 0; display: grid; grid-template-rows: 1fr 1fr; }
+    @media (min-aspect-ratio: 4/3) { #wrap { grid-template-rows: none; grid-template-columns: 1fr 1fr; } }
+    .pane { position: relative; overflow: hidden; border: 1px solid #0002; }
+    .pane canvas { display: block; touch-action: none; }
+    .tag { position: absolute; left: 8px; top: 8px; z-index: 2; background: #141619d0; color: #eee;
+      padding: 4px 8px; border-radius: 6px; font: 12px/1.4 ui-monospace, Menlo, monospace; pointer-events: none; white-space: pre; }
+    #bar { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 5; display: flex;
+      flex-wrap: wrap; gap: 6px; justify-content: center; align-items: center; background: #f5f0e4ee;
+      padding: 6px 8px; border-radius: 10px; box-shadow: 0 1px 6px #0003; max-width: calc(100vw - 32px); }
+    #bar button { font: inherit; padding: 6px 10px; border-radius: 7px; border: 1px solid #0003; background: #fff; }
+    #bar button.on { background: #222; color: #fff; }
+    #bar label { display: flex; align-items: center; gap: 4px; }
+  </style>
+</head>
+<body>
+<div id="wrap">
+  <div class="pane" id="a"><div class="tag" id="ta"></div></div>
+  <div class="pane" id="b"><div class="tag" id="tb"></div></div>
+</div>
+<div id="bar">
+  <span>Mode</span>
+  <button data-mode="fast1">fast 1×</button>
+  <button data-mode="fast2">fast 2×</button>
+  <button data-mode="full">full</button>
+  <span>Zoom</span>
+  <button data-zoom="0.4">0.4</button>
+  <button data-zoom="1">1</button>
+  <button data-zoom="2.5">2.5</button>
+  <label>Wobble <input id="wob" type="range" min="0" max="2" step="0.05"> <span id="wobv"></span></label>
+</div>
+<script>
+  // Top (or left): today's default, fast 1× drums, no wobble. Bottom (or right): the chosen mode
+  // with the wobble on the paper. Pan, pinch or scroll on either; they stay in step.
+  // URL: ?mode=fast1|fast2|full&wobble=1&zoom=1
+  const url = new URLSearchParams(location.search);
+  const mode = url.get("mode") ?? "fast2";
+  const strength = Number(url.get("wobble") ?? 1);
+  // fast 2× is "full" capped at 2: the print is at 2× either way on a 3× phone (fast caps it at 2),
+  // and the drums go from 1× to 2×.
+  const MODES = {
+    fast1: { quality: "fast" },
+    fast2: { quality: "full", maxDensity: 2 },
+    full: { quality: "full" },
+  };
+  const WORDS = ["belonging", "courage", "play", "honesty", "rest", "curiosity", "care", "craft", "humor", "patience"];
+  const PATTERNS = riso.artwork.PATTERNS;
+
+  // The example's card, with readable words (examples/artwork).
+  function card(i) {
+    const r = (k) => ((Math.sin(i * 91.7 + k * 13.1) * 43758.5453) % 1 + 1) % 1;
+    return {
+      schema: "riso-artwork", version: 1, units: "px",
+      swatches: { a: { inks: { 0: 1 } }, b: { inks: { 1: 1 } } },
+      items: [{ type: "frame", w: 360, h: 360, corner: 10, border: { width: 2.5, swatch: "a" }, items: [
+        { type: "rect", x: 0, y: 0, w: 360, h: 360, inks: { 1: { from: 0.15 + r(1) * 0.3, to: 0.05, angle: 90 } } },
+        { type: "ellipse", x: 40 + r(2) * 60, y: 30 + r(3) * 40, w: 200 + r(4) * 80, h: 200 + r(5) * 80,
+          swatch: "b", pattern: { kind: PATTERNS[i % PATTERNS.length], spacing: 7 + r(6) * 5, weight: 0.45, origin: [r(7), r(8)] }, rotate: r(9) * 90 },
+        { type: "rect", x: 30, y: 250, w: 300, h: 80, corner: 12, swatch: "a" },
+        { type: "text", x: 30, y: 250, w: 300, h: 80, text: WORDS[i % WORDS.length], size: 46, weight: 700,
+          align: "center", verticalAlign: "middle", swatch: "paper", knockout: true },
+        { type: "text", x: 24, y: 18, w: 312, h: 40, text: String(i + 1).padStart(3, "0"), size: 20, swatch: "a" },
+        { type: "text", x: 24, y: 190, w: 312, h: 40, text: "small type, 14 px", size: 14, swatch: "a" },
+      ] }],
+    };
+  }
+
+  const panes = [];
+  // One view for both; each frame both presses copy it.
+  const view = { x: 0, y: 0, zoom: Number(url.get("zoom") ?? 1) };
+  // Start on the first card's word (sheet point 110, 165), centered in a pane.
+  const box = document.getElementById("a").getBoundingClientRect();
+  view.x = 110 - box.width / 2 / view.zoom;
+  view.y = 165 - box.height / 2 / view.zoom;
+
+  function pane(el, tag, opts, wobble, label) {
+    new p5((p) => {
+      let press, art, seen, me;
+      p.setup = () => {
+        const r = el.getBoundingClientRect();
+        p.createCanvas(r.width, r.height, p.WEBGL).parent(el);
+        press = riso.createPress(p, { inks: ["black", "black"], units: "px", seed: 3, ...opts,
+          effects: wobble === null ? undefined : { wobble } });
+        press.drum(1).screen.angle = 15;
+        art = riso.artwork(press, { defaultFont: "Georgia" });
+        for (let i = 0; i < 16; i++) art.place(card(i), { x: 20 + (i % 4) * 200, y: 20 + Math.floor(i / 4) * 200, scale: 0.5, rotate: (i % 5) - 2 });
+        // Gestures move this press's view; copy it to the shared one.
+        panZoom(p, press);
+        seen = { ...view };
+        Object.assign(press.view, view);
+        panes.push(me = { p, press, label, tag });
+      };
+      p.draw = () => {
+        // A gesture on this pane moved its view: that becomes the shared one.
+        const v = press.view;
+        if (v.x !== seen.x || v.y !== seen.y || v.zoom !== seen.zoom) Object.assign(view, { x: v.x, y: v.y, zoom: v.zoom });
+        Object.assign(press.view, view);
+        seen = { ...view };
+        const t0 = performance.now();
+        art.draw();
+        press.print();
+        const ms = performance.now() - t0;
+        const d = press.density(), dd = press.drumDensity();
+        tag.textContent = `${me.label}\nprint ${d}×  drums ${dd}×  zoom ${view.zoom.toFixed(2)}\ncpu ${ms.toFixed(1)} ms  ${p.frameRate().toFixed(0)} fps`;
+      };
+      p.windowResized = () => { const r = el.getBoundingClientRect(); p.resizeCanvas(r.width, r.height); };
+    });
+  }
+
+  pane(document.getElementById("a"), document.getElementById("ta"), MODES.fast1, null, "today: fast 1×, no wobble");
+  pane(document.getElementById("b"), document.getElementById("tb"), MODES[mode], strength, `${{ fast1: "fast 1×", fast2: "fast 2×", full: "full" }[mode]}, wobble ${strength}`);
+
+  for (const b of document.querySelectorAll("[data-mode]")) {
+    b.classList.toggle("on", b.dataset.mode === mode);
+    b.onclick = () => { url.set("mode", b.dataset.mode); url.set("zoom", view.zoom.toFixed(2)); location.search = url; };
+  }
+  for (const b of document.querySelectorAll("[data-zoom]")) {
+    b.onclick = () => {
+      // Zoom about the middle of the pane.
+      const pn = panes[0], cx = pn.p.width / 2, cy = pn.p.height / 2, z = Number(b.dataset.zoom);
+      view.x += cx / view.zoom - cx / z; view.y += cy / view.zoom - cy / z; view.zoom = z;
+      for (const q of panes) Object.assign(q.press.view, view);
+    };
+  }
+  const wob = document.getElementById("wob"), wobv = document.getElementById("wobv");
+  wob.value = strength; wobv.textContent = strength.toFixed(2);
+  wob.oninput = () => {
+    const v = Number(wob.value);
+    wobv.textContent = v.toFixed(2);
+    const pn = panes[1];
+    if (pn) { pn.press.effects.wobble = v; pn.label = pn.label.replace(/wobble [\d.]+/, `wobble ${v}`); }
+    url.set("wobble", v); history.replaceState(null, "", "?" + url);
+  };
+</script>
+</body>
+</html>

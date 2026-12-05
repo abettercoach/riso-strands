@@ -46,8 +46,9 @@ const EFFECT_DEFAULTS = {
   streaks: 0.08,
   drift: 0.08,
   mottle: 0.3,
+  wobble: 1,
 };
-const OFF_BY_DEFAULT = new Set(["mottle"]);
+const OFF_BY_DEFAULT = new Set(["mottle", "wobble"]);
 // What changes from pull to pull by default: the ink, not the paper or the stencil.
 const BOIL_DEFAULTS = {
   rate: 12,
@@ -58,10 +59,11 @@ const BOIL_DEFAULTS = {
   streaks: 1,
   drift: 1,
   mottle: 1,
+  wobble: 0,
 };
 const REGISTRATION_MM = 0.15;
 // Noise fields that move with boil; tooth and paper texture share the sheet.
-const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
+const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet", "wobble"];
 
 /**
  * @typedef {import("./color/data.js").InkName | import("./color/types.js").Ink} InkSpec
