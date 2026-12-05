@@ -41,6 +41,7 @@
   <span>Far out</span>
   <button data-far="coarsen">coarser dots</button>
   <button data-far="fade">fade to tone</button>
+  <label><input id="wz" type="checkbox"> follows zoom</label>
   <label>Wobble <input id="wob" type="range" min="0" max="2" step="0.05"> <span id="wobv"></span></label>
 </div>
 <script>
@@ -49,8 +50,10 @@
   // URL: ?mode=fast1|fast2|full&wobble=1&zoom=1
   const url = new URLSearchParams(location.search);
   const mode = url.get("mode") ?? "fast2";
-  const strength = Number(url.get("wobble") ?? 1);
+  const strength = Number(url.get("wobble") ?? 0.5);
   let far = url.get("far") ?? "fade";
+  // The owner's curve: no wobble at zoom 0.4, rising to the slider's strength at zoom 2.
+  let wobbleZoom = url.get("wz") !== "0";
   // fast 2× is "full" capped at 2: the print is at 2× either way on a 3× phone (fast caps it at 2),
   // and the drums go from 1× to 2×.
   const MODES = {
@@ -111,13 +114,16 @@
         if (v.x !== seen.x || v.y !== seen.y || v.zoom !== seen.zoom) Object.assign(view, { x: v.x, y: v.y, zoom: v.zoom });
         Object.assign(press.view, view);
         press.view.far = bottom ? far : "coarsen";
+        press.view.wobbleZoom = bottom && wobbleZoom;
         seen = { ...view };
         const t0 = performance.now();
         art.draw();
         press.print();
         const ms = performance.now() - t0;
         const d = press.density(), dd = press.drumDensity();
-        tag.textContent = `${me.label}${bottom ? `, far: ${far === "fade" ? "fade to tone" : "coarser dots"}` : ""}\nprint ${d}×  drums ${dd}×  zoom ${view.zoom.toFixed(2)}\ncpu ${ms.toFixed(1)} ms  ${p.frameRate().toFixed(0)} fps`;
+        const ramp = Math.min(1, Math.max(0, Math.log(view.zoom / 0.4) / Math.log(5)));
+        const now = bottom ? `\nwobble here ${((press.effects.wobble ?? 0) * (wobbleZoom ? ramp : 1)).toFixed(2)}${wobbleZoom ? " (follows zoom)" : ""}` : "";
+        tag.textContent = `${me.label}${bottom ? `, far: ${far === "fade" ? "fade to tone" : "coarser dots"}` : ""}${now}\nprint ${d}×  drums ${dd}×  zoom ${view.zoom.toFixed(2)}\ncpu ${ms.toFixed(1)} ms  ${p.frameRate().toFixed(0)} fps`;
       };
       p.windowResized = () => { const r = el.getBoundingClientRect(); p.resizeCanvas(r.width, r.height); };
     });
@@ -142,6 +148,9 @@
   const showFar = () => { for (const b of farButtons) b.classList.toggle("on", b.dataset.far === far); };
   for (const b of farButtons) b.onclick = () => { far = b.dataset.far; url.set("far", far); history.replaceState(null, "", "?" + url); showFar(); };
   showFar();
+  const wz = document.getElementById("wz");
+  wz.checked = wobbleZoom;
+  wz.onchange = () => { wobbleZoom = wz.checked; url.set("wz", wobbleZoom ? "1" : "0"); history.replaceState(null, "", "?" + url); };
   const wob = document.getElementById("wob"), wobv = document.getElementById("wobv");
   wob.value = strength; wobv.textContent = strength.toFixed(2);
   wob.oninput = () => {

@@ -33,6 +33,8 @@ import { bakeSources, printSource } from "./source.js";
  * @property {number[]} at The sheet position at the canvas's top-left, in sheet pixels.
  * @property {number} zoom Device pixels per sheet pixel.
  * @property {boolean} [exact] Don't coarsen rulings or fade fine texture when zoomed out.
+ * @property {boolean} [wobbleZoom] SPIKE: the wobble follows the owner's zoom curve: none at
+ *   zoom 0.4 and below, full at 2 and above, even per doubling between.
  * @property {"coarsen" | "fade"} [far] SPIKE: when cells get too small to show, coarsen the
  *   ruling (default) or fade the screen into flat tone at the set ruling.
  */
@@ -188,7 +190,12 @@ function anchor(state, config, size, view, sheet) {
       sheetQ: [0, 1].map((k) => Math.min(Math.max(V[k] - C[k], -C[k] * 2 - size[k] / z), C[k] * 2)),
       sheetH: C,
       tu: tuD,
-      fx: Object.fromEntries(Object.entries(fx).map(([e, v]) => [e, FINE_FX.includes(e) ? v * fade : v])),
+      fx: Object.fromEntries(
+        Object.entries(fx).map(([e, v]) => [
+          e,
+          e === "wobble" && view.wobbleZoom ? v * wobbleRamp(z) : FINE_FX.includes(e) ? v * fade : v,
+        ]),
+      ),
       streaks: perDrum("streaks", [0.04, 0.0015], [13, 0, 0]),
       drift: perDrum("drift", [0.003, 0.003], [5, 0, 0]),
       mottle: perDrum("mottle", [0.05, 0.05], [3, 0, 0]),
@@ -207,6 +214,14 @@ function anchor(state, config, size, view, sheet) {
       grain: [wrap(Vt[0], 1), wrap(Vt[1], 1), wrap(Math.floor(Vt[0]), 64), wrap(Math.floor(Vt[1]), 64)],
     },
   };
+}
+
+/** SPIKE: the wobble's share at a zoom: 0 at 0.4 and below, 1 at 2 and above, even per doubling. */
+export const WOBBLE_ZOOM = [0.4, 2];
+/** @param {number} z */
+function wobbleRamp(z) {
+  const [a, b] = WOBBLE_ZOOM;
+  return Math.min(1, Math.max(0, Math.log(z / a) / Math.log(b / a)));
 }
 
 /** @param {number} a @param {number} b @param {number} x */
