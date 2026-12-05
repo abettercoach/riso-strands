@@ -284,6 +284,9 @@ export function buildScene(placements, ctx) {
             inkOf({ ...o, inks: undefined, swatch: id }, env.swatches, t),
           devicePx: (pinned ? 1 : ctx.view.zoom) * ctx.drumDensity,
           visible,
+          // A part's fill (pattern or gradient) across the text box, as for shapes.
+          styleOf: (/** @type {any} */ part, /** @type {number[]} */ box, /** @type {number} */ angle) =>
+            styleFor(o, part, box, angle, t.s),
         });
       } else if (o.type in { rect: 1, ellipse: 1, triangle: 1, line: 1 }) {
         shape(o, t, env);

@@ -146,3 +146,27 @@ test("zooming, type not set yet shows its last piece stretched, not bars", async
   expect(r.pending).toBe(true);
   expect(r.bars).toBe(0);
 });
+
+test("type takes a pattern and a gradient, as shapes do", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     const word = (more) => ({ type: "text", x: 0, y: 0, w: 128, h: 64, text: "███", size: 48, align: "center", verticalAlign: "middle", inset: 0, ...more });
+     const ink = () => { let s = 0, n = 0; for (let y = 8; y < 56; y++) for (let x = 8; x < 120; x++) { s += drumAt(0, x, y); n++; } return s / n; };
+     const half = (x0, x1) => { let s = 0, n = 0; for (let y = 16; y < 48; y++) for (let x = x0; x < x1; x++) { s += drumAt(0, x, y); n++; } return s / n; };
+     const pl = art.place(doc([word({ inks: { 0: 1 } })]));
+     art.draw();
+     for (let i = 0; i < 5 && art.stats.pending; i++) art.draw();
+     const solid = ink();
+     pl.set(riso.artwork.parse(doc([word({ inks: { 0: 1 }, pattern: { kind: "lines", spacing: 6, weight: 0.4 } })])).artwork);
+     for (let i = 0; i < 5 && (i === 0 || art.stats.pending); i++) art.draw();
+     const patterned = ink();
+     pl.set(riso.artwork.parse(doc([word({ inks: { 0: { from: 1, to: 0, angle: 0 } } })])).artwork);
+     for (let i = 0; i < 5 && (i === 0 || art.stats.pending); i++) art.draw();
+     return { solid, patterned, left: half(10, 50), right: half(78, 118) };`,
+  );
+  expect(r.solid).toBeGreaterThan(60);
+  expect(r.patterned).toBeLessThan(r.solid * 0.75);
+  expect(r.patterned).toBeGreaterThan(r.solid * 0.15);
+  expect(r.left).toBeGreaterThan(r.right + 40);
+});

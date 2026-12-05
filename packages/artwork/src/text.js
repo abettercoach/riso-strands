@@ -272,7 +272,7 @@ export function createTypesetter(p, options) {
    * @param {any} o
    * @param {import("./scene.js").Xf} t
    * @param {import("./scene.js").Emit} emit
-   * @param {{inkOf: (o: any) => {ink: any}[], devicePx: number, visible: (cx: number, cy: number, hw: number, hh: number, angle: number) => null | number[], swatchInk: (id: string) => {ink: any}[]}} env
+   * @param {{inkOf: (o: any) => {ink: any}[], devicePx: number, visible: (cx: number, cy: number, hw: number, hh: number, angle: number) => null | number[], swatchInk: (id: string) => {ink: any}[], styleOf: (part: any, box: number[], angle: number) => any}} env
    */
   function emitText(o, t, emit, env) {
     const { lines, style: st } = layout(o);
@@ -291,10 +291,14 @@ export function createTypesetter(p, options) {
     const fillParts = outline?.only ? [] : env.inkOf(o);
     const outlineParts = outline ? (outline.swatch ? env.swatchInk(outline.swatch) : env.inkOf(o)) : [];
     if (outline?.swatch) for (const part of outlineParts) part.ink = { ...part.ink, holdback: 0 };
-    emit.style = solidStyle([cx, cy, hw, hh], angle);
+    // Each part's fill (a pattern, or a gradient's ramp) across the text box, as on a shape.
+    /** @param {any} part */
+    const styleOf = (part) =>
+      env.styleOf?.(part, [cx, cy, hw, hh], angle) ?? solidStyle([cx, cy, hw, hh], angle);
     // Too small to read: gray bars.
     if (st.size * dev < 6) {
       for (const part of fillParts.length ? fillParts : outlineParts) {
+        emit.style = styleOf(part);
         emit.item(part.ink, box, () => {
           for (const l of lines) {
             if (l.width > 0)
@@ -393,6 +397,7 @@ export function createTypesetter(p, options) {
         else atlas.bars++;
       }
       for (const part of parts) {
+        emit.style = styleOf(part);
         emit.item(part.ink, box, () => {
           if (!e) {
             for (const l of lines) {
