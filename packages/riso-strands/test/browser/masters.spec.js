@@ -213,3 +213,32 @@ test("screenAnchor takes only paper or canvas", async ({ page }) => {
   );
   expect(r).toContain('display.screenAnchor is "paper" or "canvas"');
 });
+
+test("the ink film's boil doesn't make masters again; the edges' boil does", async ({ page }) => {
+  const r = /** @type {any} */ (
+    await sketch(
+      page,
+      `const run = (boil) => {
+         const press = riso.createPress(p, { inks: ["blue", "fluorescentPink"], units: "px", seed: 7, effects: { mottle: true } });
+         Object.assign(press.boil, boil);
+         press._masters = true;
+         press.drum(0).draw(() => { p.fill(120); p.rect(-60, -30, 70, 60); });
+         press.drum(1).draw(() => { p.fill(255); p.circle(20, 0, 36); });
+         const made = [];
+         for (const t of [0, 0.5, 1, 1.5]) {
+           press.time = t;
+           press.print();
+           made.push(press.state.renders);
+         }
+         press.remove();
+         return made;
+       };
+       // Defaults: streaks, drift, mottle and pinholes boil; edges don't.
+       return { quiet: run({ mottle: 0 }), edges: run({ mottle: 0, edges: 1 }) };`,
+    )
+  );
+  // Prints at later pulls redraw the ink film but keep the masters.
+  expect(r.quiet[3]).toBe(r.quiet[0]);
+  // Boiling edges change the cut, so the masters are made again.
+  expect(r.edges[3]).toBeGreaterThan(r.edges[0]);
+});

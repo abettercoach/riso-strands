@@ -283,6 +283,27 @@ function anchor(state, config, size, view, sheet) {
   };
 }
 
+/**
+ * What a master pass reads of an anchor's uniforms (ADR-0014): where it sits, the screen's grain
+ * offsets, and the cut edge's effects (ragged edges and wobble, and mottle's reach for its solid
+ * mask). The ink film's and the paper's fields boil every pull and belong to the print.
+ * @param {any} at
+ * @param {import("./source.js").PrintConfig} config
+ */
+function masterInputs(at, config) {
+  if (!at) return null;
+  const fx = new Set(config.effects ?? []);
+  return [
+    at.zoom,
+    at.sheetQ,
+    at.sheetH,
+    at.tu,
+    at.grain,
+    fx.has("edges") ? [at.fx.edges, at.fx.wobble, at.edges, at.wobble] : null,
+    fx.has("mottle") ? at.reach : null,
+  ];
+}
+
 /** Canvas pixels per millimeter of paper at zoom 1 and the web's 96 per inch. */
 const PX_PER_MM = 96 / 25.4;
 /** The edges' wander at full strength, as a share of the shader's amplitude (about 0.065 mm). */
@@ -352,11 +373,12 @@ export function createPrinter(p, config, state) {
         zoom: r.scale / (state.regionDensity ?? 1),
       };
       // Everything a master is made from: the region, the drawing, the screen as placed there,
-      // the effects and their fields (pinned drawing's place follows the view, so it's in atPin).
+      // and the cut edge's effects and fields (pinned drawing's place follows the view, so it's in
+      // atPin). Not the ink film's or the paper's fields, which boil every pull in the print.
       const key = JSON.stringify([
         r,
-        state.at,
-        config.pinned ? state.atPin : null,
+        masterInputs(state.at, config),
+        config.pinned ? masterInputs(state.atPin, config) : null,
         state.drums.map((d) => [
           d.version,
           d.framebuffer.width,
