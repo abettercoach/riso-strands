@@ -170,3 +170,22 @@ test("type takes a pattern and a gradient, as shapes do", async ({ page }) => {
   expect(r.patterned).toBeGreaterThan(r.solid * 0.15);
   expect(r.left).toBeGreaterThan(r.right + 40);
 });
+
+test("a word wider than its box stays whole and overflows it, centred", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     const t = { type: "text", x: 44, y: 12, w: 40, h: 40, text: "authenticity", size: 20, align: "center", verticalAlign: "middle", inset: 4, inks: { 0: 1 } };
+     const lines = art.layoutText(t);
+     art.place(doc([t]));
+     for (let i = 0; i < 5 && (i === 0 || art.stats.pending); i++) art.draw();
+     // Ink left and right of the box (x 44–84).
+     let left = 0, right = 0;
+     for (let y = 12; y < 52; y++) { for (let x = 0; x < 44; x++) if (drumAt(0, x, y) > 128) left++; for (let x = 84; x < 128; x++) if (drumAt(0, x, y) > 128) right++; }
+     return { lines: lines.map((l) => l.text), left, right };`,
+  );
+  expect(r.lines).toEqual(["authenticity"]);
+  expect(r.left).toBeGreaterThan(20);
+  expect(r.right).toBeGreaterThan(20);
+  expect(Math.abs(r.left - r.right)).toBeLessThan(Math.max(r.left, r.right) * 0.6);
+});

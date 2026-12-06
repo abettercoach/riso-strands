@@ -4,6 +4,9 @@
 
 ### Artwork
 
+- A word wider than its text box stays whole and overflows it (centred text overflows both sides
+  evenly), as CSS does by default; it used to be split, its end falling onto a line outside the
+  box. Type that overflows its box prints; a frame around it clips.
 - `placed.set()` parses like `art.place()`: artwork from `parse()` as it is, anything else parsed
   (it used to take anything unchecked). Both take `{ limits }` in their options, for boards bigger
   than untrusted artwork may be (#85).

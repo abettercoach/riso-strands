@@ -122,12 +122,8 @@ export function createTypesetter(p, options) {
         out.push(line.trimEnd());
         line = word.trimStart();
       }
-      while (width(line) > maxW && line.length > 1) {
-        let n = line.length;
-        while (n > 1 && width(line.slice(0, n)) > maxW) n--;
-        out.push(line.slice(0, n));
-        line = line.slice(n);
-      }
+      // A word wider than the box stays whole and overflows it (as CSS's default does); the
+      // frame around it clips.
       out.push(line);
     }
     const lines = out.map((t) => ({
@@ -283,11 +279,31 @@ export function createTypesetter(p, options) {
     const angle = t.angle + (o.rotate ?? 0) * D2R;
     const x0 = cx - hw;
     const y0 = cy - hh;
-    const box = [x0, y0, cx + hw, cy + hh];
-    // Off the canvas: nothing to set (a board's type would otherwise all go into the atlas).
-    if (!env.visible(cx, cy, hw, hh, angle)) return;
-    const dev = env.devicePx * s; // device px per artwork unit
     const outline = o.outline && o.outline.width > 0 ? o.outline : null;
+    // The lines' area in the box (artwork units from its top-left), with room for ascenders,
+    // descenders, italics and outlines. Not clipped to the box: type that overflows it prints (a
+    // frame around it clips).
+    const m = st.size * 0.3 + (outline ? outline.width : 0);
+    const area = lines.length
+      ? [
+          Math.min(...lines.map((l) => l.x)) - m,
+          Math.min(...lines.map((l) => l.y)) - st.size * st.sy - m,
+          Math.max(...lines.map((l) => l.x + l.width)) + m,
+          Math.max(...lines.map((l) => l.y)) + st.size * 0.35 * st.sy + m,
+        ]
+      : [0, 0, o.w, o.h];
+    if (area[2] <= area[0] || area[3] <= area[1]) return;
+    // That area on the canvas: its center (turned with the box) and half size.
+    const ax = ((area[0] + area[2]) / 2 - o.w / 2) * s;
+    const ay = ((area[1] + area[3]) / 2 - o.h / 2) * s;
+    const rcx = cx + Math.cos(angle) * ax - Math.sin(angle) * ay;
+    const rcy = cy + Math.sin(angle) * ax + Math.cos(angle) * ay;
+    const rhw = ((area[2] - area[0]) / 2) * s;
+    const rhh = ((area[3] - area[1]) / 2) * s;
+    const box = [rcx - rhw, rcy - rhh, rcx + rhw, rcy + rhh];
+    // Off the canvas: nothing to set (a board's type would otherwise all go into the atlas).
+    if (!env.visible(rcx, rcy, rhw, rhh, angle)) return;
+    const dev = env.devicePx * s; // device px per artwork unit
     const fillParts = outline?.only ? [] : env.inkOf(o);
     const outlineParts = outline ? (outline.swatch ? env.swatchInk(outline.swatch) : env.inkOf(o)) : [];
     if (outline?.swatch) for (const part of outlineParts) part.ink = { ...part.ink, holdback: 0 };
@@ -317,27 +333,18 @@ export function createTypesetter(p, options) {
       }
       return;
     }
-    // The lines' area (with room for ascenders, descenders, italics and outlines), not the whole
-    // box: a word in a big box would otherwise take the box's worth of atlas. If that piece would
-    // take more than half the atlas, only the part on screen, rounded out so small pans reuse it.
-    // (A piece keeps its key while the card moves or turns.)
+    // The lines' area, not the whole box: a word in a big box would otherwise take the box's
+    // worth of atlas. If that piece would take more than half the atlas, only the part on screen,
+    // rounded out so small pans reuse it. (A piece keeps its key while the card moves or turns.)
     // Resolution in half-octave steps at or above the screen's: at most 1.41× the pixels needed
     // each way (whole octaves cost up to 4× the atlas).
     const res = 2 ** (Math.ceil(2 * Math.log2(Math.max(dev, 1 / 64))) / 2);
-    const m = st.size * 0.3 + (outline ? outline.width : 0);
-    let crop = [0, 0, o.w, o.h];
-    if (lines.length) {
-      const lx0 = Math.min(...lines.map((l) => l.x)) - m;
-      const lx1 = Math.max(...lines.map((l) => l.x + l.width)) + m;
-      const ly0 = Math.min(...lines.map((l) => l.y)) - st.size * st.sy - m;
-      const ly1 = Math.max(...lines.map((l) => l.y)) + st.size * 0.35 * st.sy + m;
-      crop = [Math.max(0, lx0), Math.max(0, ly0), Math.min(o.w, lx1), Math.min(o.h, ly1)];
-      if (crop[2] <= crop[0] || crop[3] <= crop[1]) return;
-    }
+    let crop = area;
     if (Math.max(crop[2] - crop[0], crop[3] - crop[1]) * res > A / 2) {
-      const vis = env.visible(cx, cy, hw, hh, angle);
+      const vis = env.visible(rcx, rcy, rhw, rhh, angle);
       if (!vis) return;
-      const v = vis.map((x) => x / s);
+      // From the area's top-left in drawing px to the box's, in artwork units.
+      const v = vis.map((x, i) => x / s + area[i % 2]);
       crop = [
         Math.max(crop[0], v[0]),
         Math.max(crop[1], v[1]),
