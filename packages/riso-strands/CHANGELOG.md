@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Artwork
+
+- Zooming no longer leaves type set softer (heavier and blurred, most visible on small type). Type
+  is set softer only when one view's type doesn't fit the atlas, and goes back to full sharpness
+  once a view fits, without waiting for more draws; `stats.pending` stays true until it does.
+- A knockout on an object with a gradient fades with the gradient: it takes away as much as the
+  object puts down, so a fading shape no longer leaves a hard paper hole in the inks under it.
+
 ## 0.2.0-beta.3 (2026-12-05)
 
 ### Artwork

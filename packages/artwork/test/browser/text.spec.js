@@ -110,7 +110,8 @@ test("type off the canvas isn't set; more type than the atlas holds settles, set
     page,
     `const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
      const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
-     const word = (x, y) => ({ type: "text", x, y, w: 120, h: 60, text: "Wg", size: 40, inks: { 0: 1 } });
+     // Each word its own (the same text shares one piece).
+     const word = (x, y, i = 0) => ({ type: "text", x, y, w: 120, h: 60, text: "Wg" + i, size: 40, inks: { 0: 1 } });
      // 200 words far off the canvas, and one on it: only that one is set.
      const off = riso.artwork(press, { atlasSize: 256 });
      off.place(doc([word(0, 0), ...Array.from({ length: 200 }, (_, i) => word(1000 + (i % 20) * 130, 1000 + Math.floor(i / 20) * 70))]));
@@ -119,14 +120,42 @@ test("type off the canvas isn't set; more type than the atlas holds settles, set
      off.remove();
      // 40 words on the canvas in a 256-px atlas: it fills, and type is set softer until it fits.
      const many = riso.artwork(press, { atlasSize: 256 });
-     many.place(doc(Array.from({ length: 40 }, (_, i) => word((i % 8) * 16 - 30, Math.floor(i / 8) * 12 - 30))));
+     many.place(doc(Array.from({ length: 40 }, (_, i) => word((i % 8) * 16 - 30, Math.floor(i / 8) * 12 - 30, i))));
      let draws = 0;
      while (draws < 60 && (draws === 0 || many.stats.pending)) { many.draw(); draws++; }
-     return { offSettled, manySettled: !many.stats.pending, draws, bars: many.type.bars };`,
+     const softer = many.type.squeeze;
+     // Panned to where only a few words show, drawing only while pending: set sharper again.
+     press.view.x = 170;
+     press.view.y = 80;
+     let more = 0;
+     while (more < 60 && (more === 0 || many.stats.pending)) { many.draw(); more++; }
+     return { offSettled, manySettled: !many.stats.pending, draws, bars: many.type.bars, softer, after: many.type.squeeze, more, settledAgain: !many.stats.pending };`,
   );
   expect(r.offSettled).toBe(true);
   expect(r.manySettled).toBe(true);
   expect(r.draws).toBeLessThan(60);
+  expect(r.bars).toBe(0);
+  expect(r.softer).toBeLessThan(1);
+  expect(r.after).toBeGreaterThan(r.softer);
+  expect(r.settledAgain).toBe(true);
+});
+
+test("zooming through sizes that fill the atlas doesn't leave type set softer", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     const art = riso.artwork(press, { atlasSize: 256 });
+     art.place(doc(Array.from({ length: 6 }, (_, i) => ({ type: "text", x: (i % 3) * 40, y: Math.floor(i / 3) * 30, w: 40, h: 30, text: "Wg" + i, size: 14, inks: { 0: 1 } }))));
+     const settle = () => { for (let i = 0; i < 40 && (i === 0 || art.stats.pending); i++) art.draw(); };
+     settle();
+     // Each zoom step sets the same type again at a new size, filling the atlas on the way.
+     for (const z of [1.2, 1.5, 1.8, 2.2, 2.6, 2.2, 1.8, 1.5, 1.2, 1]) { press.view.zoom = z; art.draw(); art.draw(); }
+     settle();
+     return { squeeze: art.type.squeeze, pending: art.stats.pending, bars: art.type.bars };`,
+  );
+  expect(r.squeeze).toBe(1);
+  expect(r.pending).toBe(false);
   expect(r.bars).toBe(0);
 });
 

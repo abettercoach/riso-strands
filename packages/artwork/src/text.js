@@ -12,12 +12,12 @@ const NATIVE_TRACKING =
 const D2R = Math.PI / 180;
 /** New atlas pieces drawn per frame; the rest wait as gray bars. */
 const BUDGET = 16;
-// When the atlas can't hold the type on screen: each step sets it 0.7× as sharp, down to a quarter,
-// if it fills again within a few frames of starting over; back up once it uses under a third.
+// When one view's type doesn't fit the atlas: each step sets it 0.7× as sharp, down to a quarter.
+// A step back up once a view's type is all set and its pieces cover under 0.3 of the atlas (about
+// 0.6 a step sharper, leaving room for how they pack).
 const SQUEEZE_STEP = 0.7;
 const SQUEEZE_MIN = 0.25;
-const SQUEEZE_WITHIN = 6;
-const SQUEEZE_RELAX = 30;
+const SQUEEZE_ROOM = 0.3;
 
 /**
  * @typedef {object} FontSpec
@@ -184,10 +184,14 @@ export function createTypesetter(p, options) {
     saturated: false,
     // Fonts changed: start over at the next frame.
     reset: false,
-    // Sharpness of all type, 1 down to SQUEEZE_MIN, when the atlas can't hold it at full; frames
-    // since it last started over.
+    // Sharpness of all type, 1 down to SQUEEZE_MIN, when the atlas can't hold it at full; the view
+    // that needed it.
     squeeze: 1,
-    age: 0,
+    squeezeKey: "",
+    /** The view the last frame showed, and the area of the pieces it used. */
+    key: "",
+    used: 0,
+    usedKeys: new Set(),
     // Starting over bumps the generation; the last piece of each text is kept while it's current.
     gen: 0,
     /** Texts drawn as gray bars this frame because their type wasn't set yet. */
@@ -205,6 +209,10 @@ export function createTypesetter(p, options) {
    * @param {(c: CanvasRenderingContext2D) => void} drawFn
    */
   function piece(key, w, h, drawFn) {
+    if (!atlas.usedKeys.has(key)) {
+      atlas.usedKeys.add(key);
+      atlas.used += (Math.ceil(w) + 2) * (Math.ceil(h) + 2);
+    }
     const hit = atlas.map.get(key);
     if (hit) return hit;
     if (atlas.saturated) return null;
@@ -251,40 +259,45 @@ export function createTypesetter(p, options) {
    * @param {string} [key] What the frame shows: the view and the artwork's version.
    */
   function frame(key = "") {
+    // The last frame's view, all set, with room to set it sharper.
+    const sharpen = !atlas.pending && canSharpen();
+    atlas.key = key;
+    atlas.used = 0;
+    atlas.usedKeys.clear();
     atlas.budget = BUDGET;
     atlas.pending = false;
     atlas.bars = 0;
     if (key !== atlas.fullKey) atlas.saturated = false;
-    atlas.age++;
     if (atlas.reset) {
       atlas.reset = false;
       atlas.fullKey = "";
       startOver();
     } else if (atlas.full) {
-      // Full again soon after starting over: more type on screen than the atlas holds at this
-      // sharpness. Set it all a step softer rather than leave some as bars (down to a quarter).
-      if (atlas.age <= SQUEEZE_WITHIN && atlas.squeeze > SQUEEZE_MIN) {
-        atlas.squeeze = Math.max(SQUEEZE_MIN, atlas.squeeze * SQUEEZE_STEP);
+      if (!key || key !== atlas.fullKey) {
+        // Another view (zooming sets the same type again at new sizes): start over for this one.
         atlas.fullKey = key;
         startOver();
-        return;
-      }
-      if (key && key === atlas.fullKey) {
-        atlas.saturated = true;
-        return;
-      }
-      atlas.fullKey = key;
-      startOver();
-    } else if (atlas.squeeze < 1 && atlas.age > SQUEEZE_RELAX && (atlas.y + atlas.row) / A < 0.3) {
-      // Plenty of room again (the view or the artwork changed): a step sharper.
+      } else if (atlas.squeeze > SQUEEZE_MIN) {
+        // Full again in the same view: more type on screen than the atlas holds at this sharpness.
+        // Set it all a step softer rather than leave some as bars.
+        atlas.squeeze = Math.max(SQUEEZE_MIN, atlas.squeeze * SQUEEZE_STEP);
+        atlas.squeezeKey = key;
+        startOver();
+      } else atlas.saturated = true;
+    } else if (sharpen) {
+      // Another view, all set with room to spare: a step sharper.
       atlas.squeeze = Math.min(1, atlas.squeeze / SQUEEZE_STEP);
       startOver();
     }
   }
 
+  /** Type set softer for another view, whose pieces have room to be set a step sharper. */
+  function canSharpen() {
+    return atlas.squeeze < 1 && atlas.key !== atlas.squeezeKey && atlas.used / (A * A) < SQUEEZE_ROOM;
+  }
+
   /** Empties the atlas: every piece is set again. */
   function startOver() {
-    atlas.age = 0;
     atlas.saturated = false;
     atlas.map.clear();
     atlas.gen++;
@@ -497,12 +510,17 @@ export function createTypesetter(p, options) {
     get version() {
       return version;
     },
+    /** Type still to set, or to set sharper: draw again. */
     get pending() {
-      return atlas.pending;
+      return atlas.pending || canSharpen();
     },
     /** Texts drawn as gray bars in the last frame, waiting for their type. */
     get bars() {
       return atlas.bars;
+    },
+    /** How sharp type is set: 1, or less while the atlas can't hold the view's type. */
+    get squeeze() {
+      return atlas.squeeze;
     },
     atlas: img,
     fontsChanged,
