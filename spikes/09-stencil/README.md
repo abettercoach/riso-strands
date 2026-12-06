@@ -78,6 +78,6 @@ Split the print into a stencil pass (on change) and a print pass (every frame); 
 on the paper, finer than the screen, for sheet drawing; offer screen-anchored tints as a named
 option, with paper-anchored dots the default. Build it behind an opt-in switch, today's pass
 kept, in steps: the split at screen resolution with identical output, then the stencil on the
-paper, then the option. Measure memory on the iPhone before the second step. Decision: ADR-0014.
+paper, then the option. Measure memory on the iPhone before the second step. Decision: the stencil ADR.
 
 Not measured yet: memory and rebuild time on the iPhone; overprints of several inks in D.
