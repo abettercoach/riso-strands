@@ -125,8 +125,8 @@ test("type off the canvas isn't set; type that doesn't fit at its size is set sm
      return (async () => {
        let draws = 0;
        let bars = 0;
-       while (draws < 200 && (draws === 0 || many.stats.pending)) { many.draw(); bars = Math.max(bars, many.type.bars); draws++; await tick(); }
-       return { offSettled, manySettled: !many.stats.pending, draws, bars, softer: many.type.softer };
+       while (draws < 200 && (draws === 0 || many.stats.pending)) { many.draw(); bars = Math.max(bars, many.type.stats.bars); draws++; await tick(); }
+       return { offSettled, manySettled: !many.stats.pending, draws, bars, softer: many.type.stats.softer };
      })();`,
   );
   expect(r.offSettled).toBe(true);
@@ -151,7 +151,7 @@ test("more type on screen than the atlas holds at any size: it settles, and only
      return (async () => {
        let draws = 0;
        while (draws < 200 && (draws === 0 || art.stats.pending)) { art.draw(); draws++; await tick(); }
-       return { settled: !art.stats.pending, draws, bars: art.type.bars };
+       return { settled: !art.stats.pending, draws, bars: art.type.stats.bars };
      })();`,
   );
   expect(r.settled).toBe(true);
@@ -173,7 +173,7 @@ test("one big stamp stays within the atlas, so the type beside it stays sharp", 
      const tick = () => new Promise((r) => setTimeout(r, 0));
      return (async () => {
        for (let i = 0; i < 200 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
-       return { softer: art.type.softer, pending: art.stats.pending, bars: art.type.bars };
+       return { softer: art.type.stats.softer, pending: art.stats.pending, bars: art.type.stats.bars };
      })();`,
   );
   expect(r.softer).toBe(0);
@@ -196,11 +196,11 @@ test("zooming leaves no type set softer, and no frame of bars", async ({ page })
        let bars = 0;
        for (const z of [0.9, 1.2, 1.5, 1.8, 2.4, 3.3, 2.4, 1.8, 1.5, 1.2, 1, 0.9, 1.2]) {
          press.view.zoom = z;
-         for (let k = 0; k < 2; k++) { art.draw(); bars = Math.max(bars, art.type.bars); await tick(); }
+         for (let k = 0; k < 2; k++) { art.draw(); bars = Math.max(bars, art.type.stats.bars); await tick(); }
        }
        press.view.zoom = 1;
        await settle();
-       return { bars, softer: art.type.softer, pending: art.stats.pending };
+       return { bars, softer: art.type.stats.softer, pending: art.stats.pending };
      })();`,
   );
   expect(r.bars).toBe(0);
@@ -221,9 +221,9 @@ test("panning across more type than the atlas holds distributes old shelves for 
      let bars = 0;
      for (let x = 0; x < 6000; x += 100) {
        press.view.x = x;
-       for (let k = 0; k < 3; k++) { art.draw(); bars = Math.max(bars, art.type.bars); }
+       for (let k = 0; k < 3; k++) { art.draw(); bars = Math.max(bars, art.type.stats.bars); }
      }
-     return { bars, distributed: art.type.distributed };`,
+     return { bars, distributed: art.type.stats.distributed };`,
   );
   expect(r.bars).toBe(0);
   expect(r.distributed).toBeGreaterThan(0);
@@ -264,7 +264,7 @@ test("zooming, type not set yet shows its last piece stretched, not bars", async
        // canvas: every stamp needs setting again, more than a frame's budget.
        press.view.zoom = 1.4;
        art.draw();
-       return { settled, pending: art.stats.pending, bars: art.type.bars };
+       return { settled, pending: art.stats.pending, bars: art.type.stats.bars };
      })();`,
   );
   expect(r.settled).toBe(true);
@@ -288,14 +288,14 @@ test("a deck placed and readied: zooming across levels shows no bars, its fields
        let done = false;
        art.ready().then(() => { done = true; });
        await drawUntil(() => done);
-       const atLoad = art.type.fields.made;
+       const atLoad = art.type.stats.fields.made;
        let bars = 0;
        for (const z of [1.4, 2, 3, 2, 1.4, 1]) {
          press.view.zoom = z;
-         for (let k = 0; k < 15; k++) { art.draw(); bars = Math.max(bars, art.type.bars); await tick(); }
+         for (let k = 0; k < 15; k++) { art.draw(); bars = Math.max(bars, art.type.stats.bars); await tick(); }
        }
        await drawUntil(() => !art.stats.pending);
-       return { done, atLoad, onMain: art.type.fields.made - atLoad, off: art.type.fields.madeOff, bars, pending: art.stats.pending };
+       return { done, atLoad, onMain: art.type.stats.fields.made - atLoad, off: art.type.stats.fields.madeOff, bars, pending: art.stats.pending };
      })();`,
   );
   expect(r.done).toBe(true);
@@ -320,7 +320,7 @@ test("the minified build's worker makes fields too", async ({ page }) => {
        await drawUntil(() => !art.stats.pending);
        let solid = 0;
        for (let x = 0; x < 128; x++) for (let y = 0; y < 64; y++) if (drumAt(0, x, y) > 240) solid++;
-       return { off: art.type.fields.madeOff, solid, pending: art.stats.pending };
+       return { off: art.type.stats.fields.madeOff, solid, pending: art.stats.pending };
      })();`,
     { min: true },
   );
@@ -342,7 +342,7 @@ test("without workers, fields are made on the main thread", async ({ page }) => 
        await drawUntil(() => done);
        press.view.zoom = 3;
        await drawUntil(() => !art.stats.pending);
-       return { done, made: art.type.fields.made, off: art.type.fields.madeOff, pending: art.stats.pending, bars: art.type.bars };
+       return { done, made: art.type.stats.fields.made, off: art.type.stats.fields.madeOff, pending: art.stats.pending, bars: art.type.stats.bars };
      })();`,
   );
   expect(r.done).toBe(true);
@@ -366,9 +366,9 @@ test("stamps distributed from the atlas come back from the fields kept, not made
        await drawUntil(() => done);
        const pan = async () => { for (let x = 0; x < 6000; x += 200) { press.view.x = x; await drawUntil(() => !art.stats.pending, 40); } };
        await pan();
-       const made = art.type.fields.made + art.type.fields.madeOff;
+       const made = art.type.stats.fields.made + art.type.stats.fields.madeOff;
        await pan();
-       return { distributed: art.type.distributed, again: art.type.fields.made + art.type.fields.madeOff - made };
+       return { distributed: art.type.stats.distributed, again: art.type.stats.fields.made + art.type.stats.fields.madeOff - made };
      })();`,
   );
   expect(r.distributed).toBeGreaterThan(0);

@@ -623,10 +623,6 @@ export function createTypesetter(p, options) {
     ahead() {
       return pumping ? new Promise((r) => whenAhead.push(() => r(undefined))) : Promise.resolve();
     },
-    /** Fields made on the main thread, off it, and bytes kept. */
-    get fields() {
-      return { made: fields.stats.made, madeOff: fields.stats.madeOff, kept: fields.bytes };
-    },
     fontsReady,
     get version() {
       return version;
@@ -635,17 +631,19 @@ export function createTypesetter(p, options) {
     get pending() {
       return state.pending;
     },
-    /** Texts drawn as gray bars in the last frame for want of a stamp (none fit, none to stand in). */
-    get bars() {
-      return state.bars;
-    },
-    /** Shelves of type distributed to make room (used longest ago, set again if needed), so far. */
-    get distributed() {
-      return atlas.stats.distributed;
-    },
-    /** Stamps set smaller than their size in the last frame: the atlas had no room for them. */
-    get softer() {
-      return state.softer;
+    /**
+     * Readouts for measuring and tests, not settings (not documented, may change): `bars`, texts
+     * drawn as gray bars in the last frame for want of a stamp; `softer`, stamps set a level smaller
+     * in the last frame for want of room; `distributed`, shelves of the atlas handed back for reuse
+     * so far; `fields`, distance fields made on the main thread, off it, and bytes kept.
+     */
+    get stats() {
+      return {
+        bars: state.bars,
+        softer: state.softer,
+        distributed: atlas.stats.distributed,
+        fields: { made: fields.stats.made, madeOff: fields.stats.madeOff, kept: fields.bytes },
+      };
     },
     atlas: atlas.img,
     fontsChanged,
