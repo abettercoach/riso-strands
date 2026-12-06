@@ -4,6 +4,9 @@
 
 ### Artwork
 
+- A paper gap or holdback around type is round: it's grown over rings of samples about 2 pixels
+  apart (was 8 directions, which left star-shaped lobes and stray marks), and the type's piece
+  leaves room for it (it was cut square past 0.3× the type size).
 - When the type on screen is more than the atlas holds, it's all set a step softer (down to a
   quarter of its sharpness) until it fits, instead of leaving what didn't fit as gray bars; it
   sharpens again once there's room.

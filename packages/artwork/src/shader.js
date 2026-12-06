@@ -223,15 +223,31 @@ function objectShader() {
   const guv = p.mix(uvA, uvB, p.clamp((wp - A) / p.max(B, p.vec2(0.000001, 0.000001)), 0, 1));
   let gl = p.getTexture(atlas, guv).r;
   if (k > 3.5 && k < 4.5 && p.abs(grow) > 0.0001) {
-    // Overlap and holdback on type: the max (grow) or min (shrink) over a ring at the distance.
+    // Overlap and holdback on type: the max (grow) or min (shrink) over a disc at the distance,
+    // sampled in rings about 2 device pixels apart (up to 6 rings, 8 to 48 directions each), so
+    // the grown edge stays round instead of starred however large the distance looks.
     const du = ((uvB - uvA) / p.max(B, p.vec2(0.000001, 0.000001))) * p.abs(grow);
+    const rpx = p.abs(grow) / px;
+    const rings = p.clamp(p.ceil(rpx / 2), 1, 6);
+    const dirs = p.clamp(p.ceil(3.1416 * rpx), 8, 48);
     let lo = gl;
     let hi = gl;
-    for (let i = 0; i < 8; i++) {
-      const an = i * 0.785398;
-      const v8 = p.getTexture(atlas, p.clamp(guv + du * p.vec2(p.cos(an), p.sin(an)), uvLo, uvHi)).r;
-      lo = p.min(lo, v8);
-      hi = p.max(hi, v8);
+    for (let j = 1; j < 7; j++) {
+      if (j < rings + 0.5) {
+        const rr = j / rings;
+        const nd = p.max(8, p.ceil(dirs * rr));
+        for (let i = 0; i < 48; i++) {
+          if (i < nd) {
+            const an = (i + 0.5 * p.mod(j, 2)) * (6.2831853 / nd);
+            const v8 = p.getTexture(
+              atlas,
+              p.clamp(guv + du * rr * p.vec2(p.cos(an), p.sin(an)), uvLo, uvHi),
+            ).r;
+            lo = p.min(lo, v8);
+            hi = p.max(hi, v8);
+          }
+        }
+      }
     }
     gl = p.mix(lo, hi, p.step(0, grow));
   }
