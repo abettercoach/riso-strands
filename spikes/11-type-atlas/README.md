@@ -71,6 +71,21 @@ had made a new key, and a new conversion, for long lines every frame.
 | distance fields, made when needed | 6 | 40 | 5.8 ms | | 57 |
 | distance fields, made on deck load | 6 | 40 | 3.4 ms | 177 ms (126 stamps) | 0 |
 
+### B: all type as distance fields
+`shader-next.js` (the artwork shader, swapped in like `text.js`) works coverage out from the distance
+(across one device px) for type under `hardEm` device px per em and cuts bigger type hard. The
+distance changes by 4 / (device px per em) per device px at every level (spread = level / 8), so its
+rate gives the type's size on screen. `small.html` compares small type with the browser's drawing.
+
+- One level (64 px/em): small type keeps its serifs and hairlines better than today's hard-cut
+  stamps; at 9 px it's antialiased, close to the browser.
+- A second level (24 px/em, used under 38 device px/em) is weaker on small marks: a Vietnamese grave
+  on ê starts to read as an acute at 13 px, which changes the word. One level keeps it.
+- Stress (100 cards, English): one level can't hold the whole board at 64 px/em (83 start-overs,
+  84 frames with bars, all at whole-board zoom); two levels: 2 start-overs, 3 frames with bars, 337
+  new stamps, 252 stamps made on load in 202 ms. So the small level is needed for room, and its
+  fidelity is the open question (a 32 px/em level, or only for type under `hardEm`).
+
 The remaining bars are small type at whole-board zoom (still a picture per px/em step), not the
 distance fields: distance fields for all type would remove them, if small type looks right.
 

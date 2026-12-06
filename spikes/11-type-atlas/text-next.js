@@ -1,6 +1,7 @@
 // Spike 11's copy of packages/artwork/src/text.js, with the atlas experiments behind switches
 // (globalThis.__atlasExp: emMax, noSoften, steps, evict, sdf: type bigger than that many px per em
-// is stamped at it as a distance field and enlarged). All off: the library as it is. Counters
+// is stamped at it as a distance field and enlarged; sdfAll: all type as distance fields, at sdf
+// px per em, or sdfSmall for type under 1.6 × sdfSmall on screen). All off: the library as it is. Counters
 // in globalThis.__ta. Not part of the library.
 //
 // Type (ADR-0011): set and drawn with the browser's 2D canvas, so any font the browser loads works
@@ -13,7 +14,7 @@ import { apply, KIND, solidStyle } from "../../packages/artwork/src/scene.js";
 import { DEFAULTS } from "../../packages/artwork/src/schema.js";
 import { toDistanceField } from "./sdf.js";
 
-/** @returns {{emMax?: number, noSoften?: boolean, steps?: boolean, evict?: boolean, sdf?: number}} */
+/** @returns {{emMax?: number, noSoften?: boolean, steps?: boolean, evict?: boolean, sdf?: number, sdfAll?: boolean, sdfSmall?: number}} */
 const X = () => /** @type {any} */ (globalThis).__atlasExp ?? {};
 const TA = () =>
   (/** @type {any} */ (globalThis).__ta ??= { startOvers: 0, newStamps: 0, rasterMs: 0, evictions: 0, full: 0 });
@@ -271,7 +272,7 @@ export function createTypesetter(p, options) {
         c.strokeStyle = "#fff";
         const t1 = performance.now();
         drawFn(c);
-        toDistanceField(c, 0, 0, iw, ih);
+        toDistanceField(c, 0, 0, iw, ih, sdf / 8);
         const ta = TA();
         ta.prepMs = (ta.prepMs ?? 0) + performance.now() - t1;
         ta.prepCount = (ta.prepCount ?? 0) + 1;
@@ -346,7 +347,7 @@ export function createTypesetter(p, options) {
       ta.sdfReused = (ta.sdfReused ?? 0) + 1;
     } else if (sdf) {
       const t1 = performance.now();
-      toDistanceField(actx, x, y, pw - 2, ph - 2);
+      toDistanceField(actx, x, y, pw - 2, ph - 2, sdf / 8);
       const ms = performance.now() - t1;
       const ta = TA();
       ta.sdfCount = (ta.sdfCount ?? 0) + 1;
@@ -524,9 +525,18 @@ export function createTypesetter(p, options) {
     const step = (v) => 2 ** (Math.ceil(2 * Math.log2(Math.max(v, 1 / 64))) / 2);
     // Steps: in px per em, so type of any size at the same px per em shares its stamps.
     // Distance fields: type bigger than x.sdf px per em is stamped at x.sdf and enlarged.
-    const sdf = !!x.sdf && step(st.size * dev) > x.sdf;
-    let res = x.steps
-      ? (sdf ? x.sdf : x.emMax ? Math.min(step(st.size * dev), x.emMax) : step(st.size * dev)) / st.size
+    // All type as distance fields: one level for big type, an optional smaller one for small type.
+    const devEm = st.size * dev;
+    const sdf = x.sdfAll
+      ? x.sdfSmall && devEm < 1.6 * x.sdfSmall
+        ? x.sdfSmall
+        : (x.sdf ?? 64)
+      : x.sdf && step(devEm) > x.sdf
+        ? x.sdf
+        : 0;
+    const steps = x.steps || x.sdfAll;
+    let res = steps
+      ? (sdf || (x.emMax ? Math.min(step(devEm), x.emMax) : step(devEm))) / st.size
       : step(dev);
     if (!x.steps && x.emMax) res = Math.min(res, x.emMax / st.size);
     res *= squeeze;
@@ -554,8 +564,8 @@ export function createTypesetter(p, options) {
     /** In ems, for steps. @param {number} v */
     const em = (v) => Math.round((v / st.size) * 1e4) / 1e4;
     const keyOf = (/** @type {boolean} */ stroke) =>
-      x.steps
-        ? `${fontCSS(st, 100)}|${em(st.tracking)}|${st.sx}|${st.sy}|${em(stroke ? (outline?.width ?? 0) : 0)}|${em(o.w)}|${em(o.h)}|${o.align}|${o.verticalAlign}|${em(o.inset ?? DEFAULTS.inset)}|${Math.round(scale * st.size * 1e3) / 1e3}|${em(qx0)},${em(qy0)},${em(qx1)},${em(qy1)}|${sdf ? "sdf" : ""}|${linesKey}`
+      steps
+        ? `${fontCSS(st, 100)}|${em(st.tracking)}|${st.sx}|${st.sy}|${em(stroke ? (outline?.width ?? 0) : 0)}|${em(o.w)}|${em(o.h)}|${o.align}|${o.verticalAlign}|${em(o.inset ?? DEFAULTS.inset)}|${Math.round(scale * st.size * 1e3) / 1e3}|${em(qx0)},${em(qy0)},${em(qx1)},${em(qy1)}|${sdf ? `sdf${sdf}` : ""}|${linesKey}`
         : `${fontCSS(st, st.size)}|${st.tracking}|${st.sx}|${st.sy}|${stroke ? outline?.width : 0}|${o.w}|${o.h}|${o.align}|${o.verticalAlign}|${o.inset}|${scale}|${qx0},${qy0},${qx1},${qy1}|${linesKey}`;
     const pieceFor = (stroke) =>
       piece(
@@ -650,11 +660,16 @@ export function createTypesetter(p, options) {
    * @param {any} o
    */
   function prepare(o) {
-    if (!X().sdf || o.type !== "text") return;
+    const x = X();
+    if ((!x.sdf && !x.sdfAll) || o.type !== "text") return;
     preparing = true;
     try {
-      const env = { inkOf: one, swatchInk: one, devicePx: (64 * X().sdf) / Math.max(o.size ?? DEFAULTS.size, 1e-6), visible: () => [0, 0, 1e9, 1e9], styleOf: () => null };
-      emitText(o, T0, /** @type {any} */ (noEmit), /** @type {any} */ (env));
+      const size = Math.max(o.size ?? DEFAULTS.size, 1e-6);
+      // Big on screen, and (with a small level) small on screen: each level's stamp.
+      for (const em of x.sdfAll && x.sdfSmall ? [4096, x.sdfSmall] : [4096]) {
+        const env = { inkOf: one, swatchInk: one, devicePx: em / size, visible: () => [0, 0, 1e9, 1e9], styleOf: () => null };
+        emitText(o, T0, /** @type {any} */ (noEmit), /** @type {any} */ (env));
+      }
     } finally {
       preparing = false;
       atlas.bars = 0;
