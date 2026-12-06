@@ -57,4 +57,21 @@ twelve scripts four ways next to the browser's own setting.
   frame 9.6 ms (vs 4.0). It could run in a worker.
 - The mixed-scripts board has only three different giant letters, so it's lighter than English.
 
+### Made once, on deck load
+A distance-field stamp doesn't depend on the zoom (64 px per em for any type bigger than that), so
+each line needs one, ever. `prepare(textObject)` makes them on deck load (the page does it in chunks
+of 20) and keeps them in memory; an evicted stamp is copied back, not converted again. Distance-field
+stamps are also never cropped to the screen (the scale cap keeps them within the atlas): cropping
+had made a new key, and a new conversion, for long lines every frame.
+
+| 100 cards, English | start-overs | frames with bars | 95th-pct frame | made on load | converted while running |
+|---|---|---|---|---|---|
+| today | 612 | 610 | 4.3 ms | | |
+| picture cap + steps + eviction | 20 | 47 | 3.9 ms | | |
+| distance fields, made when needed | 6 | 40 | 5.8 ms | | 57 |
+| distance fields, made on deck load | 6 | 40 | 3.4 ms | 177 ms (126 stamps) | 0 |
+
+The remaining bars are small type at whole-board zoom (still a picture per px/em step), not the
+distance fields: distance fields for all type would remove them, if small type looks right.
+
 Not decided: any library change goes through an ADR.

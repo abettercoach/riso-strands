@@ -215,6 +215,12 @@ export function createTypesetter(p, options) {
     frameNo: 0,
   };
 
+  // Distance-field stamps, kept once made (by prepare() on load, or the first time they're needed):
+  // copying one back into the atlas costs no conversion.
+  /** @type {Map<string, ImageData>} */
+  const sdfCache = new Map();
+  let preparing = false;
+
   /** A shelf with room for pw×ph (making one, or emptying the least recently used one), or null. */
   function shelfFor(/** @type {number} */ pw, /** @type {number} */ ph) {
     const hb = Math.min(A, Math.ceil(ph / 8) * 8);
@@ -252,6 +258,27 @@ export function createTypesetter(p, options) {
    * @param {(c: CanvasRenderingContext2D) => void} drawFn
    */
   function piece(key, w, h, drawFn, sdf = false) {
+    if (preparing) {
+      if (sdf && !sdfCache.has(key)) {
+        const iw = Math.max(1, Math.min(A, Math.ceil(w)));
+        const ih = Math.max(1, Math.min(A, Math.ceil(h)));
+        const c = /** @type {CanvasRenderingContext2D} */ (
+          Object.assign(document.createElement("canvas"), { width: iw, height: ih }).getContext("2d", { willReadFrequently: true })
+        );
+        c.fillStyle = "#000";
+        c.fillRect(0, 0, iw, ih);
+        c.fillStyle = "#fff";
+        c.strokeStyle = "#fff";
+        const t1 = performance.now();
+        drawFn(c);
+        toDistanceField(c, 0, 0, iw, ih);
+        const ta = TA();
+        ta.prepMs = (ta.prepMs ?? 0) + performance.now() - t1;
+        ta.prepCount = (ta.prepCount ?? 0) + 1;
+        sdfCache.set(key, c.getImageData(0, 0, iw, ih));
+      }
+      return null;
+    }
     if (!atlas.usedKeys.has(key)) {
       atlas.usedKeys.add(key);
       atlas.used += (Math.ceil(w) + 2) * (Math.ceil(h) + 2);
@@ -310,9 +337,24 @@ export function createTypesetter(p, options) {
     actx.translate(x, y);
     actx.fillStyle = "#fff";
     actx.strokeStyle = "#fff";
-    drawFn(actx);
+    const kept = sdf ? sdfCache.get(key) : undefined;
+    if (!kept) drawFn(actx);
     actx.restore();
-    if (sdf) toDistanceField(actx, x, y, pw - 2, ph - 2);
+    if (kept) {
+      actx.putImageData(kept, x, y);
+      const ta = TA();
+      ta.sdfReused = (ta.sdfReused ?? 0) + 1;
+    } else if (sdf) {
+      const t1 = performance.now();
+      toDistanceField(actx, x, y, pw - 2, ph - 2);
+      const ms = performance.now() - t1;
+      const ta = TA();
+      ta.sdfCount = (ta.sdfCount ?? 0) + 1;
+      ta.sdfMs = (ta.sdfMs ?? 0) + ms;
+      ta.sdfMax = Math.max(ta.sdfMax ?? 0, ms);
+      ta.sdfPx = (ta.sdfPx ?? 0) + (pw - 2) * (ph - 2);
+      sdfCache.set(key, actx.getImageData(x, y, pw - 2, ph - 2));
+    }
     TA().rasterMs += performance.now() - t0;
     TA().newStamps++;
     img.setModified(true);
@@ -489,7 +531,7 @@ export function createTypesetter(p, options) {
     if (!x.steps && x.emMax) res = Math.min(res, x.emMax / st.size);
     res *= squeeze;
     let crop = area;
-    if (Math.max(crop[2] - crop[0], crop[3] - crop[1]) * res > A / 2) {
+    if (!sdf && Math.max(crop[2] - crop[0], crop[3] - crop[1]) * res > A / 2) {
       const vis = env.visible(rcx, rcy, rhw, rhh, angle);
       if (!vis) return;
       // From the area's top-left in drawing px to the box's, in artwork units.
@@ -600,9 +642,29 @@ export function createTypesetter(p, options) {
     emitParts(outlineParts, true);
   }
 
+  const T0 = { s: 1, angle: 0, cos: 1, sin: 0, tx: 0, ty: 0 };
+  const noEmit = { style: null, item() {}, push() {} };
+  const one = () => [{ ink: {} }];
+  /**
+   * Makes the distance-field stamps a text object will need when big on screen, ahead of time.
+   * @param {any} o
+   */
+  function prepare(o) {
+    if (!X().sdf || o.type !== "text") return;
+    preparing = true;
+    try {
+      const env = { inkOf: one, swatchInk: one, devicePx: (64 * X().sdf) / Math.max(o.size ?? DEFAULTS.size, 1e-6), visible: () => [0, 0, 1e9, 1e9], styleOf: () => null };
+      emitText(o, T0, /** @type {any} */ (noEmit), /** @type {any} */ (env));
+    } finally {
+      preparing = false;
+      atlas.bars = 0;
+    }
+  }
+
   return {
     layout,
     emitText,
+    prepare,
     frame,
     fontsReady,
     get version() {

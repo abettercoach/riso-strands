@@ -35,7 +35,7 @@
   <label><input type="checkbox" id="manual"> drive the camera myself (drag, wheel)</label>
   <div id="live"></div>
   <canvas id="atlas" width="512" height="512"></canvas>
-  <table id="results"><thead><tr><th>run</th><th>frames</th><th>CPU avg ms</th><th>95%</th><th>start-overs</th><th>new stamps</th><th>raster ms</th><th>evictions</th><th>frames with bars</th><th>softest</th><th>where (path step: start-overs/bars)</th></tr></thead><tbody></tbody></table>
+  <table id="results"><thead><tr><th>run</th><th>frames</th><th>CPU avg ms</th><th>95%</th><th>start-overs</th><th>new stamps</th><th>raster ms</th><th>evictions</th><th>frames with bars</th><th>softest</th><th>where (path step: start-overs/bars)</th><th>made on load (ms)</th><th>converted while running</th></tr></thead><tbody></tbody></table>
   <button id="copy">Copy results</button>
 </div>
 <script src="../../node_modules/p5/lib/p5.min.js"></script>
@@ -53,6 +53,7 @@ const VARIANTS = [
   { name: "+ sizes in px/em steps", x: { emMax: 128, noSoften: true, steps: true } },
   { name: "+ eviction", x: { emMax: 128, noSoften: true, steps: true, evict: true } },
   { name: "steps + eviction + distance fields over 64 px/em", x: { noSoften: true, steps: true, evict: true, sdf: 64 } },
+  { name: "the same, distance fields made on deck load", x: { noSoften: true, steps: true, evict: true, sdf: 64, prepare: true } },
 ];
 const sel = document.getElementById("variant");
 VARIANTS.forEach((v, i) => sel.append(new Option(v.name, String(i))));
@@ -106,6 +107,7 @@ function camAt(f) {
 new p5((p) => {
   let press, art, cards = [], rooms = [], cursors = [];
   let run = null; // { variant, frame, times, bars, softest }
+  let preparing = false;
   let cam = { x: 2200, y: 2200, zoom: 0.18 };
   const live = document.getElementById("live");
   const results = document.querySelector("#results tbody");
@@ -127,6 +129,26 @@ new p5((p) => {
     cursors = [];
     for (let i = 0; i < m; i++)
       cursors.push({ i, pl: art.place({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "triangle", x: 0, y: 0, w: 14, h: 18, inks: { 2: 1 } }, { type: "text", x: 14, y: 14, w: 90, h: 20, text: `player ${i + 2}`, font: "Space Grotesk", size: 12, inset: 0, inks: { 2: 1 } }] }, { pinned: true }) });
+  }
+
+  /** Every text object in an artwork. */
+  const texts = (items, out = []) => {
+    for (const o of items) {
+      if (o.type === "text") out.push(o);
+      if (o.items) texts(o.items, out);
+    }
+    return out;
+  };
+  /** On deck load: the distance-field stamps for every card and room object, a few at a time. */
+  async function prepareAll() {
+    if (!globalThis.__atlasExp.prepare) return 0;
+    const all = [...cards.map((c) => c.pl.artwork), ...ROOM.map((o) => roomDoc(o, 1, 0, 0))].flatMap((d) => texts(d.items));
+    const t0 = performance.now();
+    for (let i = 0; i < all.length; i++) {
+      art.type.prepare(all[i]);
+      if (i % 20 === 19) await new Promise((r) => setTimeout(r, 0));
+    }
+    return performance.now() - t0;
   }
 
   function layout(f) {
@@ -170,10 +192,15 @@ new p5((p) => {
     }, { passive: false });
   };
 
-  function start(i) {
+  async function start(i) {
     globalThis.__atlasExp = { ...VARIANTS[i].x };
     build();
-    run = { variant: i, frame: -30, times: [], bars: 0, softest: 1, at: {}, so: 0, label: `${VARIANTS[i].name} · ${document.getElementById("lang").value}, ${cards.length} cards, ${cursors.length + 1} players, room ${document.getElementById("runs").value}` };
+    preparing = true;
+    live.textContent = "making distance fields for the deck…";
+    const prepMs = await prepareAll();
+    const prepCount = globalThis.__ta?.prepCount ?? 0;
+    preparing = false;
+    run = { prepMs, prepCount, variant: i, frame: -30, times: [], bars: 0, softest: 1, at: {}, so: 0, label: `${VARIANTS[i].name} · ${document.getElementById("lang").value}, ${cards.length} cards, ${cursors.length + 1} players, room ${document.getElementById("runs").value}` };
   }
   document.getElementById("one").onclick = () => { document.getElementById("manual").checked = false; start(Number(sel.value)); };
   document.getElementById("all").onclick = () => { document.getElementById("manual").checked = false; queue.push(...VARIANTS.map((_, i) => i)); start(queue.shift()); };
@@ -181,7 +208,7 @@ new p5((p) => {
   sel.onchange = () => { globalThis.__atlasExp = { ...VARIANTS[Number(sel.value)].x }; build(); };
 
   p.draw = () => {
-    if (!press) return;
+    if (!press || preparing) return;
     if (run) cam = camAt(Math.max(0, run.frame));
     layout(run ? run.frame : p.frameCount);
     const t0 = performance.now();
@@ -209,7 +236,7 @@ new p5((p) => {
         const s = [...run.times].sort((a, b) => a - b);
         const ta = globalThis.__ta ?? {};
         const row = results.insertRow();
-        for (const v of [run.label, s.length, (s.reduce((a, b) => a + b, 0) / s.length).toFixed(1), s[Math.floor(0.95 * s.length)].toFixed(1), ta.startOvers, ta.newStamps, ta.rasterMs.toFixed(0), ta.evictions, run.bars, run.softest.toFixed(2), Object.entries(run.at).filter(([, v]) => v[0] || v[1]).map(([k, v]) => `${k}: ${v[0]}/${v[1]}`).join(", ")])
+        for (const v of [run.label, s.length, (s.reduce((a, b) => a + b, 0) / s.length).toFixed(1), s[Math.floor(0.95 * s.length)].toFixed(1), ta.startOvers, ta.newStamps, ta.rasterMs.toFixed(0), ta.evictions, run.bars, run.softest.toFixed(2), Object.entries(run.at).filter(([, v]) => v[0] || v[1]).map(([k, v]) => `${k}: ${v[0]}/${v[1]}`).join(", "), run.prepCount ? `${run.prepMs.toFixed(0)} (${run.prepCount} stamps)` : "", ta.sdfCount ?? 0])
           row.insertCell().textContent = String(v);
         run = null;
         if (queue.length) start(queue.shift());
