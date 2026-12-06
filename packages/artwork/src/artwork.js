@@ -310,9 +310,20 @@ export class Art {
     }
   }
 
-  /** Frees the GPU resources. */
+  /**
+   * Sets all type again, as if a font had just loaded. Fonts the page loads (a stylesheet,
+   * `FontFace`) are noticed by themselves as they finish loading; call this after anything else
+   * that changes how a font measures or draws.
+   */
+  fontsChanged() {
+    this.type.fontsChanged();
+    this.settled = false;
+  }
+
+  /** Frees the GPU resources and stops listening for fonts. */
   remove() {
     this.waiting = [];
+    this.type.remove();
     this.renderer.remove();
   }
 }

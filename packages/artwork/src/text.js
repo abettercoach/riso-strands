@@ -62,10 +62,7 @@ export function createTypesetter(p, options) {
     document.fonts.add(face);
     loads.push(
       face.load().then(
-        () => {
-          layouts.clear();
-          version++;
-        },
+        () => fontsChanged(),
         () => console.warn(`riso.artwork: couldn't load the font ${f.family} from ${f.url}`),
       ),
     );
@@ -179,6 +176,8 @@ export function createTypesetter(p, options) {
     pending: false,
     fullKey: "",
     saturated: false,
+    // Fonts changed: start over at the next frame.
+    reset: false,
     // Starting over bumps the generation; the last piece of each text is kept while it's current.
     gen: 0,
     /** Texts drawn as gray bars this frame because their type wasn't set yet. */
@@ -246,22 +245,43 @@ export function createTypesetter(p, options) {
     atlas.pending = false;
     atlas.bars = 0;
     if (key !== atlas.fullKey) atlas.saturated = false;
-    if (atlas.full) {
+    if (atlas.reset) {
+      atlas.reset = false;
+      atlas.fullKey = "";
+      startOver();
+    } else if (atlas.full) {
       if (key && key === atlas.fullKey) {
         atlas.saturated = true;
         return;
       }
       atlas.fullKey = key;
-      atlas.saturated = false;
-      atlas.map.clear();
-      atlas.gen++;
-      atlas.x = atlas.y = atlas.row = 0;
-      atlas.full = false;
-      actx.fillStyle = "#000";
-      actx.fillRect(0, 0, A, A);
-      img.setModified(true);
+      startOver();
     }
   }
+
+  /** Empties the atlas: every piece is set again. */
+  function startOver() {
+    atlas.saturated = false;
+    atlas.map.clear();
+    atlas.gen++;
+    atlas.x = atlas.y = atlas.row = 0;
+    atlas.full = false;
+    actx.fillStyle = "#000";
+    actx.fillRect(0, 0, A, A);
+    img.setModified(true);
+  }
+
+  /**
+   * Fonts changed (one finished loading): type measures and draws again, from the next frame.
+   * Fonts the page loads itself, a stylesheet or FontFace, are noticed as they finish loading.
+   */
+  function fontsChanged() {
+    layouts.clear();
+    version++;
+    atlas.reset = true;
+  }
+  const onFonts = () => fontsChanged();
+  document.fonts?.addEventListener?.("loadingdone", onFonts);
 
   /**
    * Emits a text object's instances (scene.js calls it with the object's transform).
@@ -459,6 +479,11 @@ export function createTypesetter(p, options) {
       return atlas.bars;
     },
     atlas: img,
+    fontsChanged,
+    /** Stops listening for fonts. */
+    remove() {
+      document.fonts?.removeEventListener?.("loadingdone", onFonts);
+    },
   };
 }
 

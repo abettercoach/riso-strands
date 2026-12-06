@@ -34,6 +34,8 @@ and the press's public API (ADR-0011).
   artwork from `parse()` as it is and parse anything else with the limits for untrusted artwork
   (`LIMITS`), or `{ limits }` given in their options; a board you trust can be bigger.
 - `art.draw()` draws into the drums (replacing them); `await art.ready()` waits for fonts and type.
+- Fonts: pass them as `fonts`, or load them yourself (a stylesheet, `FontFace`): type is set again
+  as each finishes loading. `art.fontsChanged()` does that by hand.
 - `art.hit(placed, x, y)` → `{ object, path, groups }`; `art.bounds(placed, path)`;
   `art.placedAt(x, y)`; `art.layoutText(textObject)` → lines with positions and widths.
 
