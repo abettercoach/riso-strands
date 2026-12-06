@@ -17,6 +17,7 @@ import { bakeSources, printSource } from "./source.js";
  * @property {number} cell Screen cell size.
  * @property {number} visible 1 or 0.
  * @property {number} invert 1 or 0.
+ * @property {number} [version] Bumped whenever what's drawn in the drum changes.
  * @property {number[]} [misregister] Set by the printer: [cos − 1, sin] of the rotation, and the
  *   offset.
  * @property {number[]} [phase] Set by the printer: where the screen's cells fall at the canvas corner.
@@ -69,6 +70,7 @@ import { bakeSources, printSource } from "./source.js";
  *   [scale, x, y].
  * @property {number[]} [masterSize] Set by the printer: the masters' size in pixels.
  * @property {number} [regionDensity] Device pixels per sheet pixel of the region's `at`.
+ * @property {number} [renders] Set by the printer: how many times the masters were made.
  * @property {any} [at] Set by the printer: the view folded into texture offsets.
  * @property {any} [atPin] Set by the printer: the same for pinned drawing (the canvas at zoom 1).
  * @property {any} [bakeAt] Set by the printer: where the baked fields sit.
@@ -329,6 +331,8 @@ export function createPrinter(p, config, state) {
   );
   /** @type {{key: string, zb: number, from: number[], w: number, h: number} | null} */
   let baked = null;
+  /** What the masters were last made from: made again only when it changes (ADR-0014). */
+  let mastersKey = "";
 
   /**
    * Draws the print into a framebuffer at its density, or onto the canvas.
@@ -346,14 +350,39 @@ export function createPrinter(p, config, state) {
         at: [r.at[0] * (state.regionDensity ?? 1), r.at[1] * (state.regionDensity ?? 1)],
         zoom: r.scale / (state.regionDensity ?? 1),
       };
-      if (bakes.length > 0) bake([r.w, r.h], regionView);
-      masters.forEach((m, i) => {
-        if (m.width !== r.w || m.height !== r.h || m.density !== 1) {
-          m.resize(r.w, r.h);
-          m.pixelDensity(1);
-        }
-        drawFilter(p, masterShaders[i], m, state.drums[0].framebuffer);
-      });
+      // Everything a master is made from: the region, the drawing, the screen as placed there,
+      // the effects and their fields (pinned drawing's place follows the view, so it's in atPin).
+      const key = JSON.stringify([
+        r,
+        state.at,
+        config.pinned ? state.atPin : null,
+        state.drums.map((d) => [
+          d.version,
+          d.framebuffer.width,
+          d.cellShown,
+          d.phase,
+          d.screenShown,
+          d.cellPin,
+          d.phasePin,
+          d.screenPin,
+          d.visible,
+          d.invert,
+        ]),
+        state.spread,
+        state.bakeShift,
+      ]);
+      if (key !== mastersKey) {
+        mastersKey = key;
+        if (bakes.length > 0) bake([r.w, r.h], regionView);
+        masters.forEach((m, i) => {
+          if (m.width !== r.w || m.height !== r.h || m.density !== 1) {
+            m.resize(r.w, r.h);
+            m.pixelDensity(1);
+          }
+          drawFilter(p, masterShaders[i], m, state.drums[0].framebuffer);
+        });
+        state.renders = (state.renders ?? 0) + 1;
+      }
       state.masters = masters;
       // Local print pixels to master pixels: (V + px / zoom − R) · zr.
       const view = state.view ?? { at: [0, 0], zoom: 1 };

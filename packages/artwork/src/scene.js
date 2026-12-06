@@ -99,6 +99,8 @@ function child(
  * @property {(name: string) => number} drumOf Drum index for an ink name.
  * @property {(o: any, t: Xf, emit: Emit, env: any) => void} [text] Emits a text object's pieces.
  * @property {number} drumDensity
+ * @property {number[]} [area] What the drums hold of the sheet, in drawing px [x0, y0, x1, y1],
+ *   when it isn't the screen (masters on the paper, ADR-0014).
  * @property {(pinned: boolean) => number} [devicePx] Drum pixels per drawing unit (ADR-0014);
  *   else the zoom (or 1, pinned) times drumDensity.
  */
@@ -213,10 +215,12 @@ export function buildScene(placements, ctx) {
     // Quarter screens, rounded up to a power of two so the crop stays put while the zoom changes
     // within an octave (each new crop is a new piece of type to set).
     const q = 2 ** Math.ceil(Math.log2(Math.max(W, H) / z / 4));
-    const ax0 = Math.floor(vx / q) * q;
-    const ay0 = Math.floor(vy / q) * q;
-    const ax1 = Math.ceil((vx + W / z) / q) * q;
-    const ay1 = Math.ceil((vy + H / z) / q) * q;
+    // With masters on the paper (ADR-0014), what's drawn on the sheet is the drums' region.
+    const A = !pinned && ctx.area ? ctx.area : [vx, vy, vx + W / z, vy + H / z];
+    const ax0 = Math.floor(A[0] / q) * q;
+    const ay0 = Math.floor(A[1] / q) * q;
+    const ax1 = Math.ceil(A[2] / q) * q;
+    const ay1 = Math.ceil(A[3] / q) * q;
     // The view seen from the box's unturned frame.
     const c = Math.cos(-angle);
     const sn = Math.sin(-angle);
