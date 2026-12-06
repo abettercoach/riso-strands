@@ -84,6 +84,8 @@ export function createRenderer(p, press) {
     first: 0,
     amount: 1,
     grow: 0,
+    // How far type's edge moves out (ink spread), drawing px.
+    spread: 0,
     px: 1,
     pin: 0,
     atlas: /** @type {any} */ (null),
@@ -144,7 +146,7 @@ export function createRenderer(p, press) {
   /**
    * Draws the scene into every drum (clearing them first).
    * @param {{data: Float32Array, count: number, items: import("./scene.js").Item[], masks: Float32Array}} scene
-   * @param {{darkest: number, atlas?: any}} opts
+   * @param {{darkest: number, atlas?: any, inkSpread?: number}} opts inkSpread in drawing (CSS) px.
    */
   function draw(scene, opts) {
     const W = p.width;
@@ -203,6 +205,7 @@ export function createRenderer(p, press) {
         const held = b.ink.holdback > 0 && a > 0 && drum.index !== opts.darkest ? b.ink.holdback : 0;
         st.grow = a === 0 && b.ink.overlap ? -b.ink.overlap : -held;
         st.px = 1 / ((pinnedNow ? 1 : zoom) * dd);
+        st.spread = opts.inkSpread ?? 0;
         st.pin = pinnedNow ? 1 : 0;
         st.first = ranges[bi].start;
         // p5 reads the uniforms' values when the shader is set, so set it again per batch.

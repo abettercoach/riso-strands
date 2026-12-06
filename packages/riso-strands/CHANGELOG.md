@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Ink spread (ADR-0017): `riso.artwork(press, { inkSpread })`, or `art.inkSpread` at any time,
+  moves type's edge out by that distance in the press's units, as ink spreads into paper (riso
+  printers' name for it). Default 0: type is set from the font's exact outline, a little thinner
+  at small sizes than the browser's own text drawing.
 - Artwork type under cards (ADR-0017): what hides type is a coverage map of the paper of later
   placements, so a word hidden by several cards together isn't set either (#146 needed one card
   covering it whole). It's cautious within 8 px of a card's edge and in rounded corners.

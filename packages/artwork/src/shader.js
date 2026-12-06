@@ -16,7 +16,7 @@ import { MASK_FLOATS, STRIDE } from "./scene.js";
 
 /**
  * @param {any} p
- * @param {any} st `{ data, rows, first, amount, grow, px, pin, atlas }`
+ * @param {any} st `{ data, rows, first, amount, grow, spread, px, pin, atlas }`
  */
 export function buildObjectShader(p, st) {
   // Only free names (p, st) survive minifying, so constants travel on st.
@@ -34,6 +34,7 @@ function objectShader() {
   const amount = p.uniformFloat(() => st.amount);
   const grow = p.uniformFloat(() => st.grow);
   const px = p.uniformFloat(() => st.px);
+  const spread = p.uniformFloat(() => st.spread);
   const pin = p.uniformFloat(() => st.pin);
   const marksPass = p.uniformFloat(() => st.marks);
   const atlas = p.uniformTexture(() => st.atlas);
@@ -262,8 +263,11 @@ function objectShader() {
   }
   // Type stamps are distance fields (edge at 0.5; the distance changes by 4 / (device px per em) per
   // device px at every level): coverage is the distance across one device px. Type bigger than 24
-  // device px per em is cut hard, as on a master; smaller keeps its antialiased edge.
+  // device px per em is cut hard, as on a master; smaller keeps its antialiased edge. Ink spread
+  // moves the edge out by its distance in device px (as far as the field reaches, 1/8 em), along
+  // the field's slope (its gradient's length: fwidth overstates it by up to √2 on diagonals).
   const gfw = p.max(p.fwidth(gl), 0.00001);
+  gl = gl + (spread / px) * p.length(p.vec2(p.dFdx(gl), p.dFdy(gl)));
   const glyphCov = p.clamp((gl - 0.5) / gfw + 0.5, 0, 1);
   const glyphCut = p.mix(glyphCov, p.step(0.5, gl), p.step(gfw, 4 / 24));
   let m = p.mix(hard, soft, thin);

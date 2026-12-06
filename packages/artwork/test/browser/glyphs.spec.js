@@ -11,13 +11,14 @@ const FONTS = `[{ family: "Space Grotesk", url: "https://fonts.test/SpaceGrotesk
  * @param {string} font
  * @param {string} text
  */
-const compare = (font, text) => `p.resizeCanvas(500, 120);
+const compare = (font, text, spread = 0) => `p.resizeCanvas(500, 120);
      const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
      const art = riso.artwork(press, { fonts: ${FONTS} });
      const o = { type: "text", x: 0, y: 0, w: 500, h: 120, text: ${JSON.stringify(text)}, font: ${JSON.stringify(font)}, size: 48, inset: 10, wrap: false, inks: { 0: 1 } };
      const tick = () => new Promise((r) => setTimeout(r, 0));
      return (async () => {
        await art.type.fontsReady;
+       art.inkSpread = ${spread};
        art.place({ schema: "riso-artwork", version: 1, units: "px", items: [o] });
        for (let i = 0; i < 300 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
        art.draw();
@@ -34,6 +35,12 @@ const compare = (font, text) => `p.resizeCanvas(500, 120);
        g.font = '400 48px "' + o.font + '"';
        const [l] = art.layoutText(o);
        g.fillText(l.text, l.x, l.y);
+       if (${spread} > 0) {
+         // Ink spread moves the edge out: as a stroke twice as wide centered on the edge.
+         g.lineWidth = ${spread * 2};
+         g.lineJoin = "round";
+         g.strokeText(l.text, l.x, l.y);
+       }
        const b = g.getImageData(0, 0, W, H).data;
        let both = 0, either = 0;
        for (let i = 0; i < W * H; i++) {
@@ -149,4 +156,38 @@ test("a word hidden by two cards together isn't set; with one moved away, it is"
     );
   expect(await run(0)).toBe(0);
   expect(await run(150)).toBeGreaterThan(0);
+});
+
+test("ink spread moves type's edge out by its distance, as the browser strokes it", async ({ page }) => {
+  const plain = await sketch(page, compare("Space Grotesk", "Hamburgefonstiv office"));
+  const spread = await sketch(page, compare("Space Grotesk", "Hamburgefonstiv office", 1.5));
+  expect(spread.ink).toBeGreaterThan(plain.ink * 1.1);
+  expect(spread.iou).toBeGreaterThan(0.85);
+});
+
+test("ink spread is in the press's units", async ({ page }) => {
+  // The same 48-px line on a press in mm: a spread of 1.5 px is 1.5 × 25.4 / 96 mm.
+  const run = (/** @type {string} */ units, /** @type {number} */ spread) =>
+    sketch(
+      page,
+      `p.resizeCanvas(500, 120);
+     const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: ${JSON.stringify(units)} });
+     const art = riso.artwork(press, { fonts: ${FONTS}, inkSpread: ${spread} });
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     return (async () => {
+       await art.type.fontsReady;
+       art.place({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "text", x: 0, y: 0, w: 500, h: 120, text: "Hamburgefonstiv office", font: "Space Grotesk", size: 48, inset: 10, wrap: false, inks: { 0: 1 } }] }, { x: 0, y: 0 });
+       for (let i = 0; i < 300 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+       const fb = press.drum(0).framebuffer;
+       fb.loadPixels();
+       let ink = 0;
+       for (let i = 0; i < fb.pixels.length; i += 4) if (fb.pixels[i] > 127) ink++;
+       return ink;
+     })();`,
+    );
+  const px0 = await run("px", 0);
+  const px = await run("px", 1.5);
+  const mm = await run("mm", (1.5 * 25.4) / 96);
+  expect(px).toBeGreaterThan(px0 * 1.3);
+  expect(Math.abs(mm - px) / px).toBeLessThan(0.03);
 });
