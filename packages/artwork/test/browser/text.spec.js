@@ -160,14 +160,17 @@ test("more type on screen than the atlas holds at any size: it settles, and only
   expect(r.bars).toBeLessThan(40);
 });
 
-test("one big stamp stays within the atlas, so the type beside it stays sharp", async ({ page }) => {
+test("a letter bigger than the atlas is set in tiles, so the type beside it stays sharp", async ({
+  page,
+}) => {
   const r = await sketch(
     page,
     `p.resizeCanvas(600, 560);
      const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
      const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
-     const art = riso.artwork(press, { atlasSize: 512 });
-     // A row of small words, then a letter taller than half the atlas.
+     const art = riso.artwork(press, { atlasSize: 1024 });
+     // A row of small words, then a letter taller than the atlas at its level: set in tiles, it
+     // takes at most the screen's worth.
      const small = Array.from({ length: 6 }, (_, i) => ({ type: "text", x: i * 90, y: 0, w: 90, h: 40, text: "Wg" + i, size: 24, inks: { 0: 1 } }));
      art.place(doc([...small, { type: "text", x: 0, y: 0, w: 600, h: 560, text: "A", size: 500, inks: { 0: 1 } }]));
      const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -427,17 +430,49 @@ test("a screen full of big type fits in the atlas, every word at its level", asy
   expect(r).toEqual({ bars: 0, softer: 0, pending: false });
 });
 
-test("giant type keeps a straight edge (a level high enough that the field isn't stretched)", async ({
-  page,
-}) => {
+test("a word far bigger than the screen is set in tiles, only those on screen", async ({ page }) => {
+  // At 2000 px per em, the whole word at its level would be about 5,400 × 1,000 px; the canvas
+  // shows a corner of it.
   const r = await sketch(
     page,
-    `p.resizeCanvas(400, 400);
+    `p.resizeCanvas(400, 300);
      const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
      const art = riso.artwork(press);
+     ${PUMP}
+     art.place({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "text", x: -200, y: -900, w: 22000, h: 3000, text: "ACCOUNTABILITY", size: 2000, wrap: false, inset: 0, inks: { 0: 1 } }] });
+     return (async () => {
+       await drawUntil(() => !art.stats.pending, 600);
+       art.draw();
+       return { pending: art.stats.pending, bars: art.type.stats.bars, softer: art.type.stats.softer, kept: art.type.stats.fields.kept };
+     })();`,
+  );
+  expect(r.pending).toBe(false);
+  expect(r.bars).toBe(0);
+  expect(r.softer).toBe(0);
+  // A few tiles of 520 × 520 px, not the whole word.
+  expect(r.kept).toBeLessThan(2e6);
+});
+
+for (const [atlasSize, many, why] of [
+  [2048, false, ""],
+  [1024, false, ": in tiles, no seam"],
+  [2048, true, ": a line far wider than the atlas, in tiles"],
+])
+  test(`giant type keeps a straight edge (a level high enough that the field isn't stretched), atlas ${atlasSize}${why}`, async ({
+    page,
+  }) => {
+    const r = await sketch(
+      page,
+      `p.resizeCanvas(400, 400);
+     const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const art = riso.artwork(press, { atlasSize: ${atlasSize} });
      const tick = () => new Promise((r) => setTimeout(r, 0));
      // An "A" 600 px tall: its left side is a straight diagonal.
-     art.place({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "text", x: -100, y: -260, w: 600, h: 800, text: "A", font: "sans-serif", weight: 700, size: 600, align: "center", inset: 0, inks: { 0: 1 } }] });
+     art.place({ schema: "riso-artwork", version: 1, units: "px", items: [${
+       many
+         ? `{ type: "text", x: -15, y: -260, w: 30000, h: 800, text: "${"A".repeat(40)}", font: "sans-serif", weight: 700, size: 600, wrap: false, inset: 0, inks: { 0: 1 } }`
+         : `{ type: "text", x: -100, y: -260, w: 600, h: 800, text: "A", font: "sans-serif", weight: 700, size: 600, align: "center", inset: 0, inks: { 0: 1 } }`
+     }] });
      return (async () => {
        for (let i = 0; i < 200 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
        const fb = press.drum(0).framebuffer;
@@ -453,12 +488,12 @@ test("giant type keeps a straight edge (a level high enough that the field isn't
        const n = xs.length, sx = xs.reduce((a, v) => a + v[0], 0), sy = xs.reduce((a, v) => a + v[1], 0);
        const sxx = xs.reduce((a, v) => a + v[0] * v[0], 0), sxy = xs.reduce((a, v) => a + v[0] * v[1], 0);
        const k = (n * sxy - sx * sy) / (n * sxx - sx * sx), c = (sy - k * sx) / n;
-       return { worst: Math.max(...xs.map(([y, x]) => Math.abs(x - (k * y + c)))) / fb.density, pending: art.stats.pending };
+       return { worst: Math.max(...xs.map(([y, x]) => Math.abs(x - (k * y + c)))) / fb.density, pending: art.stats.pending, fields: art.type.stats.fields.made + art.type.stats.fields.madeOff };
      })();`,
-  );
-  expect(r.pending).toBe(false);
-  expect(r.worst).toBeLessThan(2);
-});
+    );
+    expect(r.pending).toBe(false);
+    expect(r.worst).toBeLessThan(2);
+  });
 
 test("the stencil: type is cut, not screened, so its edge is its own; screened type keeps the screen's", async ({
   page,
