@@ -55,6 +55,7 @@ const VARIANTS = [
   { name: "the same, distance fields made on deck load", x: { noSoften: true, steps: true, evict: true, sdf: 64, prepare: true } },
   { name: "B: all type as distance fields (64), made on deck load", x: { noSoften: true, evict: true, sdfAll: true, sdf: 64, prepare: true } },
   { name: "B: two levels (64 + 24), made on deck load", x: { noSoften: true, evict: true, sdfAll: true, sdf: 64, sdfSmall: 24, prepare: true } },
+  { name: "B: two levels (64 + 32), made on deck load", x: { noSoften: true, evict: true, sdfAll: true, sdf: 64, sdfSmall: 32, prepare: true } },
 ];
 const sel = document.getElementById("variant");
 VARIANTS.forEach((v, i) => sel.append(new Option(v.name, String(i))));

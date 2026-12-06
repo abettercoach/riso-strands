@@ -36,10 +36,10 @@ const W = 260, H = 88, D = 2;
 const SIZES = [[18, 2], [13, 26], [9, 46]];
 const COLS = [
   { name: "browser" },
-  { name: "today", x: {} },
-  { name: "one distance field (64)", x: { sdfAll: true, sdf: 64, noSoften: true, evict: true } },
-  { name: "one distance field, type cut", x: { sdfAll: true, sdf: 64, noSoften: true, evict: true, stencil: "cut" } },
   { name: "today, type cut", x: { stencil: "cut" } },
+  { name: "one distance field, type cut", x: { sdfAll: true, sdf: 64, noSoften: true, evict: true, stencil: "cut" } },
+  { name: "two levels (64 + 24), type cut", x: { sdfAll: true, sdf: 64, sdfSmall: 24, noSoften: true, evict: true, stencil: "cut" } },
+  { name: "two levels (64 + 32), type cut", x: { sdfAll: true, sdf: 64, sdfSmall: 32, noSoften: true, evict: true, stencil: "cut" } },
   { name: "one distance field, screen off (solid)", x: { sdfAll: true, sdf: 64, noSoften: true, evict: true }, screen: "solid" },
 ];
 

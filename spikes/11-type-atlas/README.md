@@ -103,6 +103,12 @@ value over its coverage) and takes the edge from the coverage instead of the scr
 - In the spike the print reads pinned drawing from green alone (it was green minus blue); the
   library would need its own place for the mark.
 
+### The second level, with type cut
+Re-checked with type cut: a 24 px/em second level still turns Vietnamese ề into é at 13 px; a 32
+px/em level keeps it at 13 px. At 9 px both small levels blur stacked tone marks; one level (64)
+keeps them. Stress (100 cards, English): 64 + 32 fits the board too, 1 start-over, 2 frames with
+bars, 248 new stamps, 252 stamps made on load in 225 ms.
+
 The remaining bars are small type at whole-board zoom (still a picture per px/em step), not the
 distance fields: distance fields for all type would remove them, if small type looks right.
 
