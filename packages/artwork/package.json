@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "bidi-js": "1.1.0",
-    "harfbuzzjs": "1.6.4"
+    "harfbuzzjs": "1.6.4",
+    "wawoff2": "2.0.1"
   }
 }

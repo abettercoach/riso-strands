@@ -11,7 +11,7 @@ import { imageOf } from "./distance.js";
 import { createFields } from "./fields.js";
 import { apply, KIND, solidStyle } from "./scene.js";
 import { DEFAULTS } from "./schema.js";
-import { createShaper } from "./shaper.js";
+import { createShaper, sfnt } from "./shaper.js";
 
 const NATIVE_TRACKING =
   typeof CanvasRenderingContext2D !== "undefined" && "letterSpacing" in CanvasRenderingContext2D.prototype;
@@ -105,7 +105,12 @@ export function createTypesetter(p, options) {
           document.fonts.add(face);
           await face.load();
           await shaper.ready;
-          shaper.add(f.family, weight, italic, bytes);
+          const readable = await sfnt(bytes).catch(() => null);
+          if (readable) shaper.add(f.family, weight, italic, readable);
+          else
+            console.warn(
+              `riso.artwork: the font ${f.family} (${f.url}) isn't TrueType, OpenType or WOFF2, so its type is set as lines, not glyphs`,
+            );
           fontsChanged();
         })
         .catch(() => console.warn(`riso.artwork: couldn't load the font ${f.family} from ${f.url}`)),
@@ -134,6 +139,21 @@ export function createTypesetter(p, options) {
     };
   }
 
+  /** Families the app supplies; type in another named family is set as lines, with a warning once. */
+  const supplied = new Set((options.fonts ?? []).map((f) => f.family));
+  /** @type {Set<string>} */
+  const warned = new Set();
+  const GENERIC =
+    /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-serif|ui-sans-serif|ui-monospace|ui-rounded|emoji|math|fangsong)$/;
+  /** @param {string} family */
+  function unsupplied(family) {
+    if (supplied.has(family) || warned.has(family) || GENERIC.test(family)) return;
+    warned.add(family);
+    console.warn(
+      `riso.artwork: type in ${family} is set as lines, not glyphs: pass the font in riso.artwork(press, { fonts: [{ family: ${JSON.stringify(family)}, url }] }) (ADR-0017)`,
+    );
+  }
+
   /**
    * The shaper's font for a text, if its type is set as glyphs: the app supplied the font's bytes
    * and the font has every character (a missing one, as an emoji, keeps line stamps so the browser
@@ -143,7 +163,10 @@ export function createTypesetter(p, options) {
    */
   function glyphFont(st, text) {
     const f = shaper.fontFor(st);
-    if (!f) return null;
+    if (!f) {
+      unsupplied(st.family);
+      return null;
+    }
     for (const para of text.split("\n")) if (shaper.shape(f, para).some((g) => g.gid === 0)) return null;
     return f;
   }

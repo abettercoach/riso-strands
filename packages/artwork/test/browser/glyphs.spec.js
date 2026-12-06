@@ -3,7 +3,7 @@
 import { expect, test } from "@playwright/test";
 import { sketch } from "./helpers.js";
 
-const FONTS = `[{ family: "Space Grotesk", url: "https://fonts.test/SpaceGrotesk-400.ttf" }, { family: "Noto Sans Arabic", url: "https://fonts.test/NotoSansArabic-400.ttf" }]`;
+const FONTS = `[{ family: "Space Grotesk", url: "https://fonts.test/SpaceGrotesk-400.ttf" }, { family: "Noto Sans Arabic", url: "https://fonts.test/NotoSansArabic-400.ttf" }, { family: "Space Grotesk WOFF2", url: "https://fonts.test/SpaceGrotesk-400.woff2" }]`;
 
 /**
  * Prints one line with the library and draws it with the browser's canvas at the same place;
@@ -94,4 +94,34 @@ test("glyph stamps are shared: many texts make few stamps", async ({ page }) => 
   expect(glyphs.glyphs).toBeGreaterThan(500);
   expect(lines.glyphs).toBe(0);
   expect(glyphs.made).toBeLessThan(lines.made / 4);
+});
+
+test("a WOFF2 font is set as glyphs too, where the browser draws it", async ({ page }) => {
+  const r = await sketch(page, compare("Space Grotesk WOFF2", "Hamburgefonstiv office"));
+  expect(r.glyphs).toBeGreaterThan(15);
+  expect(r.iou).toBeGreaterThan(0.85);
+});
+
+test("type in a font the app didn't supply warns once, naming it; generic families don't", async ({
+  page,
+}) => {
+  const warnings = await sketch(
+    page,
+    `const said = [];
+     const warn = console.warn;
+     console.warn = (m) => said.push(String(m));
+     const press = riso.createPress(p, { inks: ["black"], units: "px" });
+     const art = riso.artwork(press, { fonts: ${FONTS} });
+     const t = (font, y) => ({ type: "text", x: 0, y, w: 120, h: 20, text: "Belonging", font, size: 14, inks: { 0: 1 } });
+     return (async () => {
+       await art.type.fontsReady;
+       art.place({ schema: "riso-artwork", version: 1, units: "px", items: [t("Fraunces", 0), t("Fraunces", 20), t("serif", 40), t("Space Grotesk", 60)] });
+       for (let i = 0; i < 5; i++) art.draw();
+       console.warn = warn;
+       return said;
+     })();`,
+  );
+  expect(warnings.filter((w) => w.includes("Fraunces"))).toHaveLength(1);
+  expect(warnings.filter((w) => w.includes("serif") && !w.includes("Fraunces"))).toHaveLength(0);
+  expect(warnings).toHaveLength(1);
 });

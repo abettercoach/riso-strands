@@ -8,9 +8,10 @@
   text: far less of the atlas for the same screen, and big type with straighter edges. Lines break
   by the shaped widths. A word off the canvas or under a card on top isn't set. Type in a font the
   app didn't supply, or with a character its font lacks (an emoji), keeps line stamps. The font
-  files are fetched once and given to the browser and to HarfBuzz; WOFF2 fonts keep line stamps
-  for now. HarfBuzz and bidi-js are bundled (credited in the artwork package's NOTICE.md): the
-  artwork builds grow by about 600 KB (about 250 KB gzipped).
+  files are fetched once and given to the browser and to HarfBuzz; WOFF2 files are decompressed
+  for HarfBuzz (wawoff2). Type in a named font the app didn't supply warns once, naming it.
+  HarfBuzz, bidi-js and wawoff2 are bundled (credited in the artwork package's NOTICE.md): the
+  artwork builds grow by about 900 KB (about 380 KB gzipped).
 - Artwork type (ADR-0016): the atlas keeps what's on screen. Stamps are keyed by what they show,
   not the view, and the shelf used longest ago is distributed (as a compositor returns used type
   to the case) to make room: no more starting over while zooming or when the artwork changes, and
