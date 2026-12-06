@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Type atlas stress</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:wght@400;700&family=Space+Grotesk:wght@400;700&family=Syne:wght@700&display=swap">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f3efe4; font: 12px/1.4 ui-monospace, Menlo, monospace; color: #222; }
+  #panel { position: fixed; right: 8px; top: 8px; z-index: 2; width: min(720px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; background: #fffbf2f2; border: 1px solid #999; border-radius: 8px; padding: 8px; }
+  #panel h1 { font-size: 13px; margin: 0 0 4px; }
+  #panel p { margin: 4px 0; color: #555; }
+  #panel label, #panel select, #panel button { font: inherit; margin: 2px 6px 2px 0; }
+  table { border-collapse: collapse; margin-top: 6px; width: 100%; }
+  th, td { border-bottom: 1px solid #ddd; padding: 2px 4px; text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  #atlas { display: block; width: 256px; height: 256px; background: #000; margin-top: 6px; }
+  #live { white-space: pre-wrap; }
+</style>
+<script type="importmap">
+{ "imports": { "/packages/artwork/src/text.js": "/spikes/11-type-atlas/text-next.js" } }
+</script>
+</head>
+<body>
+<div id="panel">
+  <h1>Type atlas stress (spike 11)</h1>
+  <p>Path steps: 1 whole board → a card, 2 zoom in to 3×, 3 pan at 3×, 4 zoom in to 6×, 5 to the end card, 6 pan, 7 whole board.</p>
+  <p>Cards pinned to the screen and moved every frame, room objects rebuilt every frame with their text sized by the zoom, other players' cursors: what an app's room does. A scripted camera path, the same for every run. Times are CPU only (draw + print, not the GPU).</p>
+  <label>cards <select id="cards"><option>11</option><option selected>100</option></select></label>
+  <label>players <select id="players"><option>1</option><option selected>4</option><option>8</option></select></label>
+  <label>room objects <select id="runs"><option value="app" selected>rebuilt with text × zoom (as the app)</option><option value="scale">placed once, moved with scale</option></select></label>
+  <br>
+  <label>atlas <select id="variant"></select></label>
+  <button id="one">Run this</button>
+  <button id="all">Run all</button>
+  <label><input type="checkbox" id="manual"> drive the camera myself (drag, wheel)</label>
+  <div id="live"></div>
+  <canvas id="atlas" width="512" height="512"></canvas>
+  <table id="results"><thead><tr><th>run</th><th>frames</th><th>CPU avg ms</th><th>95%</th><th>start-overs</th><th>new stamps</th><th>raster ms</th><th>evictions</th><th>frames with bars</th><th>softest</th><th>where (path step: start-overs/bars)</th></tr></thead><tbody></tbody></table>
+  <button id="copy">Copy results</button>
+</div>
+<script src="../../node_modules/p5/lib/p5.min.js"></script>
+<script src="../../packages/riso-strands/dist/riso-strands.js"></script>
+<script type="module">
+import { artwork } from "/packages/artwork/src/index.js";
+
+const VARIANTS = [
+  { name: "today", x: {} },
+  { name: "+ big type at most 128 px/em", x: { emMax: 128 } },
+  { name: "+ no softening of all type", x: { emMax: 128, noSoften: true } },
+  { name: "+ sizes in px/em steps", x: { emMax: 128, noSoften: true, steps: true } },
+  { name: "+ eviction", x: { emMax: 128, noSoften: true, steps: true, evict: true } },
+];
+const sel = document.getElementById("variant");
+VARIANTS.forEach((v, i) => sel.append(new Option(v.name, String(i))));
+
+const WORDS = "acceptance accountability achievement adaptability adventure altruism ambition authenticity autonomy balance beauty being-the-best belonging boldness calm care challenge change cleanliness collaboration commitment community compassion competence confidence connection contribution cooperation courage creativity curiosity dignity diversity efficiency empathy equality equanimity ethics excellence fairness faith family flexibility forgiveness freedom friendship fun generosity grace gratitude growth harmony health honesty hope humility humor independence initiative integrity intimacy joy justice kindness knowledge leadership learning legacy love loyalty mastery meaning moderation nature openness optimism order patience peace perseverance play pleasure power presence purpose recognition reliability resilience respect responsibility rest risk safety security self-respect service simplicity spirituality stability success teamwork tradition trust truth understanding vulnerability wealth wisdom wonder".split(" ");
+const SENT = "What matters to you when things get hard, and when they go well?";
+
+/** A card: a frame with a tint, a giant letter on every fourth card (as on the achievement card), a title and a line. */
+function card(i) {
+  const word = WORDS[i % WORDS.length].replace(/-/g, " ");
+  const items = [{ type: "rect", x: 0, y: 0, w: 360, h: 360, inks: { 1: 0.18 } }];
+  if (i % 4 === 0)
+    items.push({ type: "text", x: -166.6, y: -334.2, w: 693.2, h: 820.1, text: word[0].toUpperCase(), font: "Syne", weight: 700, size: 630.5, align: "center", rotate: -0.3, inset: 16, inks: { 0: 1 } });
+  else items.push({ type: "ellipse", x: 60, y: 30, w: 240, h: 200, inks: { 2: 0.6 } });
+  items.push({ type: "text", x: 20, y: 248, w: 320, h: 60, text: word, font: "Fraunces", weight: 700, size: 44, inks: { 0: 1 } });
+  items.push({ type: "text", x: 20, y: 306, w: 320, h: 44, text: SENT, font: "Space Grotesk", size: 13, inks: { 0: 1 } });
+  return { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 360, h: 360, corner: 8, clip: true, items }] };
+}
+
+/** Room objects in board units: the end card, a note, two popups. */
+const ROOM = [
+  { x: 4600, y: 1800, w: 360, h: 360, bg: true, texts: [["That's all the cards.", "Fraunces", 22, 40], ["When you're done,", "Fraunces", 18, 150], ["continue to finish", "Fraunces", 18, 190], ["or start over.", "Fraunces", 18, 230]] },
+  { x: 200, y: -160, w: 300, h: 60, bg: true, texts: [["You have company: 3 others here", "Space Grotesk", 14, 18]] },
+  { x: 1300, y: 1150, w: 260, h: 90, bg: true, texts: [["achievement (n.)", "Fraunces", 16, 12], ["the feeling of having done something hard", "Space Grotesk", 11, 46]] },
+  { x: 2800, y: 2600, w: 260, h: 90, bg: true, texts: [["belonging (n.)", "Fraunces", 16, 12], ["being part of something bigger than you", "Space Grotesk", 11, 46]] },
+];
+/** A room object as artwork, at a scale and offset (k = 1, 0, 0: in board units). */
+function roomDoc(o, k, ox, oy) {
+  const items = [];
+  if (o.bg) items.push({ type: "rect", x: ox, y: oy, w: o.w * k, h: o.h * k, inks: { 1: 0.12 } });
+  for (const [text, font, size, y] of o.texts)
+    items.push({ type: "text", x: ox + 16 * k, y: oy + y * k, w: (o.w - 32) * k, h: size * 2 * k, text, font, size: size * k, inset: 0, inks: { 0: 1 } });
+  return { schema: "riso-artwork", version: 1, units: "px", items };
+}
+
+const ease = (t) => t * t * (3 - 2 * t);
+const PATH = [ // board x, y, zoom; 1.5 s between keys at 60 fps
+  [2200, 2200, 0.18], [1100, 900, 1], [1200, 1000, 3], [2600, 1000, 3], [2600, 1000, 6], [4700, 1950, 1.6], [2600, 2600, 1.5], [2200, 2200, 0.18],
+];
+const SEG = 90;
+const PATH_FRAMES = SEG * (PATH.length - 1);
+function camAt(f) {
+  const i = Math.min(PATH.length - 2, Math.floor(f / SEG));
+  const t = ease(Math.min(1, (f - i * SEG) / SEG));
+  const [a, b] = [PATH[i], PATH[i + 1]];
+  return { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, zoom: Math.exp(Math.log(a[2]) + (Math.log(b[2]) - Math.log(a[2])) * t) };
+}
+
+new p5((p) => {
+  let press, art, cards = [], rooms = [], cursors = [];
+  let run = null; // { variant, frame, times, bars, softest }
+  let cam = { x: 2200, y: 2200, zoom: 0.18 };
+  const live = document.getElementById("live");
+  const results = document.querySelector("#results tbody");
+  const atlasView = document.getElementById("atlas").getContext("2d");
+  const queue = [];
+
+  function build() {
+    art?.remove();
+    for (const k of Object.keys(globalThis.__ta ?? {})) globalThis.__ta[k] = 0;
+    art = artwork(press);
+    const n = Number(document.getElementById("cards").value);
+    cards = [];
+    for (let i = 0; i < n; i++) {
+      const g = n === 100 ? 10 : 4;
+      cards.push({ wx: (i % g) * 440 + 220, wy: Math.floor(i / g) * 440 + 220, rot: ((i * 37) % 9) - 4, pl: art.place(card(i), { pinned: true }) });
+    }
+    rooms = ROOM.map((o) => ({ o, pl: art.place(roomDoc(o, 1, 0, 0), { pinned: true }), key: "" }));
+    const m = Number(document.getElementById("players").value) - 1;
+    cursors = [];
+    for (let i = 0; i < m; i++)
+      cursors.push({ i, pl: art.place({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "triangle", x: 0, y: 0, w: 14, h: 18, inks: { 2: 1 } }, { type: "text", x: 14, y: 14, w: 90, h: 20, text: `player ${i + 2}`, font: "Space Grotesk", size: 12, inset: 0, inks: { 2: 1 } }] }, { pinned: true }) });
+  }
+
+  function layout(f) {
+    const W = p.width, H = p.height, z = cam.zoom;
+    const sx = (wx) => W / 2 + (wx - cam.x) * z;
+    const sy = (wy) => H / 2 + (wy - cam.y) * z;
+    for (const c of cards) c.pl.move({ x: sx(c.wx - 180), y: sy(c.wy - 180), scale: z, rotate: c.rot });
+    const asApp = document.getElementById("runs").value === "app";
+    for (const r of rooms) {
+      if (asApp) {
+        // As the app: the object rebuilt in screen px, its text sized by the zoom; set when it differs.
+        const doc = roomDoc(r.o, z, sx(r.o.x), sy(r.o.y));
+        const key = JSON.stringify(doc);
+        if (key !== r.key) { r.key = key; r.pl.set(doc); r.pl.move({ x: 0, y: 0, scale: 1 }); }
+      } else {
+        if (r.key !== "once") { r.key = "once"; r.pl.set(roomDoc(r.o, 1, 0, 0)); }
+        r.pl.move({ x: sx(r.o.x), y: sy(r.o.y), scale: z });
+      }
+    }
+    for (const c of cursors) c.pl.move({ x: W / 2 + Math.cos(f / 50 + c.i * 2) * W * 0.3, y: H / 2 + Math.sin(f / 37 + c.i) * H * 0.3 });
+  }
+
+  p.setup = async () => {
+    p.pixelDensity(window.devicePixelRatio || 1);
+    p.createCanvas(window.innerWidth, window.innerHeight, p.WEBGL);
+    for (const f of ['700 44px "Fraunces"', '400 18px "Fraunces"', '400 13px "Space Grotesk"', '700 100px "Syne"']) await document.fonts.load(f);
+    press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue"], units: "px", seed: 3 });
+    build();
+    let drag = null;
+    p.canvas.addEventListener("pointerdown", (e) => { drag = [e.clientX, e.clientY]; });
+    addEventListener("pointerup", () => { drag = null; });
+    addEventListener("pointermove", (e) => {
+      if (!drag || !document.getElementById("manual").checked) return;
+      cam.x -= (e.clientX - drag[0]) / cam.zoom; cam.y -= (e.clientY - drag[1]) / cam.zoom; drag = [e.clientX, e.clientY];
+    });
+    p.canvas.addEventListener("wheel", (e) => {
+      if (!document.getElementById("manual").checked) return;
+      e.preventDefault();
+      cam.zoom = Math.min(8, Math.max(0.1, cam.zoom * Math.exp(-e.deltaY * 0.002)));
+    }, { passive: false });
+  };
+
+  function start(i) {
+    globalThis.__atlasExp = { ...VARIANTS[i].x };
+    build();
+    run = { variant: i, frame: -30, times: [], bars: 0, softest: 1, at: {}, so: 0, label: `${VARIANTS[i].name} · ${cards.length} cards, ${cursors.length + 1} players, room ${document.getElementById("runs").value}` };
+  }
+  document.getElementById("one").onclick = () => { document.getElementById("manual").checked = false; start(Number(sel.value)); };
+  document.getElementById("all").onclick = () => { document.getElementById("manual").checked = false; queue.push(...VARIANTS.map((_, i) => i)); start(queue.shift()); };
+  document.getElementById("copy").onclick = () => navigator.clipboard.writeText([...document.querySelectorAll("#results tr")].map((r) => [...r.cells].map((c) => c.textContent).join("\t")).join("\n"));
+  sel.onchange = () => { globalThis.__atlasExp = { ...VARIANTS[Number(sel.value)].x }; build(); };
+
+  p.draw = () => {
+    if (!press) return;
+    if (run) cam = camAt(Math.max(0, run.frame));
+    layout(run ? run.frame : p.frameCount);
+    const t0 = performance.now();
+    art.draw();
+    press.print();
+    const dt = performance.now() - t0;
+    if (run) {
+      if (run.frame === 0) {
+        for (const k of Object.keys(globalThis.__ta ?? {})) globalThis.__ta[k] = 0;
+        run.so = 0;
+      }
+      if (run.frame >= 0) {
+        run.times.push(dt);
+        if (art.type.bars > 0) run.bars++;
+        // Which step of the path (between keys) the start-overs and bars fall in.
+        const k = Math.floor(run.frame / SEG) + 1;
+        const a = (run.at[k] ??= [0, 0]);
+        if ((globalThis.__ta?.startOvers ?? 0) > run.so) a[0] += globalThis.__ta.startOvers - run.so;
+        run.so = globalThis.__ta?.startOvers ?? 0;
+        if (art.type.bars > 0) a[1]++;
+        run.softest = Math.min(run.softest, globalThis.__atlasExp.noSoften ? 1 : art.type.squeeze);
+      }
+      run.frame++;
+      if (run.frame >= PATH_FRAMES) {
+        const s = [...run.times].sort((a, b) => a - b);
+        const ta = globalThis.__ta ?? {};
+        const row = results.insertRow();
+        for (const v of [run.label, s.length, (s.reduce((a, b) => a + b, 0) / s.length).toFixed(1), s[Math.floor(0.95 * s.length)].toFixed(1), ta.startOvers, ta.newStamps, ta.rasterMs.toFixed(0), ta.evictions, run.bars, run.softest.toFixed(2), Object.entries(run.at).filter(([, v]) => v[0] || v[1]).map(([k, v]) => `${k}: ${v[0]}/${v[1]}`).join(", ")])
+          row.insertCell().textContent = String(v);
+        run = null;
+        if (queue.length) start(queue.shift());
+      }
+    }
+    if (p.frameCount % 6 === 0) {
+      const ta = globalThis.__ta ?? {};
+      live.textContent = `${run ? `running: ${run.label}, frame ${Math.max(0, run.frame)} of ${PATH_FRAMES}` : "idle"}\nframe ${dt.toFixed(1)} ms; zoom ${cam.zoom.toFixed(2)}; start-overs ${ta.startOvers ?? 0}, new stamps ${ta.newStamps ?? 0}, evictions ${ta.evictions ?? 0}, bars now ${art.type.bars}, sharpness ${art.type.squeeze.toFixed(2)}`;
+      const src = art.type.atlas.canvas ?? art.type.atlas.elt;
+      atlasView.clearRect(0, 0, 512, 512);
+      if (src) atlasView.drawImage(src, 0, 0, 512, 512);
+    }
+  };
+  p.windowResized = () => p.resizeCanvas(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
