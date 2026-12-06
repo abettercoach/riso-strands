@@ -30,6 +30,10 @@ code, and the reason goes in `retros.md`.
   research how established engines solve it, record real traffic from an app, compare the
   candidates on that traffic with numbers, and show the owner the comparison before building the
   winner. Don't patch an algorithm from one symptom.
+- **A new problem in a subsystem:** first list the decisions it inherits (from the prototype, earlier
+  ADRs, constraints like "no new dependencies") and ask the owner whether each still holds.
+- **The third patch to one subsystem:** stop. Before another patch, make the case for the
+  fundamental alternative with a cheap test, and show it to the owner.
 - **Changes:** small commits, each reviewable as a diff.
 - **If the owner edits code:** the owner says "I changed X", and the agent reads the
   diff before continuing.

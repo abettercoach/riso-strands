@@ -17,6 +17,14 @@ One entry per milestone (newest first). Three questions, one change.
   shown to the owner before one is built (working-agreement.md, Rhythm).
 - Seed: project-specific for now.
 
+## Between milestones: 2026-12-06 (later)
+- Got in the way: the type atlas kept the line as its stamp from the prototype through two ADRs;
+  the constraint behind it (no shaping library) was never put to the owner, and five patches
+  followed the first ADR before the approach was questioned again (ADR-0017's retrospective).
+- One change: list a subsystem's inherited decisions when a problem starts, and stop at the third
+  patch (working-agreement.md, Rhythm).
+- Seed: project-specific for now.
+
 ## At each retro, the agent also
 1. Asks whether the one change would help every project. If yes, it opens a PR against
    `abettercoach/project-seed` (branch `retro/riso-strands-m<n>`), changing the seed's generic
