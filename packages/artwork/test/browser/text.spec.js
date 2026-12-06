@@ -229,7 +229,7 @@ test("panning across more type than the atlas holds distributes old shelves for 
   expect(r.distributed).toBeGreaterThan(0);
 });
 
-test("greekBelow sets the size on screen below which type prints as gray bars", async ({ page }) => {
+test("redactedBelow sets the size on screen below which type prints as gray bars", async ({ page }) => {
   const r = await sketch(
     page,
     `const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
@@ -241,7 +241,7 @@ test("greekBelow sets the size on screen below which type prints as gray bars", 
      const solidIn = (art) => { art.place(doc(word), { scale: 0.5 }); for (let i = 0; i < 5; i++) art.draw(); let solid = 0; for (let x = 0; x < 100; x++) for (let y = 0; y < 15; y++) if (drumAt(0, x, y) > 240) solid++; art.remove(); return solid; };
      const d = p.pixelDensity();
      const set = solidIn(riso.artwork(press));
-     const bars = solidIn(riso.artwork(press, { greekBelow: 12 * d }));
+     const bars = solidIn(riso.artwork(press, { redactedBelow: 12 * d }));
      return { set, bars };`,
   );
   expect(r.set).toBeGreaterThan(20);

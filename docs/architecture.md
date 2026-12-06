@@ -91,7 +91,7 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   waits for them), the larger ones when first needed, in a worker (built from its own source, so
   it ships in the single-file build; the main thread if workers aren't allowed). Up to 16 new
   stamps (4 ms) a frame when something can stand in (the text's last stamp, or a level below); a
-  stamp with no room is set a level below, alone. Gray bars only below `greekBelow` (8 device px
+  stamp with no room is set a level below, alone. Gray bars only below `redactedBelow` (8 device px
   per em). Overlap on type takes the max or min over a ring.
 - Still to come (ADR-0016): drums as pure separations with a marks layer (pinned, cut) and
   `stencil: "cut" | "screened"` on artwork objects.

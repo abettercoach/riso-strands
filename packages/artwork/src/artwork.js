@@ -100,8 +100,8 @@ export class Placed {
  * @property {number} [atlasSize] The type atlas's size in pixels (default 2048).
  * @property {number} [keptMB] Memory for type's distance fields kept to show again, in MB at a
  *   byte a pixel (default 32); the least recently used go first.
- * @property {number} [greekBelow] Type smaller than this many device pixels per em on screen prints
- *   as gray bars ("greeking"), the same at every zoom (default 8).
+ * @property {number} [redactedBelow] Type smaller than this many device pixels per em on screen prints
+ *   as gray bars, redacted, the same at every zoom (default 8).
  */
 
 export class Art {
