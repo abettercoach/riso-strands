@@ -86,8 +86,9 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   level (bidi-js) and script and shaped by HarfBuzz (harfbuzzjs); each glyph is stamped once per
   font, glyph and level as a distance field and shared by every text, its quad placed from the
   shaped advances; line breaks measure with the shaped advances. Each word is tested against the
-  canvas and the scene's test of later placements' paper, and isn't set if hidden (a coverage map
-  per cell is next). The library fetches the fonts the app supplies and gives the same bytes to the
+  canvas and a coverage map of later placements' paper (`coverage.js`: 8-px cells, each holding
+  the topmost placement whose paper covers all of it, 1 px inside the paper's edge; a rounded card
+  counts as two plain rects crossed), and isn't set if hidden, by one card or several together. The library fetches the fonts the app supplies and gives the same bytes to the
   browser and to HarfBuzz; HarfBuzz's WebAssembly is embedded by the build, which swaps its
   top-level await for a promise. WOFF2 files are decompressed for HarfBuzz with wawoff2 (Google's
   decoder compiled to WebAssembly, bundled always: owner, 2026-12-06; the build makes it export
