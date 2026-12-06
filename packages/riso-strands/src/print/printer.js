@@ -59,6 +59,7 @@ import { bakeSources, printSource } from "./source.js";
  *   the share of pinholes that move each pull.
  * @property {number[]} [bakeShift] Where the baked fields sit in noise space (from the seed).
  * @property {any[]} [bake] The baked fields (set by the printer).
+ * @property {any[]} [masters] Each drum's master, when the print is split (set by the printer).
  * @property {any} [at] Set by the printer: the view folded into texture offsets.
  * @property {any} [atPin] Set by the printer: the same for pinned drawing (the canvas at zoom 1).
  * @property {any} [bakeAt] Set by the printer: where the baked fields sit.
@@ -251,12 +252,22 @@ function smooth(a, b, x) {
 
 /**
  * @param {any} p The p5 instance (WEBGL canvas).
- * @param {import("./source.js").PrintConfig} config
+ * @param {import("./source.js").PrintConfig & {masters?: boolean}} config `masters`: make each
+ *   drum's master in its own pass, then ink them (ADR-0014); else one pass.
  * @param {PrintState} state Read live by the shader's uniforms.
  */
 export function createPrinter(p, config, state) {
-  const source = printSource(config);
+  const split = !!config.masters;
+  const source = printSource({ ...config, part: split ? "print" : "all" });
   const shader = p.buildFilterShader(source, { p, state });
+  const masterShaders = split
+    ? Array.from({ length: config.drums }, (_, i) =>
+        p.buildFilterShader(printSource({ ...config, part: i }), { p, state }),
+      )
+    : [];
+  const masters = masterShaders.map(() =>
+    p.createFramebuffer({ width: 1, height: 1, density: 1, antialias: false, depth: false }),
+  );
   const bakeShaders = bakeSources(config).map((src) => p.buildFilterShader(src, { p, state }));
   // Still fields are baked in sheet space, at a power-of-two scale at or below the zoom, over the
   // view plus a margin; panning within the margin or zooming within a step reads the same bake.
@@ -276,6 +287,17 @@ export function createPrinter(p, config, state) {
     const size = [(target ? target.width : p.width) * pd, (target ? target.height : p.height) * pd];
     place(state, config, size);
     if (bakes.length > 0) bake(size);
+    // The masters, at the print's size, then the print inks them.
+    const w = target ? target.width : p.width;
+    const h = target ? target.height : p.height;
+    masters.forEach((m, i) => {
+      if (m.width !== w || m.height !== h || m.density !== pd) {
+        m.resize(w, h);
+        m.pixelDensity(pd);
+      }
+      drawFilter(p, masterShaders[i], m, state.drums[0].framebuffer);
+    });
+    if (split) state.masters = masters;
     // A filter shader expects tex0; ours reads only the drums.
     drawFilter(p, shader, target, state.drums[0].framebuffer);
   }
@@ -323,9 +345,10 @@ export function createPrinter(p, config, state) {
     };
   }
 
-  /** Frees the bake framebuffers. */
+  /** Frees the bake and master framebuffers. */
   function remove() {
     for (const b of bakes) b.remove();
+    for (const m of masters) m.remove();
   }
 
   return { shader, source, draw, remove };

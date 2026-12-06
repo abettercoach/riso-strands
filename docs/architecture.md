@@ -105,6 +105,13 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
    - applies the texture effects
    - blends the overlap colors by coverage, with Yule–Nielsen
    *(ADR-0003)*
+
+   Being built (ADR-0014, #111): the print splits into a **master pass** per ink, made when the
+   artwork or the screen changes (the cut edge and the screen, kept in a texture), and a **print
+   pass** every frame that inks the masters (misregistration, ink film, paper, overprints). Then
+   the masters move onto the paper, finer than the screen, and `display.screenAnchor` can fix
+   tint dots to the canvas. Behind an internal switch (`_masters`) until it's the default; step 1,
+   the split at screen resolution, prints what the single pass prints.
 4. **Texture effects come from textures, not `noise()`.** Fields that don't boil are baked with
    p5's `noise()` in sheet space, at a power-of-two scale at or below the view's zoom, over the
    view plus a margin; they're baked again when the view leaves that area, crosses a zoom step,
