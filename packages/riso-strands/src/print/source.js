@@ -196,9 +196,9 @@ function drumSource(i, screen, fx, baked, pinned = false, part = "all") {
   // Texture position: local, plus where the canvas sits on the sheet (folded into each field's offset).
   if (tu) s += `  const su${i} = sp${i} / tu;\n`;
   if (part === "print") {
-    // The master pass made this pixel's master (R) and, for mottle, its solid mask (B).
-    s += `  const master${i} = p.uniformTexture(() => state.masters[${i}]);
-  const mt${i} = p.getTexture(master${i}, px / size);
+    // The master pass made the master (R) and, for mottle, the solid mask (B), on the paper; the
+    // print reads it where this drum's pass lands, misregistered (ADR-0014).
+    s += `  const mt${i} = p.getTexture(master${i}, (sp${i} * mAt.x + [mAt.y, mAt.z]) / mSize);
   let a${i} = mt${i}.r;
 `;
     if (solid) s += `  const solid${i} = mt${i}.b;\n`;
@@ -427,7 +427,20 @@ export function printSource(config) {
   // Pixel centers, local to the canvas.
   const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
-  if (pinned) {
+  const printPart = config.part === "print";
+  if (printPart) {
+    s +=
+      "  const mAt = p.uniformVector3(() => state.masterAt);\n  const mSize = p.uniformVector2(() => state.masterSize);\n";
+    for (let i = 0; i < drums; i++)
+      s += `  const master${i} = p.uniformTexture(() => state.masters[${i}]);\n`;
+  }
+  if (pinned && printPart) {
+    // Pinned where any drum's master carries the pinned mark (G) at this pixel.
+    s += "  let pin = 0.0;\n";
+    for (let i = 0; i < drums; i++)
+      s += `  pin = p.max(pin, p.getTexture(master${i}, (px * mAt.x + [mAt.y, mAt.z]) / mSize).g);\n`;
+    s += "  pin = p.step(0.5, pin);\n";
+  } else if (pinned) {
     // Pinned where any drum's last drawing at this pixel was pinned: its green channel above its
     // blue (the pinned mark). Gray written straight into a drum has them equal, so it isn't.
     s += "  let pin = 0.0;\n";
@@ -474,7 +487,9 @@ export function printSource(config) {
     // The master pass for one drum: its master (R) and, for mottle, its solid mask (B).
     const i = part;
     s += drumSource(i, screens[i], fx, baked, pinned, "master");
-    s += `  p.filterColor.set([a${i}, 0.0, ${fx.has("mottle") ? `solid${i}` : "0.0"}, 1.0]);
+    // The pinned mark (green above blue) goes along in G for the print.
+    s += `  const pmk${i} = p.getTexture(drum${i}, px / size);
+  p.filterColor.set([a${i}, p.clamp(pmk${i}.g - pmk${i}.b, 0.0, 1.0), ${fx.has("mottle") ? `solid${i}` : "0.0"}, 1.0]);
   p.filterColor.end();
 }`;
     return s;

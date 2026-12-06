@@ -73,9 +73,14 @@ const BOTH = (screen, zoom = 1) => `
     press.print();
     return read();
   };
+  // Misregistration moves to the print, sampling the master between pixels; parity is without it.
+  for (const d of press.drums) { d.offset = [0, 0]; d.rotation = 0; }
   const one = draw();
   const before = press.printer.source.includes("state.masters");
   press._masters = true;
+  // The region exactly the canvas: no margin, at the screen's resolution.
+  press._masterMargin = 1;
+  press._masterFine = 1;
   const split = draw();
   // The split really ran: the print pass reads the masters.
   return [one, split, before, press.printer.source.includes("state.masters")];`;
@@ -90,10 +95,66 @@ for (const screen of ["dot", "square", "elliptical", "line", "grain", "bayer", "
   });
 }
 
-test("split print matches the single pass zoomed out (the screen fades to tone)", async ({ page }) => {
-  const [one, split, before, after] = /** @type {any[]} */ (await sketch(page, BOTH("dot", 0.3)));
-  expect([before, after]).toEqual([false, true]);
-  const d = diff(one, split);
-  expect(d.max).toBeLessThanOrEqual(2);
-  expect(d.off).toBe(0);
+// Masters on the paper (ADR-0014, step 2), at their defaults: a margin around the view, finer than
+// the screen.
+const FLAT = (drum, gray, zoom) => `
+  const tone = (masters) => {
+    const press = riso.createPress(p, { inks: ["blue", "fluorescentPink"], units: "px", seed: 7, effects: false });
+    for (const d of press.drums) { d.offset = [0, 0]; d.rotation = 0; }
+    press._masters = masters;
+    press.view.zoom = ${zoom};
+    press.drum(${drum}).draw(() => { p.fill(${gray}); p.rect(-4000, -4000, 8000, 8000); });
+    press.print();
+    const a = read();
+    let s = 0;
+    for (let i = 0; i < a.length; i += 4) s += a[i] + a[i + 1] + a[i + 2];
+    press.remove();
+    return s / (3 * a.length / 4);
+  };
+  return [tone(false), tone(true)];`;
+
+test("masters on the paper print each ink's tints at the single pass's tone", async ({ page }) => {
+  for (const [drum, gray, zoom] of [
+    [0, 64, 1.37],
+    [0, 128, 1.37],
+    [1, 200, 1.37],
+    [0, 128, 0.3],
+    [1, 128, 2.6],
+  ]) {
+    const [one, split] = /** @type {number[]} */ (await sketch(page, FLAT(drum, gray, zoom)));
+    expect(Math.abs(one - split)).toBeLessThanOrEqual(5);
+  }
+});
+
+test("within a zoom step and inside the region, the masters aren't cut again; far out, a new region", async ({
+  page,
+}) => {
+  const r = /** @type {any} */ (
+    await sketch(
+      page,
+      `const press = riso.createPress(p, { inks: ["blue", "fluorescentPink"], units: "px", seed: 7,
+         effects: { mottle: true } });
+       press.boil.rate = 0;
+       press._masters = true;
+       const at = (zoom, x, y) => {
+         Object.assign(press.view, { zoom, x, y });
+         press.clear();
+         press.drum(0).draw(() => { p.fill(120); p.rect(-60, -30, 70, 60); p.fill(255); p.circle(20, 0, 36); });
+         press.drum(1).draw(() => { p.fill(200); p.rect(-10, -30, 60, 60); });
+         press.print();
+         const fb = press.state.masters[0];
+         fb.loadPixels();
+         return [Array.from(fb.pixels), JSON.stringify(press._region)];
+       };
+       const [m1, r1] = at(1.37, 0, 0);
+       const [m2, r2] = at(1.4, 3.3, -2.1);
+       const [, r3] = at(1.4, 300, 0);
+       let diff = 0;
+       for (let i = 0; i < m1.length; i++) if (m1[i] !== m2[i]) diff++;
+       return { same: r1 === r2, diff, moved: r3 !== r2 };`,
+    )
+  );
+  expect(r.same).toBe(true);
+  expect(r.diff).toBe(0);
+  expect(r.moved).toBe(true);
 });

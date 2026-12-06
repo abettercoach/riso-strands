@@ -169,8 +169,11 @@ export function createRenderer(p, press) {
     if (n > 0) dataFb.updatePixels();
     st.atlas = opts.atlas ?? blank;
     uploadMasks(scene.masks);
-    const zoom = press.view.zoom;
-    const dd = press.drumDensity();
+    if (press._masters) {
+      // Drawing starts: the drums' region of the paper (ADR-0014) follows the view.
+      press.drumSpace(false, true);
+      for (const d of press.drums) d.fit();
+    }
     for (const drum of press.drums) {
       const fb = drum.framebuffer;
       fb.begin();
@@ -192,14 +195,17 @@ export function createRenderer(p, press) {
         if (b.ink.pinned !== pinnedNow) {
           pinnedNow = b.ink.pinned;
           p.resetMatrix();
-          if (!pinnedNow) press.applyView();
+          if (press._masters) press.applyDrawing(pinnedNow);
+          else if (!pinnedNow) press.applyView();
         }
         st.amount = a;
         // Where it takes ink away, overlap shrinks the hole (or, below 0, grows it into a paper
         // gap); a rich black's other inks are held back from its edge.
         const held = b.ink.holdback > 0 && a > 0 && drum.index !== opts.darkest ? b.ink.holdback : 0;
         st.grow = a === 0 && b.ink.overlap ? -b.ink.overlap : -held;
-        st.px = 1 / ((pinnedNow ? 1 : zoom) * dd);
+        // Drawing units per drum pixel.
+        const space = press.drumSpace(!!pinnedNow);
+        st.px = 1 / (space.Z * space.d);
         st.pin = pinnedNow ? 1 : 0;
         st.first = ranges[bi].start;
         // p5 reads the uniforms' values when the shader is set, so set it again per batch.

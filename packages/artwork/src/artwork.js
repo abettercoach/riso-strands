@@ -267,6 +267,8 @@ export class Art {
     }
     const k = press.pxPerUnit() / press.density();
     // What the type shows: the artwork and the view (not the drums, which this draw changes).
+    // With masters on the paper (ADR-0014), drawing starts by choosing the drums' region.
+    const region = press._masters ? press.drumSpace(false, true) : null;
     this.type.frame(
       JSON.stringify([
         this.version,
@@ -277,6 +279,7 @@ export class Art {
         p.width,
         p.height,
         press.drumDensity(),
+        region ? region.Z : 0,
       ]),
     );
     const scene = buildScene(this.placed, {
@@ -290,6 +293,13 @@ export class Art {
       drumOf: (/** @type {string} */ name) =>
         press.drums.find((/** @type {any} */ d) => d.inkName === name)?.index ?? -1,
       drumDensity: press.drumDensity(),
+      // Drum pixels per drawing unit, for setting type sharp enough for the drums.
+      devicePx: region
+        ? (/** @type {boolean} */ pinned) => {
+            const sp = press.drumSpace(pinned);
+            return sp.Z * sp.d;
+          }
+        : undefined,
       text: (o, t, emit, env) => this.type.emitText(o, t, emit, env),
     });
     const r = this.renderer.draw(scene, { darkest, atlas: this.type.atlas });
