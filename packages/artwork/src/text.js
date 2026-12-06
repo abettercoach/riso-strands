@@ -27,6 +27,15 @@ const BUDGET_MS = 4;
 const LEVELS = [8, 16, 32, 64, 128, 256, 512];
 /** Levels made for everything placed, ahead of time; the larger ones are made when first needed. */
 const AHEAD = [8, 16];
+/** A text bigger than this (device px, either way) at its level is stamped in tiles, only those on screen. */
+const WHOLE = 1024;
+/** A tile's size, device px at its level; a tile at a level below covers four (the grids nest). */
+const TILE = 512;
+/**
+ * A tile's margin, device px: enough that its field tells inside from outside and antialiases right
+ * up to its edge (a pixel's field only needs the letters within a pixel or two to do that).
+ */
+const TILE_PAD = 4;
 /** A stamp this small (device px) costs under about a millisecond to make: made at once when it must. */
 const SMALL_PX = 32000;
 /** Time a slice of making fields ahead may take before letting the page go on. */
@@ -224,7 +233,7 @@ export function createTypesetter(p, options) {
     /** Stamps that found no room at their level: set a level below until fonts change or they leave. */
     noRoom: new Set(),
     /** The last stamp of each text, whatever its size: it stands in while a new one waits. */
-    /** @type {Map<string, import("./atlas.js").Stamp>} */
+    /** @type {Map<string, {e: import("./atlas.js").Stamp, r: number[], pad: number, sc: number}>} */
     last: new Map(),
   };
 
@@ -409,7 +418,8 @@ export function createTypesetter(p, options) {
     const rhh = ((area[3] - area[1]) / 2) * s;
     const box = [rcx - rhw, rcy - rhh, rcx + rhw, rcy + rhh];
     // Off the canvas: nothing to set (a board's type would otherwise all go into the atlas).
-    if (!env.visible(rcx, rcy, rhw, rhh, angle)) return;
+    const vis = env.visible(rcx, rcy, rhw, rhh, angle);
+    if (!vis) return;
     const dev = env.devicePx * s; // device px per artwork unit
     const fillParts = outline?.only ? [] : env.inkOf(o);
     const outlineParts = outline ? (outline.swatch ? env.swatchInk(outline.swatch) : env.inkOf(o)) : [];
@@ -442,15 +452,13 @@ export function createTypesetter(p, options) {
     }
     // The lines' area, not the whole box: a word in a big box would otherwise take the box's worth
     // of atlas. Stamped at the level at or below its size on screen (bigger than the top level,
-    // enlarged), and within the atlas (at most its width and
-    // half its height, so one stamp can't crowd out the rest).
+    // enlarged), so the stamps on a screen take no more pixels than the screen; a text bigger than
+    // WHOLE at its level is stamped in tiles, and only the tiles on screen are made.
     const [qx0, qy0, qx1, qy1] = area;
-    /** Device px per artwork unit for a stamp at `em` px per em, within the atlas. @param {number} em */
-    const scaleFor = (em) =>
-      Math.min(em / st.size, (A - 2) / Math.max(qx1 - qx0, 1e-6), (A / 2 - 2) / Math.max(qy1 - qy0, 1e-6));
+    /** Device px per artwork unit at `lv` px per em. @param {number} lv */
+    const scaleFor = (lv) => lv / st.size;
     const devEm = st.size * dev;
-    // The level at or below its size on screen (a distance field enlarges cleanly up to twice), so
-    // the stamps on a screen never take more pixels than the screen.
+    // The level at or below its size on screen (a distance field enlarges cleanly up to twice).
     const level = LEVELS.filter((lv) => lv <= devEm).pop() ?? LEVELS[0];
     // A stamp's key is what it shows, in ems: each line's text and where it sits in the stamp. The
     // same type at another size, in a box of another size or padding, or moved, turned or zoomed
@@ -459,13 +467,43 @@ export function createTypesetter(p, options) {
     const ems = (v) => Math.round((v / st.size) * 1e4) / 1e4;
     const linesKey = lines.map((l) => `${ems(l.x - qx0)},${ems(l.y - qy0)},${l.text}`).join("\n");
     const look = `${fontCSS(st, 100)}|${ems(st.tracking)}|${st.sx}|${st.sy}|${ems(qx1 - qx0)},${ems(qy1 - qy0)}`;
-    /** @param {boolean} stroke @param {number} sc */
-    const keyOf = (stroke, sc) =>
-      `${look}|${ems(stroke ? (outline?.width ?? 0) : 0)}|${Math.round(sc * st.size * 1e3) / 1e3}|${linesKey}`;
-    /** @param {boolean} stroke @param {number} sc */
-    const drawAt = (stroke, sc) => (/** @type {CanvasRenderingContext2D} */ c) => {
+    /**
+     * @typedef {{r: number[], pad: number, tile: string | null}} Piece A part of the area to stamp
+     *   (artwork units), with a margin of `pad` device px so a tile's field sees the letters just past
+     *   its edge.
+     * @typedef {{e: import("./atlas.js").Stamp, r: number[], pad: number, sc: number}} Got
+     */
+    const whole = /** @type {Piece} */ ({ r: area, pad: 0, tile: null });
+    // Within a small atlas, tiles a quarter of it and wholes at most half.
+    const tileSize = Math.min(TILE, A / 4);
+    const wholeSize = Math.min(WHOLE, A / 2);
+    /** @param {number} lv */
+    const tiled = (lv) => Math.max(qx1 - qx0, qy1 - qy0) * scaleFor(lv) > wholeSize;
+    /**
+     * The piece at level `lv` that holds the point (x, y).
+     * @param {number} lv @param {number} x @param {number} y @returns {Piece}
+     */
+    const pieceAt = (lv, x, y) => {
+      if (!tiled(lv)) return whole;
+      const T = tileSize / scaleFor(lv);
+      const i = Math.max(0, Math.floor((x - qx0) / T));
+      const j = Math.max(0, Math.floor((y - qy0) / T));
+      const r = [
+        qx0 + i * T,
+        qy0 + j * T,
+        Math.min(qx1, qx0 + (i + 1) * T),
+        Math.min(qy1, qy0 + (j + 1) * T),
+      ];
+      return { r, pad: TILE_PAD, tile: `${i},${j}` };
+    };
+    /** @param {boolean} stroke @param {number} lv @param {Piece} pc */
+    const keyOf = (stroke, lv, pc) =>
+      `${look}|${ems(stroke ? (outline?.width ?? 0) : 0)}|${lv}|${linesKey}${pc.tile ? `|tile ${pc.tile}` : ""}`;
+    /** @param {boolean} stroke @param {number} sc @param {Piece} pc */
+    const drawAt = (stroke, sc, pc) => (/** @type {CanvasRenderingContext2D} */ c) => {
+      c.translate(pc.pad, pc.pad);
       c.scale(sc, sc);
-      c.translate(-qx0, -qy0);
+      c.translate(-pc.r[0], -pc.r[1]);
       c.font = fontCSS(st, st.size);
       if (stroke && outline) {
         c.lineJoin = "round";
@@ -486,36 +524,45 @@ export function createTypesetter(p, options) {
       .reverse()
       .slice(0, 3);
     /**
-     * The stamp at its level, or (no room in the atlas, even after distributing shelves) a level below,
-     * down to two: only the stamps that don't fit are set softer, never all type.
+     * The stamp for the piece `want` (at its level), or (no room in the atlas, even after distributing
+     * shelves) a piece at a level below holding it, down to two: only the stamps that don't fit are
+     * set softer, never all type.
      * @param {boolean} stroke
+     * @param {Piece} want
      * @param {boolean} must Nothing can stand in: set it now, whatever the frame's budget.
+     * @returns {Got | null}
      */
-    const stampFor = (stroke, must) => {
-      const keyAt = (/** @type {number} */ lv) => keyOf(stroke, scaleFor(lv));
+    const stampFor = (stroke, want, must) => {
+      const mx = (want.r[0] + want.r[2]) / 2;
+      const my = (want.r[1] + want.r[3]) / 2;
+      /** @param {number} lv */
+      const pcAt = (lv) => (lv === level ? want : pieceAt(lv, mx, my));
+      /** @param {number} lv */
+      const keyAt = (lv) => keyOf(stroke, lv, pcAt(lv));
+      /** @param {number} lv @param {import("./atlas.js").Stamp | null} e @returns {Got | null} */
+      const got = (lv, e) => (e ? { e, r: pcAt(lv).r, pad: pcAt(lv).pad, sc: scaleFor(lv) } : null);
+      /** @param {number} lv */
+      const size = (lv) => {
+        const pc = pcAt(lv);
+        const sc = scaleFor(lv);
+        return [(pc.r[2] - pc.r[0]) * sc + 2 * pc.pad, (pc.r[3] - pc.r[1]) * sc + 2 * pc.pad];
+      };
       /** @param {number} lv @param {boolean} now */
       const at = (lv, now) => {
-        const sc = scaleFor(lv);
-        return stamp(
-          keyAt(lv),
-          (qx1 - qx0) * sc,
-          (qy1 - qy0) * sc,
-          drawAt(stroke, sc),
-          (sc * st.size) / 8,
-          now,
-        );
+        const [w, h] = size(lv);
+        return got(lv, stamp(keyAt(lv), w, h, drawAt(stroke, scaleFor(lv), pcAt(lv)), lv / 8, now));
       };
       if (preparing) {
         at(level, false);
         return null;
       }
       const own = atlas.get(keyAt(level));
-      if (own) return own;
+      if (own) return got(level, own);
       // The sharpest level below that's in the atlas or kept (copying a kept field makes nothing).
       const below = () => {
         for (const lv of levels.slice(1)) {
           const hit = atlas.get(keyAt(lv));
-          if (hit) return hit;
+          if (hit) return got(lv, hit);
         }
         for (const lv of levels.slice(1)) {
           if (!fields.has(keyAt(lv))) continue;
@@ -527,11 +574,10 @@ export function createTypesetter(p, options) {
       // At its level (made off the main thread), unless it had no room there already (it would
       // push others out every frame).
       if (!state.noRoom.has(keyAt(level))) {
-        const sc = scaleFor(level);
+        const [w, h] = size(level);
         // Nothing stands in, it's small and the frame's budget allows: made now. Otherwise off the
         // main thread.
-        const small =
-          (qx1 - qx0) * sc * (qy1 - qy0) * sc <= SMALL_PX && state.budget > 0 && state.ms < BUDGET_MS;
+        const small = w * h <= SMALL_PX && state.budget > 0 && state.ms < BUDGET_MS;
         const e = at(level, must && small);
         if (e) return e;
         if (state.pending) {
@@ -545,7 +591,8 @@ export function createTypesetter(p, options) {
       }
       // No room at its level: a level below, there already or set now.
       for (const lv of levels.slice(1)) {
-        const e = atlas.get(keyAt(lv)) ?? at(lv, must);
+        const hit = atlas.get(keyAt(lv));
+        const e = hit ? got(lv, hit) : at(lv, must);
         if (e) {
           state.softer++;
           return e;
@@ -554,59 +601,103 @@ export function createTypesetter(p, options) {
       }
       return null;
     };
+    // The pieces to set: the whole area, or the tiles of it on screen.
+    /** @type {Piece[]} */
+    let pieces = [whole];
+    if (tiled(level)) {
+      const T = tileSize / scaleFor(level);
+      const vx0 = qx0 + vis[0] / s;
+      const vy0 = qy0 + vis[1] / s;
+      const vx1 = qx0 + vis[2] / s;
+      const vy1 = qy0 + vis[3] / s;
+      pieces = [];
+      for (let j = Math.floor((vy0 - qy0) / T); qy0 + j * T < Math.min(vy1, qy1); j++)
+        for (let i = Math.floor((vx0 - qx0) / T); qx0 + i * T < Math.min(vx1, qx1); i++)
+          pieces.push(pieceAt(level, qx0 + (i + 0.5) * T, qy0 + (j + 0.5) * T));
+    }
     // The text at any resolution: what to show while a new stamp waits.
     /** @param {boolean} stroke */
     const idFor = (stroke) => `${look}|${ems(stroke ? (outline?.width ?? 0) : 0)}|${linesKey}`;
+    /** @param {Got} g @param {number[]} r */
+    const holds = (g, r) =>
+      g.r[0] <= r[0] + 1e-6 && g.r[1] <= r[1] + 1e-6 && g.r[2] >= r[2] - 1e-6 && g.r[3] >= r[3] - 1e-6;
     /** @param {{ink: any}[]} parts @param {boolean} stroke */
     const emitParts = (parts, stroke) => {
       if (!parts.length) return;
       const id = idFor(stroke);
-      // The last stamp of this text, at whatever size, stands in while a new one waits.
-      const last = state.last.get(id);
-      const standIn = last && atlas.live(last) ? last : null;
-      /** @type {import("./atlas.js").Stamp | null} */
-      let e = stampFor(stroke, !standIn);
-      const q = [qx0, qy0, qx1, qy1];
-      if (e) {
-        if (state.last.size > 5000) state.last.clear();
-        state.last.set(id, e);
-      } else if (standIn) {
-        atlas.touch(standIn);
-        e = standIn;
-      } else state.bars++;
+      /** @type {{pc: Piece, g: Got | null}[]} */
+      const set = [];
+      let barred = false;
+      for (const pc of pieces) {
+        const pid = pc.tile ? `${id}|${level}|${pc.tile}` : id;
+        // The last stamp of this piece (or of the whole text), at whatever size, stands in while a
+        // new one waits.
+        /** @type {Got | null} */
+        let standIn = null;
+        for (const k of pc.tile ? [pid, id] : [id]) {
+          const last = state.last.get(k);
+          if (last && atlas.live(last.e) && holds(last, pc.r)) {
+            standIn = last;
+            break;
+          }
+        }
+        let g = stampFor(stroke, pc, !standIn);
+        if (g) {
+          if (state.last.size > 5000) state.last.clear();
+          state.last.set(pid, g);
+        } else if (standIn) {
+          atlas.touch(standIn.e);
+          g = standIn;
+        } else barred = true;
+        set.push({ pc, g });
+      }
+      if (barred) state.bars++;
       for (const part of parts) {
         emit.style = styleOf(part);
         emit.item(part.ink, box, () => {
-          if (!e) {
-            for (const l of lines) {
-              if (l.width > 0)
-                emit.push(
-                  KIND.rect,
-                  x0 + l.x * s,
-                  y0 + (l.y - 0.45 * st.size) * s,
-                  l.width * s,
-                  st.size * 0.5 * s,
-                  0,
-                  0,
-                  0.35,
-                );
+          for (const { pc, g } of set) {
+            const [r0, r1, r2, r3] = pc.r;
+            if (!g) {
+              // Gray bars where the lines are, within this piece.
+              for (const l of lines) {
+                if (!(l.width > 0)) continue;
+                const bx0 = Math.max(r0, l.x);
+                const bx1 = Math.min(r2, l.x + l.width);
+                const by0 = Math.max(r1, l.y - 0.45 * st.size);
+                const by1 = Math.min(r3, l.y + 0.05 * st.size);
+                if (bx1 > bx0 && by1 > by0)
+                  emit.push(
+                    KIND.rect,
+                    x0 + bx0 * s,
+                    y0 + by0 * s,
+                    (bx1 - bx0) * s,
+                    (by1 - by0) * s,
+                    0,
+                    0,
+                    0.35,
+                  );
+              }
+              continue;
             }
-            return;
+            // The piece's part of its stamp (a stand-in may hold more than the piece).
+            const { e, r, pad, sc } = g;
+            const u = (/** @type {number} */ x) => e.u0 + (pad + (x - r[0]) * sc) / A;
+            const v = (/** @type {number} */ y) => e.v0 + (pad + (y - r[1]) * sc) / A;
+            emit.push(
+              KIND.glyph,
+              x0 + r0 * s,
+              y0 + r1 * s,
+              (r2 - r0) * s,
+              (r3 - r1) * s,
+              0,
+              0,
+              1,
+              u(r0),
+              v(r1),
+              u(r2),
+              v(r3),
+            );
           }
-          emit.push(
-            KIND.glyph,
-            x0 + q[0] * s,
-            y0 + q[1] * s,
-            (q[2] - q[0]) * s,
-            (q[3] - q[1]) * s,
-            0,
-            0,
-            1,
-            e.u0,
-            e.v0,
-            e.u1,
-            e.v1,
-          );
         });
       }
     };
