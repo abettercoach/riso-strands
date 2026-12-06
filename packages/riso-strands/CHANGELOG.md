@@ -4,6 +4,9 @@
 
 ### Artwork
 
+- Fonts the page loads itself (a stylesheet, `FontFace` from a file) are noticed as they finish
+  loading: type is measured and set again instead of keeping the fallback font. `art.fontsChanged()`
+  does it by hand; `art.remove()` stops listening (#84).
 - A word wider than its text box stays whole and overflows it (centred text overflows both sides
   evenly), as CSS does by default; it used to be split, its end falling onto a line outside the
   box. Type that overflows its box prints; a frame around it clips.

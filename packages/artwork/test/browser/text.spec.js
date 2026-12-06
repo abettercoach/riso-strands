@@ -189,3 +189,30 @@ test("a word wider than its box stays whole and overflows it, centred", async ({
   expect(r.right).toBeGreaterThan(20);
   expect(Math.abs(r.left - r.right)).toBeLessThan(Math.max(r.left, r.right) * 0.6);
 });
+
+test("fonts the page loads are noticed: type is set again", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     art.place(doc([{ type: "text", x: 0, y: 0, w: 128, h: 64, text: "Wg", size: 30, inks: { 0: 1 } }]));
+     for (let i = 0; i < 5 && (i === 0 || art.stats.pending); i++) art.draw();
+     const v0 = art.type.version;
+     art.draw();
+     const skipped = !art.stats.drawn;
+     // What the browser fires when a font the page asked for finishes loading.
+     document.fonts.dispatchEvent(new Event("loadingdone"));
+     const v1 = art.type.version;
+     art.draw();
+     const redrawn = art.stats.drawn;
+     art.fontsChanged();
+     const v2 = art.type.version;
+     art.remove();
+     document.fonts.dispatchEvent(new Event("loadingdone"));
+     return { skipped, bumped: v1 > v0, redrawn, manual: v2 > v1, after: art.type.version === v2 };`,
+  );
+  expect(r.skipped).toBe(true);
+  expect(r.bumped).toBe(true);
+  expect(r.redrawn).toBe(true);
+  expect(r.manual).toBe(true);
+  expect(r.after).toBe(true);
+});
