@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Artwork type as shaped glyphs (ADR-0017): type in a font the app supplies (`fonts: [{ url }]`)
+  is shaped by HarfBuzz (ligatures, joined forms, conjuncts, kerning, right-to-left and mixed
+  lines) and set glyph by glyph, each glyph stamped once per font and level and shared by every
+  text: far less of the atlas for the same screen, and big type with straighter edges. Lines break
+  by the shaped widths. A word off the canvas or under a card on top isn't set. Type in a font the
+  app didn't supply, or with a character its font lacks (an emoji), keeps line stamps. The font
+  files are fetched once and given to the browser and to HarfBuzz; WOFF2 fonts keep line stamps
+  for now. HarfBuzz and bidi-js are bundled (credited in the artwork package's NOTICE.md): the
+  artwork builds grow by about 600 KB (about 250 KB gzipped).
 - Artwork type (ADR-0016): the atlas keeps what's on screen. Stamps are keyed by what they show,
   not the view, and the shelf used longest ago is distributed (as a compositor returns used type
   to the case) to make room: no more starting over while zooming or when the artwork changes, and

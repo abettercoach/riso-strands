@@ -16,5 +16,9 @@
   ],
   "peerDependencies": {
     "p5": ">=2.4.0 <3"
+  },
+  "devDependencies": {
+    "bidi-js": "1.1.0",
+    "harfbuzzjs": "1.6.4"
   }
 }

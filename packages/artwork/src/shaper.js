@@ -1,0 +1,197 @@
+// Shaping (ADR-0017): a line becomes glyphs, with their advances and offsets in ems, as the font
+// has them: ligatures, joined forms, conjuncts, kerning, marks. A line is first split into runs by
+// bidi level (the Unicode bidirectional algorithm) and script; each run is shaped by HarfBuzz with
+// its own direction and script, and the runs are put in visual order. Outlines and ink boxes are
+// read once per glyph. Fonts come as bytes (TrueType or OpenType).
+
+import bidiFactory from "bidi-js";
+import * as hb from "harfbuzzjs";
+
+const bidi = bidiFactory();
+/** Scripts told apart when splitting a line (others are left to HarfBuzz's guess). */
+const SCRIPTS = /** @type {[string, RegExp][]} */ (
+  [
+    "Latin",
+    "Greek",
+    "Cyrillic",
+    "Armenian",
+    "Georgian",
+    "Arabic",
+    "Hebrew",
+    "Syriac",
+    "Thaana",
+    "Devanagari",
+    "Bengali",
+    "Gurmukhi",
+    "Gujarati",
+    "Oriya",
+    "Tamil",
+    "Telugu",
+    "Kannada",
+    "Malayalam",
+    "Sinhala",
+    "Thai",
+    "Lao",
+    "Tibetan",
+    "Myanmar",
+    "Khmer",
+    "Ethiopic",
+    "Han",
+    "Hiragana",
+    "Katakana",
+    "Hangul",
+  ].map((name) => [name, new RegExp(`\\p{Script=${name}}`, "u")])
+);
+const NEUTRAL = /[\p{Script=Common}\p{Script=Inherited}]/u;
+/** @param {string} ch */
+const scriptOf = (ch) => (NEUTRAL.test(ch) ? "" : (SCRIPTS.find(([, re]) => re.test(ch))?.[0] ?? "Other"));
+
+/**
+ * A line's runs in visual order: text of one bidi level and one script (neutrals join the run
+ * they're in).
+ * @param {string} text
+ * @returns {{text: string, rtl: boolean}[]}
+ */
+export function runsOf(text) {
+  const { levels } = bidi.getEmbeddingLevels(text);
+  /** @type {{text: string, level: number, script: string}[]} */
+  const runs = [];
+  let i = 0;
+  for (const ch of text) {
+    const level = levels[i];
+    const sc = scriptOf(ch);
+    const last = runs[runs.length - 1];
+    if (last && last.level === level && (!sc || !last.script || last.script === sc)) {
+      last.text += ch;
+      if (sc) last.script = sc;
+    } else runs.push({ text: ch, level, script: sc });
+    i += ch.length;
+  }
+  // Reverse sequences of runs at each level from the highest down to the lowest odd one.
+  const max = Math.max(0, ...runs.map((r) => r.level));
+  const minOdd = Math.min(...runs.map((r) => r.level).filter((l) => l % 2), max + 1);
+  for (let lv = max; lv >= minOdd; lv--)
+    for (let a = 0; a < runs.length; ) {
+      if (runs[a].level < lv) {
+        a++;
+        continue;
+      }
+      let b = a;
+      while (b < runs.length && runs[b].level >= lv) b++;
+      runs.splice(a, b - a, ...runs.slice(a, b).reverse());
+      a = b;
+    }
+  return runs.map((r) => ({ text: r.text, rtl: r.level % 2 === 1 }));
+}
+
+/**
+ * @typedef {{gid: number, ax: number, dx: number, dy: number}} Glyph Advance and offsets in ems.
+ * @typedef {{key: string, font: any, upem: number, paths: Map<number, Path2D | null>, boxes: Map<number, number[] | null>}} Font
+ */
+
+/** Whether bytes are a font HarfBuzz reads (TrueType, OpenType, a collection), not WOFF or WOFF2. */
+export function shapeable(/** @type {ArrayBuffer} */ bytes) {
+  if (bytes.byteLength < 4) return false;
+  const tag = new DataView(bytes).getUint32(0);
+  return tag === 0x00010000 || tag === 0x4f54544f || tag === 0x74727565 || tag === 0x74746366; // OTTO, true, ttcf
+}
+
+export function createShaper() {
+  /** HarfBuzz started (the build loads its WebAssembly; unbundled, it's ready on import). */
+  const ready = Promise.resolve(/** @type {any} */ (hb).ready);
+  /** @type {Map<string, Font>} */
+  const fonts = new Map();
+  /** @type {Map<string, Glyph[]>} */
+  const shaped = new Map();
+  /** @param {string} family @param {number} weight @param {boolean} italic */
+  const keyOf = (family, weight, italic) => `${family}|${weight}|${italic ? 1 : 0}`;
+  return {
+    ready,
+    /**
+     * Gives the shaper a font's bytes (once HarfBuzz is ready); false if it can't read them.
+     * @param {string} family @param {number} weight @param {boolean} italic @param {ArrayBuffer} bytes
+     */
+    add(family, weight, italic, bytes) {
+      if (!shapeable(bytes)) return false;
+      const face = new hb.Face(new hb.Blob(bytes), 0);
+      const key = keyOf(family, weight, italic);
+      fonts.set(key, { key, font: new hb.Font(face), upem: face.upem, paths: new Map(), boxes: new Map() });
+      for (const k of shaped.keys()) if (k.startsWith(`${key}\u0000`)) shaped.delete(k);
+      return true;
+    },
+    /**
+     * The font for a style, if the shaper has its bytes.
+     * @param {{family: string, weight: number, italic: boolean}} st
+     */
+    fontFor(st) {
+      return fonts.get(keyOf(st.family, st.weight, st.italic)) ?? null;
+    },
+    /**
+     * A line shaped: its glyphs in visual order.
+     * @param {Font} f
+     * @param {string} text
+     */
+    shape(f, text) {
+      const k = `${f.key}\u0000${text}`;
+      const done = shaped.get(k);
+      if (done) return done;
+      /** @type {Glyph[]} */
+      const out = [];
+      for (const run of runsOf(text)) {
+        const buf = new hb.Buffer();
+        buf.addText(run.text);
+        buf.setDirection(run.rtl ? hb.Direction.RTL : hb.Direction.LTR);
+        buf.guessSegmentProperties();
+        hb.shape(f.font, buf);
+        const infos = buf.getGlyphInfos();
+        const pos = buf.getGlyphPositions();
+        for (let i = 0; i < infos.length; i++)
+          out.push({
+            gid: infos[i].codepoint,
+            ax: pos[i].xAdvance / f.upem,
+            dx: pos[i].xOffset / f.upem,
+            dy: pos[i].yOffset / f.upem,
+          });
+      }
+      if (shaped.size > 20000) shaped.clear();
+      shaped.set(k, out);
+      return out;
+    },
+    /** @param {Font} f @param {number} gid */
+    path(f, gid) {
+      let p = f.paths.get(gid);
+      if (p === undefined) {
+        const d = f.font.glyphToPath(gid);
+        p = d ? new Path2D(d) : null;
+        f.paths.set(gid, p);
+      }
+      return p;
+    },
+    /**
+     * A glyph's ink box in ems, y up (x0, y0, x1, y1); null for a glyph with no ink (a space).
+     * @param {Font} f @param {number} gid
+     */
+    box(f, gid) {
+      let b = f.boxes.get(gid);
+      if (b === undefined) {
+        const x = f.font.glyphExtents(gid);
+        b =
+          x && x.width > 0 && x.height !== 0
+            ? [
+                x.xBearing / f.upem,
+                (x.yBearing + x.height) / f.upem,
+                (x.xBearing + x.width) / f.upem,
+                x.yBearing / f.upem,
+              ]
+            : null;
+        f.boxes.set(gid, b);
+      }
+      return b;
+    },
+    /** Forgets every font (fonts changed). */
+    clear() {
+      fonts.clear();
+      shaped.clear();
+    },
+  };
+}

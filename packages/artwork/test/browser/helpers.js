@@ -14,6 +14,13 @@ const dist = (/** @type {string} */ f) => new URL(f, import.meta.url).pathname;
  */
 export async function sketch(page, body, options = {}) {
   const m = options.min ? ".min" : "";
+  // The test fonts (test/fonts), at https://fonts.test/<file>.
+  await page.route("https://fonts.test/**", (route) =>
+    route.fulfill({
+      path: dist(`../fonts/${new URL(route.request().url()).pathname.slice(1)}`),
+      headers: { "access-control-allow-origin": "*", "content-type": "font/ttf" },
+    }),
+  );
   await page.setContent("<!doctype html><meta charset=utf-8><body></body>");
   await page.addScriptTag({ path: p5Path });
   await page.addScriptTag({ path: dist(`../../../riso-strands/dist/riso-strands${m}.js`) });
