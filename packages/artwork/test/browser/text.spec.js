@@ -140,6 +140,24 @@ test("type off the canvas isn't set; more type than the atlas holds settles, set
   expect(r.settledAgain).toBe(true);
 });
 
+test("one big piece is capped at half the atlas, so the type beside it stays sharp", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(600, 560);
+     const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     const art = riso.artwork(press, { atlasSize: 512 });
+     // A row of small words, then a letter taller than half the atlas.
+     const small = Array.from({ length: 6 }, (_, i) => ({ type: "text", x: i * 90, y: 0, w: 90, h: 40, text: "Wg" + i, size: 24, inks: { 0: 1 } }));
+     art.place(doc([...small, { type: "text", x: 0, y: 0, w: 600, h: 560, text: "A", size: 500, inks: { 0: 1 } }]));
+     for (let i = 0; i < 40 && (i === 0 || art.stats.pending); i++) art.draw();
+     return { squeeze: art.type.squeeze, pending: art.stats.pending, bars: art.type.bars };`,
+  );
+  expect(r.squeeze).toBe(1);
+  expect(r.pending).toBe(false);
+  expect(r.bars).toBe(0);
+});
+
 test("zooming through sizes that fill the atlas doesn't leave type set softer", async ({ page }) => {
   const r = await sketch(
     page,

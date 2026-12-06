@@ -413,7 +413,8 @@ export function createTypesetter(p, options) {
       if (crop[2] <= crop[0] || crop[3] <= crop[1]) return;
     }
     const [qx0, qy0, qx1, qy1] = crop; // artwork units within the box
-    const scale = Math.min(res, (A - 2) / Math.max(qx1 - qx0, qy1 - qy0, 1e-6));
+    // At most the atlas's width and half its height, so one big piece can't crowd out the rest.
+    const scale = Math.min(res, (A - 2) / Math.max(qx1 - qx0, 1e-6), (A / 2 - 2) / Math.max(qy1 - qy0, 1e-6));
     const pw = (qx1 - qx0) * scale;
     const ph = (qy1 - qy0) * scale;
     const linesKey = lines.map((l) => l.text).join("\n");
