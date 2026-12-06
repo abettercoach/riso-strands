@@ -219,3 +219,29 @@ test("fonts the page loads are noticed: type is set again", async ({ page }) => 
   expect(r.manual).toBe(true);
   expect(r.after).toBe(true);
 });
+
+test("a paper gap grown around type is round, not star-shaped", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     art.place(doc([
+       { type: "rect", x: 0, y: 0, w: 128, h: 64, inks: { 0: 1 } },
+       { type: "text", x: 44, y: 12, w: 40, h: 40, text: ".", size: 24, align: "center", verticalAlign: "middle", inset: 0, swatch: "paper", knockout: true, overlap: -14 },
+     ]));
+     for (let i = 0; i < 6 && (i === 0 || art.stats.pending); i++) art.draw();
+     // The gap's reach from its middle, in 16 directions.
+     let cx = 0, cy = 0, n = 0;
+     for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) if (drumAt(0, x, y) < 128) { cx += x; cy += y; n++; }
+     cx /= n; cy /= n;
+     const reach = [];
+     for (let k = 0; k < 16; k++) {
+       const a = (k / 16) * Math.PI * 2;
+       let d = 0;
+       while (d < 40 && drumAt(0, Math.round(cx + Math.cos(a) * d), Math.round(cy + Math.sin(a) * d)) < 128) d += 0.5;
+       reach.push(d);
+     }
+     return { reach, n };`,
+  );
+  expect(r.n).toBeGreaterThan(300);
+  expect(Math.min(...r.reach) / Math.max(...r.reach)).toBeGreaterThan(0.85);
+});

@@ -325,9 +325,11 @@ export function createTypesetter(p, options) {
     const y0 = cy - hh;
     const outline = o.outline && o.outline.width > 0 ? o.outline : null;
     // The lines' area in the box (artwork units from its top-left), with room for ascenders,
-    // descenders, italics and outlines. Not clipped to the box: type that overflows it prints (a
-    // frame around it clips).
-    const m = st.size * 0.3 + (outline ? outline.width : 0);
+    // descenders, italics, outlines, and a paper gap or holdback (which reach past the letters by
+    // their distance). Not clipped to the box: type that overflows it prints (a frame around it
+    // clips).
+    const m =
+      st.size * 0.3 + (outline ? outline.width : 0) + Math.max(Math.abs(o.overlap ?? 0), o.holdback ?? 0);
     const area = lines.length
       ? [
           Math.min(...lines.map((l) => l.x)) - m,
