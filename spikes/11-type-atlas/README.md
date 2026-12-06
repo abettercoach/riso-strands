@@ -135,6 +135,25 @@ What would bound it by the screen instead of the card count: levels chosen to th
 (ratio about 1, down to 8 px per em), type too small to read set as bars sooner, a larger or paged
 atlas, and stamps made when first seen within a budget rather than all on load.
 
+### C: bars by rule only, levels to size, stand-ins
+The owner's rule: gray bars only where type is too small on screen (a size anyone can learn), never
+because of the atlas or timing. Variant C: bars under 8 device px per em; levels 8/16/32/64 chosen
+to the size on screen; 8 and 16 made for every card on load, 32 and 64 when needed (4 ms a frame);
+until then the nearest level already made stands in, enlarged or shrunk; kept stamps under 64 MB.
+
+| C | start-overs | frames with fallback bars | 95th-pct frame | today, same board |
+|---|---|---|---|---|
+| 100 shared | 3 | 0 | 8.2 ms | 612 / 610 / 5.2 ms |
+| 1,000 shared | 3 | 1 | 10.0 ms | 442 / 434 / 9.2 ms |
+| 300 unique | 82 | 67 | 12.6 ms | |
+| 1,000 unique | 58 | 42 | 15.8 ms | 460 / 458 / 9.6 ms |
+
+With a shared deck it meets the goal at every size. With every card different it's far more
+readable than today but slower at the worst frames: when a zoom step changes the level for hundreds
+of cards at once, all their kept stamps are copied back in one frame (copies aren't limited per
+frame), and the 2048 atlas still fills. Next, if needed: a per-frame limit on copies too (the old
+level stays until the new one is in), and a 4096 atlas.
+
 The remaining bars are small type at whole-board zoom (still a picture per px/em step), not the
 distance fields: distance fields for all type would remove them, if small type looks right.
 

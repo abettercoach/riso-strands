@@ -312,12 +312,16 @@ export function createTypesetter(p, options) {
       return hit;
     }
     if (atlas.saturated) return null;
-    if (atlas.budget <= 0) {
+    // Copying a kept distance field back costs no drawing: not limited to the frame's new pieces.
+    if (atlas.budget <= 0 && !(X().levels && sdf && sdfCache.has(key))) {
       atlas.pending = true;
       return null;
     }
     // A distance field not made yet, and no time left this frame to make it: a level below stands in.
-    if (sdf && !canConvert && !sdfCache.has(key)) return null;
+    if (sdf && !canConvert && !sdfCache.has(key)) {
+      atlas.pending = true; // draw again: it's made in a later frame
+      return null;
+    }
     const pw = Math.min(A, Math.ceil(w) + 2);
     const ph = Math.min(A, Math.ceil(h) + 2);
     let x;
@@ -520,7 +524,7 @@ export function createTypesetter(p, options) {
     const styleOf = (part) =>
       env.styleOf?.(part, [cx, cy, hw, hh], angle) ?? solidStyle([cx, cy, hw, hh], angle);
     // Too small to read: gray bars.
-    if (st.size * dev < 6) {
+    if (st.size * dev < (X().barsBelow ?? 6)) {
       for (const part of fillParts.length ? fillParts : outlineParts) {
         emit.style = styleOf(part);
         emit.item(part.ink, box, () => {
@@ -602,9 +606,12 @@ export function createTypesetter(p, options) {
     const pieceFor = (/** @type {boolean} */ stroke) => {
       const e = pieceAt(stroke);
       if (e || !sdf || !x.levels) return e;
-      // Not made yet: the nearest level below that is, enlarged (a distance field enlarges cleanly).
-      for (const lv of [...x.levels].reverse()) {
-        if (lv >= sdf) continue;
+      // Not made yet: the nearest level that is, enlarged or shrunk (a distance field scales
+      // cleanly); below first, unless x.anyLevel takes the nearest either way.
+      const order = x.anyLevel
+        ? x.levels.filter((lv) => lv !== sdf).sort((a, b) => Math.abs(Math.log(a / sdf)) - Math.abs(Math.log(b / sdf)))
+        : [...x.levels].reverse().filter((lv) => lv < sdf);
+      for (const lv of order) {
         const sc = scaleAt(lv);
         const k = keyOf(stroke, sc, lv);
         if (!sdfCache.has(k) && !atlas.map.has(k)) continue;
