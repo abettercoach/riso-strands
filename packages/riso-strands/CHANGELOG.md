@@ -9,7 +9,7 @@
   bars only below a size on screen: `riso.artwork(press, { redactedBelow })`, default 8 device px
   per em (was 6). `art.type.squeeze` is gone. (#127)
 - Artwork type as distance fields (ADR-0016): each line stamped at the level of 8 to 512 device
-  px per em (powers of two) at or below its size on screen, so a screen's stamps fit the atlas, and type bigger than the screen is stamped in tiles, only those on screen; big type keeps clean edges and corners, and zooming crosses levels instead of setting type again at every step. Small type
+  px per em (powers of two) at or below its size on screen, so a screen's stamps fit the atlas, and type bigger than the screen is stamped in tiles, only those on screen, and type under a card on top isn't stamped; big type keeps clean edges and corners, and zooming crosses levels instead of setting type again at every step. Small type
   keeps an antialiased edge, type above 24 device px per em is cut hard. The distance transform is
   adapted from tiny-sdf (credited in the artwork package's NOTICE.md). (#128)
 - Artwork type made ahead and off the main thread (ADR-0016): placing artwork makes its type's

@@ -430,6 +430,35 @@ test("a screen full of big type fits in the atlas, every word at its level", asy
   expect(r).toEqual({ bars: 0, softer: 0, pending: false });
 });
 
+test("type covered by a card on top isn't set; moved out from under it, it is", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(400, 300);
+     const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const art = riso.artwork(press);
+     ${PUMP}
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     // A word at 40 px per em (its level, 32, isn't made ahead), and a card of paper placed after it.
+     const word = art.place(doc([{ type: "text", x: 20, y: 20, w: 300, h: 60, text: "covered", size: 40, inks: { 0: 1 } }]));
+     art.place(doc([{ type: "rect", x: 0, y: 0, w: 360, h: 120, corner: 8, swatch: "paper" }]));
+     const made = () => art.type.stats.fields.made + art.type.stats.fields.madeOff;
+     return (async () => {
+       let done = false;
+       art.ready().then(() => { done = true; });
+       await drawUntil(() => done);
+       const before = made();
+       await drawUntil(() => !art.stats.pending);
+       const under = made() - before;
+       word.move({ x: 0, y: 150 });
+       await drawUntil(() => !art.stats.pending);
+       return { under, out: made() - before - under, bars: art.type.stats.bars };
+     })();`,
+  );
+  expect(r.under).toBe(0);
+  expect(r.out).toBeGreaterThan(0);
+  expect(r.bars).toBe(0);
+});
+
 test("a word far bigger than the screen is set in tiles, only those on screen", async ({ page }) => {
   // At 2000 px per em, the whole word at its level would be about 5,400 × 1,000 px; the canvas
   // shows a corner of it.

@@ -88,7 +88,8 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   Stamps are keyed by what they show, in ems, at the level of 8 to 512 device px per em (powers
   of two) at or below their size on screen (a field enlarges cleanly up to twice), so the stamps
   on a screen take no more pixels than the screen; a text bigger than 1024 px at its level is
-  stamped in 512-px tiles, only the tiles on screen made; the shader works coverage
+  stamped in 512-px tiles, only the tiles on screen made; type (or a tile of it) under a later
+  placement's solid paper or knocked-out rect isn't stamped; the shader works coverage
   out from the distance, cut hard above 24 device px per em. The atlas distributes the shelf used
   longest ago to make room and clears only when fonts change. Fields are kept (`fields.js`, one
   byte a pixel, `keptMB`, least recently used first out) so a stamp comes back without being made

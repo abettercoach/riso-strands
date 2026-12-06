@@ -382,7 +382,7 @@ export function createTypesetter(p, options) {
    * @param {any} o
    * @param {import("./scene.js").Xf} t
    * @param {import("./scene.js").Emit} emit
-   * @param {{inkOf: (o: any) => {ink: any}[], devicePx: number, visible: (cx: number, cy: number, hw: number, hh: number, angle: number) => null | number[], swatchInk: (id: string) => {ink: any}[], styleOf: (part: any, box: number[], angle: number) => any}} env
+   * @param {{inkOf: (o: any) => {ink: any}[], devicePx: number, visible: (cx: number, cy: number, hw: number, hh: number, angle: number) => null | number[], covered?: (pts: number[]) => boolean, swatchInk: (id: string) => {ink: any}[], styleOf: (part: any, box: number[], angle: number) => any}} env
    */
   function emitText(o, t, emit, env) {
     const { lines, style: st } = layout(o);
@@ -614,6 +614,22 @@ export function createTypesetter(p, options) {
       for (let j = Math.floor((vy0 - qy0) / T); qy0 + j * T < Math.min(vy1, qy1); j++)
         for (let i = Math.floor((vx0 - qx0) / T); qx0 + i * T < Math.min(vx1, qx1); i++)
           pieces.push(pieceAt(level, qx0 + (i + 0.5) * T, qy0 + (j + 0.5) * T));
+    }
+    // Pieces a later placement covers in every drum (a card on top) aren't set.
+    if (env.covered) {
+      const c = Math.cos(angle);
+      const sn = Math.sin(angle);
+      /** @param {number} px @param {number} py */
+      const at = (px, py) => {
+        const dx = x0 + px * s - cx;
+        const dy = y0 + py * s - cy;
+        return [cx + c * dx - sn * dy, cy + sn * dx + c * dy];
+      };
+      pieces = pieces.filter(
+        ({ r }) =>
+          !env.covered?.([...at(r[0], r[1]), ...at(r[2], r[1]), ...at(r[2], r[3]), ...at(r[0], r[3])]),
+      );
+      if (!pieces.length) return;
     }
     // The text at any resolution: what to show while a new stamp waits.
     /** @param {boolean} stroke */
