@@ -99,6 +99,8 @@ function child(
  * @property {(name: string) => number} drumOf Drum index for an ink name.
  * @property {(o: any, t: Xf, emit: Emit, env: any) => void} [text] Emits a text object's pieces.
  * @property {number} drumDensity
+ * @property {(pinned: boolean) => number} [devicePx] Drum pixels per drawing unit (ADR-0014);
+ *   else the zoom (or 1, pinned) times drumDensity.
  */
 
 /**
@@ -282,7 +284,7 @@ export function buildScene(placements, ctx) {
           inkOf: (/** @type {any} */ obj) => inkOf(obj, env.swatches, t),
           swatchInk: (/** @type {string} */ id) =>
             inkOf({ ...o, inks: undefined, swatch: id }, env.swatches, t),
-          devicePx: (pinned ? 1 : ctx.view.zoom) * ctx.drumDensity,
+          devicePx: ctx.devicePx ? ctx.devicePx(pinned) : (pinned ? 1 : ctx.view.zoom) * ctx.drumDensity,
           visible,
           // A part's fill (pattern or gradient) across the text box, as for shapes.
           styleOf: (/** @type {any} */ part, /** @type {number[]} */ box, /** @type {number} */ angle) =>

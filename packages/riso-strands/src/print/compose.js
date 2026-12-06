@@ -69,7 +69,17 @@ export function createComposer(press) {
       sheets[i] = p.createFramebuffer({ antialias: press.display.antialias, depth: false });
       use[i] = "free";
     }
-    fit(p, sheets[i], press.drumDensity());
+    if (press._masters) {
+      // The drums' region of the paper (ADR-0014), at density 1.
+      const { W, H } = press.drumSpace(false);
+      const fb = sheets[i];
+      if (fb.width !== W || fb.height !== H || fb.density !== 1) {
+        fb.resize(W, H);
+        fb.pixelDensity(1);
+      }
+    } else {
+      fit(p, sheets[i], press.drumDensity());
+    }
     return sheets[i];
   }
 
@@ -107,6 +117,11 @@ export function createComposer(press) {
    * @param {boolean} [pinned]
    */
   function begin(slot, pinned = false) {
+    if (press._masters) {
+      // Drawing starts: the region may move with the view (then sheets and drums follow it).
+      press.drumSpace(pinned, true);
+      sheet(slot.sheet);
+    }
     const fb = sheets[slot.sheet];
     const gl = p._renderer.GL;
     fb.begin();
@@ -120,7 +135,8 @@ export function createComposer(press) {
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
     p.push();
-    if (!pinned) press.applyView();
+    if (press._masters) press.applyDrawing(pinned);
+    else if (!pinned) press.applyView();
     if (c < 3) {
       p.noStroke();
       p.fill(255);

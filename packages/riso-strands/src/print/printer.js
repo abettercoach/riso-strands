@@ -36,6 +36,8 @@ import { bakeSources, printSource } from "./source.js";
  *   screen (ADR-0013). Default "fade".
  * @property {number} [pxPerMm] Canvas pixels per millimeter of paper at this zoom: how big the
  *   paper looks, which sets how much of the edges' wander shows.
+ * @property {number} [screenZoom] When drawing somewhere other than the screen (a master on the
+ *   paper, ADR-0014): the screen's zoom, which decides what's too small to show.
  */
 
 /**
@@ -60,6 +62,13 @@ import { bakeSources, printSource } from "./source.js";
  * @property {number[]} [bakeShift] Where the baked fields sit in noise space (from the seed).
  * @property {any[]} [bake] The baked fields (set by the printer).
  * @property {any[]} [masters] Each drum's master, when the print is split (set by the printer).
+ * @property {{at: number[], scale: number, step: number, w: number, h: number}} [region] The region
+ *   of the paper the drums hold when the print is split (ADR-0014): its top-left in sheet pixels,
+ *   drum pixels per sheet pixel, the zoom step it was made for, and its size in drum pixels.
+ * @property {number[]} [masterAt] Set by the printer: local print pixels to master pixels,
+ *   [scale, x, y].
+ * @property {number[]} [masterSize] Set by the printer: the masters' size in pixels.
+ * @property {number} [regionDensity] Device pixels per sheet pixel of the region's `at`.
  * @property {any} [at] Set by the printer: the view folded into texture offsets.
  * @property {any} [atPin] Set by the printer: the same for pinned drawing (the canvas at zoom 1).
  * @property {any} [bakeAt] Set by the printer: where the baked fields sit.
@@ -111,11 +120,61 @@ export function screenPhase(screen, angle, cell, at) {
  * @param {number[]} size The target's size in device pixels.
  */
 export function place(state, config, size) {
+  const view = state.view ?? { at: [0, 0], zoom: 1 };
+  // Pinned drawing is at zoom 1: nothing is too small, and the paper is its size at zoom 1.
+  const pinView = {
+    at: [0, 0],
+    zoom: 1,
+    zoomedOut: view.zoomedOut,
+    pxPerMm: (view.pxPerMm ?? PX_PER_MM) / view.zoom,
+  };
+  placeIn(state, config, size, view, pinView, true, size);
+}
+
+/**
+ * The masters' uniforms (ADR-0014): the region of the paper the drums hold, drawn at its own
+ * scale, with no misregistration (the print applies it). What's too small still follows the screen.
+ * @param {PrintState} state
+ * @param {import("./source.js").PrintConfig} config
+ * @param {number[]} printSize The print's size in device pixels.
+ */
+export function placeMasters(state, config, printSize) {
+  const view = state.view ?? { at: [0, 0], zoom: 1 };
+  const r = /** @type {NonNullable<PrintState["region"]>} */ (state.region);
+  const pd = state.regionDensity ?? 1;
+  const at = [r.at[0] * pd, r.at[1] * pd];
+  const zr = r.scale / pd;
+  // The wander shown follows the zoom step, so the master stays the same within a step.
+  const pxPerMm = ((view.pxPerMm ?? PX_PER_MM * view.zoom) / view.zoom) * r.step;
+  const sheetView = { at, zoom: zr, screenZoom: view.zoom, zoomedOut: view.zoomedOut, pxPerMm };
+  // Pinned drawing sits where it is on the screen: canvas pixels (R − V)·zoom + m·zoom / zr.
+  const pinView = {
+    at: [(at[0] - view.at[0]) * view.zoom, (at[1] - view.at[1]) * view.zoom],
+    zoom: zr / view.zoom,
+    screenZoom: 1,
+    zoomedOut: view.zoomedOut,
+    pxPerMm: (view.pxPerMm ?? PX_PER_MM) / view.zoom,
+  };
+  placeIn(state, config, [r.w, r.h], sheetView, pinView, false, printSize);
+}
+
+/**
+ * @param {PrintState} state
+ * @param {import("./source.js").PrintConfig} config
+ * @param {number[]} size The target's size in device pixels.
+ * @param {View} view The sheet through the target.
+ * @param {View} pinView The canvas through the target.
+ * @param {boolean} misregister Apply each drum's misregistration (else none).
+ * @param {number[]} pinSheet The canvas's size in device pixels.
+ */
+function placeIn(state, config, size, view, pinView, misregister, pinSheet) {
   for (const d of state.drums) {
     // cos − 1 without cancellation, for small rotations.
-    d.misregister = [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]];
+    d.misregister = misregister
+      ? [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]]
+      : [0, 0, 0, 0];
   }
-  const sheet = anchor(state, config, size, state.view ?? { at: [0, 0], zoom: 1 }, state.sheet ?? size);
+  const sheet = anchor(state, config, size, view, state.sheet ?? size);
   state.at = sheet.at;
   state.drums.forEach((d, i) => {
     d.cellShown = sheet.cells[i];
@@ -123,15 +182,7 @@ export function place(state, config, size) {
     d.screenShown = sheet.screens[i];
   });
   if (!config.pinned) return;
-  // Pinned drawing is at zoom 1: nothing is too small, and the paper is its size at zoom 1.
-  const zoom = state.view?.zoom ?? 1;
-  const pinView = {
-    at: [0, 0],
-    zoom: 1,
-    zoomedOut: state.view?.zoomedOut,
-    pxPerMm: (state.view?.pxPerMm ?? PX_PER_MM) / zoom,
-  };
-  const pin = anchor(state, config, size, pinView, size);
+  const pin = anchor(state, config, size, pinView, pinSheet);
   state.atPin = pin.at;
   state.drums.forEach((d, i) => {
     d.cellPin = pin.cells[i];
@@ -151,6 +202,8 @@ export function place(state, config, size) {
  */
 function anchor(state, config, size, view, sheet) {
   const z = view.zoom;
+  // What's too small to show is the screen's call, wherever this is drawn.
+  const zs = view.screenZoom ?? z;
   const V = view.at;
   const C = [sheet[0] / 2, sheet[1] / 2];
   const tuS = state.tu ?? 1;
@@ -168,19 +221,19 @@ function anchor(state, config, size, view, sheet) {
     let cell = d.cell;
     // Too small for the screen: "coarsen" doubles the ruling (each step's cells nest in the
     // next); "fade" keeps it and fades the screen into its tone, as a print seen from afar.
-    if (mode === "coarsen" && cell * z < MIN_CELL) cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * z)));
+    if (mode === "coarsen" && cell * zs < MIN_CELL) cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * zs)));
     screens.push(
       mode === "fade" && config.screens[i] !== "grain"
-        ? smooth(MIN_CELL * 0.55, MIN_CELL * 1.1, cell * z)
+        ? smooth(MIN_CELL * 0.55, MIN_CELL * 1.1, cell * zs)
         : 1,
     );
     cells.push(cell * z);
     phases.push(screenPhase(config.screens[i], d.angle, cell, V));
   });
-  const fade = exact ? 1 : smooth(0.2, 0.6, tuD);
+  const fade = exact ? 1 : smooth(0.2, 0.6, tuS * zs);
   const fxIn = state.fx ?? {};
   // The edges' wander on the paper, scaled by how much of it this view shows.
-  const wobble = (fxIn.edges ?? 0) * WOBBLE_FULL * (exact ? 1 : wobbleShown(view.pxPerMm ?? PX_PER_MM * z));
+  const wobble = (fxIn.edges ?? 0) * WOBBLE_FULL * (exact ? 1 : wobbleShown(view.pxPerMm ?? PX_PER_MM * zs));
   const fx = state.fx ?? {};
   const f = state.fields ?? {};
   const N = NOISE_TILE;
@@ -285,30 +338,51 @@ export function createPrinter(p, config, state) {
     if (state.noise) repeat(p, state.noise);
     const pd = target ? target.density : p.pixelDensity();
     const size = [(target ? target.width : p.width) * pd, (target ? target.height : p.height) * pd];
+    if (split) {
+      // The masters (ADR-0014): the region of the paper the drums hold, at its own scale.
+      const r = /** @type {NonNullable<PrintState["region"]>} */ (state.region);
+      placeMasters(state, config, size);
+      const regionView = {
+        at: [r.at[0] * (state.regionDensity ?? 1), r.at[1] * (state.regionDensity ?? 1)],
+        zoom: r.scale / (state.regionDensity ?? 1),
+      };
+      if (bakes.length > 0) bake([r.w, r.h], regionView);
+      masters.forEach((m, i) => {
+        if (m.width !== r.w || m.height !== r.h || m.density !== 1) {
+          m.resize(r.w, r.h);
+          m.pixelDensity(1);
+        }
+        drawFilter(p, masterShaders[i], m, state.drums[0].framebuffer);
+      });
+      state.masters = masters;
+      // Local print pixels to master pixels: (V + px / zoom − R) · zr.
+      const view = state.view ?? { at: [0, 0], zoom: 1 };
+      state.masterAt = [
+        regionView.zoom / view.zoom,
+        (view.at[0] - regionView.at[0]) * regionView.zoom,
+        (view.at[1] - regionView.at[1]) * regionView.zoom,
+      ];
+      state.masterSize = [r.w, r.h];
+    }
     place(state, config, size);
-    if (bakes.length > 0) bake(size);
-    // The masters, at the print's size, then the print inks them.
-    const w = target ? target.width : p.width;
-    const h = target ? target.height : p.height;
-    masters.forEach((m, i) => {
-      if (m.width !== w || m.height !== h || m.density !== pd) {
-        m.resize(w, h);
-        m.pixelDensity(pd);
-      }
-      drawFilter(p, masterShaders[i], m, state.drums[0].framebuffer);
-    });
-    if (split) state.masters = masters;
+    if (bakes.length > 0) bake(size, state.view ?? { at: [0, 0], zoom: 1 });
     // A filter shader expects tex0; ours reads only the drums.
     drawFilter(p, shader, target, state.drums[0].framebuffer);
   }
 
-  /** Bakes the still fields again when the view leaves the baked area or crosses a zoom step. */
-  function bake(/** @type {number[]} */ size) {
-    const view = state.view ?? { at: [0, 0], zoom: 1 };
-    const z = view.zoom;
-    const V = view.at;
+  /**
+   * Bakes the still fields again when what's drawn leaves the baked area or the view crosses a
+   * zoom step, and points `state.bakeAt` at the baked area from `drawn`'s pixels. The bake's scale
+   * follows the screen's zoom, so the print and the masters (ADR-0014) share one bake.
+   * @param {number[]} size What's drawn, in its pixels.
+   * @param {{at: number[], zoom: number}} drawn Where it sits on the sheet.
+   */
+  function bake(size, drawn) {
+    const screen = state.view ?? { at: [0, 0], zoom: 1 };
+    const z = drawn.zoom;
+    const V = drawn.at;
     const tuS = state.tu ?? 1;
-    const zb = 2 ** Math.floor(Math.log2(z) + 1e-9);
+    const zb = 2 ** Math.floor(Math.log2(screen.zoom) + 1e-9);
     const span = [size[0] / z, size[1] / z];
     const key = JSON.stringify([zb, tuS, state.bakeShift]);
     const inside =
