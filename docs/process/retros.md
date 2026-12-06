@@ -12,7 +12,7 @@ One entry per milestone (newest first). Three questions, one change.
 
 ## Between milestones: 2026-12-06
 - Got in the way: the type atlas's packing was patched symptom by symptom, each patch tested
-  on a scene of my own making; in the app it failed with the atlas half empty.
+  on a scene made for the test; in the app it failed with the atlas half empty.
 - One change: core algorithms are researched, compared on traffic recorded from an app, and
   shown to the owner before one is built (working-agreement.md, Rhythm).
 - Seed: project-specific for now.
