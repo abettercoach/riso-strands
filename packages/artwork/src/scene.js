@@ -127,6 +127,8 @@ export function buildScene(placements, ctx) {
   /** @type {number[]} */
   const masks = [];
   let pinned = false;
+  /** The stencil of what's being emitted: −1 by kind, 0 screened, 1 cut (ADR-0016). */
+  let stencil = -1;
   /** Drawing coords → canvas CSS px, for batching. @type {(x: number, y: number) => [number, number]} */
   let toCanvas = (x, y) => [x, y];
 
@@ -139,11 +141,12 @@ export function buildScene(placements, ctx) {
     }
     const o = n * STRIDE;
     for (let i = 0; i < 12; i++) data[o + i] = v[i] ?? 0;
-    // 12–14: rotation and its center (style), 15–26 style, 27–32 clip, 33–34 mask, 35 spare.
+    // 12–14: rotation and its center (style), 15–26 style, 27–32 clip, 33–34 mask, 35 stencil.
     data.set(style.v, o + 12);
     data.set(clip, o + 27);
     data[o + 33] = mask[0];
     data[o + 34] = mask[1];
+    data[o + 35] = stencil;
     n++;
   }
 
@@ -256,16 +259,20 @@ export function buildScene(placements, ctx) {
     clip = [0, 0, NO_CLIP, NO_CLIP, 0, 0];
     mask = [0, 0];
     const swatches = { paper: { inks: {} }, ...art.swatches };
-    walk(art.items, t, { swatches, frame: pl.frame, root: true });
+    walk(art.items, t, { swatches, frame: pl.frame, root: true, stencil: -1 });
   }
 
   /**
    * @param {any[]} list
    * @param {Xf} t
-   * @param {{swatches: Record<string, any>, frame: boolean, root: boolean}} env
+   * @param {{swatches: Record<string, any>, frame: boolean, root: boolean, stencil: number}} env
    */
   function walk(list, t, env) {
     for (const o of list) {
+      // An object's stencil, or its group's or frame's.
+      const own = o.stencil === "cut" ? 1 : o.stencil === "screened" ? 0 : env.stencil;
+      stencil = own;
+      const oenv = { ...env, stencil: own };
       if (o.type === "group") {
         const before = mask;
         if (o.mask?.length) {
@@ -273,10 +280,10 @@ export function buildScene(placements, ctx) {
           mask = [masks.length / MASK_FLOATS, o.mask.length];
           for (const m of o.mask) maskShape(m, t);
         }
-        walk(o.items ?? [], t, { ...env, root: false });
+        walk(o.items ?? [], t, { ...oenv, root: false });
         mask = before;
       } else if (o.type === "frame") {
-        frame(o, t, env);
+        frame(o, t, oenv);
       } else if (o.type === "text") {
         ctx.text?.(o, t, emit, {
           inkOf: (/** @type {any} */ obj) => inkOf(obj, env.swatches, t),
@@ -289,12 +296,12 @@ export function buildScene(placements, ctx) {
             styleFor(o, part, box, angle, t.s),
         });
       } else if (o.type in { rect: 1, ellipse: 1, triangle: 1, line: 1 }) {
-        shape(o, t, env);
+        shape(o, t, oenv);
       }
     }
   }
 
-  /** @param {any} o @param {Xf} t @param {{swatches: Record<string, any>, frame: boolean, root: boolean}} env */
+  /** @param {any} o @param {Xf} t @param {{swatches: Record<string, any>, frame: boolean, root: boolean, stencil: number}} env */
   function frame(o, t, env) {
     const fx = o.x ?? 0;
     const fy = o.y ?? 0;
@@ -308,7 +315,8 @@ export function buildScene(placements, ctx) {
     }
     walk(o.items ?? [], inner, { ...env, root: false });
     clip = before;
-    // The border prints after everything inside it.
+    // The border prints after everything inside it, with the frame's stencil.
+    stencil = env.stencil;
     if (show && o.border && o.border.width > 0) {
       const ink = inkOf({ swatch: o.border.swatch }, env.swatches, t);
       const [ccx, ccy] = apply(inner, o.w / 2, o.h / 2);

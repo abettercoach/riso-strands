@@ -246,6 +246,8 @@ export class Press {
     this.maxDensity = options.maxDensity;
     /** Set once anything is drawn pinned; the print shader then reads the pinned mark. */
     this.pinnedUsed = false;
+    /** Set once anything is drawn cut by the stencil; the print shader then reads the cut mark. */
+    this.cutUsed = false;
     /**
      * Effect strengths (0–1), live. `false` leaves an effect out of the shader, so switching it
      * on or off rebuilds the shader.
@@ -385,13 +387,20 @@ export class Press {
    */
   ensurePrinter(fx, boiling) {
     const effects = EFFECTS.filter((e) => fx[e] !== false);
-    const key = `${effects}|${boiling}|${this.pinnedUsed}`;
+    const key = `${effects}|${boiling}|${this.pinnedUsed}|${this.cutUsed}`;
     if (this.printer && key === this.printerKey) return;
     if (effects.length > 0) this.state.noise = noiseTexture(this.p);
     this.printer?.remove();
     this.printer = createPrinter(
       this.p,
-      { drums: this.drums.length, screens: this.screens, effects, boiling, pinned: this.pinnedUsed },
+      {
+        drums: this.drums.length,
+        screens: this.screens,
+        effects,
+        boiling,
+        pinned: this.pinnedUsed,
+        cut: this.cutUsed,
+      },
       this.state,
     );
     this.printerKey = key;
@@ -697,6 +706,10 @@ export class Drum {
     const fb = () => press.p.createFramebuffer({ antialias: false, depth: false });
     this.current = fb();
     this.other = fb();
+    // The marks layer beside it (ADR-0016): what the drawing knows about each pixel, which the ink
+    // alone can't say. Green: pinned (ADR-0009). Red: cut by the stencil (its edge coverage).
+    this.marksCurrent = fb();
+    this.marksOther = fb();
     /**
      * Writes waiting for the drum's next pass, in call order.
      * @type {import("./print/compose.js").Write[]}
@@ -709,6 +722,7 @@ export class Drum {
     /** @type {import("./print/printer.js").DrumState} */
     this.uniforms = {
       framebuffer: this.current,
+      marks: this.marksCurrent,
       offset: [0, 0],
       rotation: 0,
       angle: 0,
@@ -719,14 +733,24 @@ export class Drum {
   }
 
   /**
-   * The drum's coverage as a p5.Framebuffer, with every waiting write applied. Get it right before
-   * drawing into it directly, then call touch(). Red is the ink (white = full). Green above blue
-   * marks pinned drawing (ADR-0009): drawing gray (red = green = blue) is on the sheet; to draw
-   * pinned, write green 1 and blue 0.
+   * The drum's coverage as a p5.Framebuffer, with every waiting write applied: one separation,
+   * white = full ink. Get it right before drawing into it directly, then call touch().
    */
   get framebuffer() {
     this.press.composer.flush();
     return this.current;
+  }
+
+  /**
+   * The drum's marks layer as a p5.Framebuffer, with every waiting write applied: green 1 where
+   * the drawing is pinned to the canvas (its screen and texture anchored there, ADR-0009), red the
+   * coverage of drawing the stencil cuts instead of screening (ADR-0016). Swatches,
+   * `drum.draw({ pinned })` and the artwork package write it; to pin drawing made straight into
+   * `drum.framebuffer`, draw its shape here in green and set `press.pinnedUsed = true`.
+   */
+  get marks() {
+    this.press.composer.flush();
+    return this.marksCurrent;
   }
 
   /**
@@ -801,11 +825,18 @@ export class Drum {
     const d = this.press.drumDensity();
     fit(p, this.current, d);
     fit(p, this.other, d);
+    fit(p, this.marksCurrent, d);
+    fit(p, this.marksOther, d);
   }
 
   swap() {
     [this.current, this.other] = [this.other, this.current];
     this.uniforms.framebuffer = this.current;
+  }
+
+  swapMarks() {
+    [this.marksCurrent, this.marksOther] = [this.marksOther, this.marksCurrent];
+    this.uniforms.marks = this.marksCurrent;
   }
 
   /** Marks the drum changed, after drawing into `drum.framebuffer` directly. */
@@ -818,6 +849,8 @@ export class Drum {
   remove() {
     this.current.remove();
     this.other.remove();
+    this.marksCurrent.remove();
+    this.marksOther.remove();
   }
 
   /**

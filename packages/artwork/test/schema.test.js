@@ -54,6 +54,22 @@ test("valid artwork parses, and fields the package doesn't know are kept", () =>
   assert.deepEqual(r.artwork.items[0].items[1].inks, { 1: { from: 1, to: 0, angle: 90 } });
 });
 
+test("stencil: cut or screened, on any object", () => {
+  const ok = parse(
+    JSON.stringify(
+      card([
+        { type: "text", x: 0, y: 0, w: 100, h: 40, text: "big", size: 30, stencil: "screened" },
+        { type: "group", stencil: "cut", items: [{ type: "rect", x: 0, y: 0, w: 10, h: 10, swatch: "a" }] },
+      ]),
+    ),
+  );
+  assert.deepEqual(ok.errors, []);
+  assert.equal(ok.artwork.items[0].items[0].stencil, "screened");
+  assert.equal(ok.artwork.items[0].items[1].stencil, "cut");
+  const bad = parse(JSON.stringify(card([{ type: "rect", x: 0, y: 0, w: 10, h: 10, stencil: "line" }])));
+  assert.ok(bad.errors.some((e) => e.path.endsWith("stencil")));
+});
+
 test("untrusted artwork: unknown fields and types dropped, values clamped, limits enforced", () => {
   const r = parse(
     card([

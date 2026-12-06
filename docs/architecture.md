@@ -33,10 +33,13 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   option (`[width, height]`) is what misregistration turns about and what export covers; outside
   the sheet each drum keeps the shift it has at the sheet's edge.
   Drawing with `pinned: true` stays put on the screen, its halftone and texture anchored to the
-  canvas, in the same print and drawing order. A drum's red channel is its ink; each write marks
-  its pixels pinned or not as green above blue (green 1 and blue 0 is pinned, so gray drawn straight
-  into `drum.framebuffer` is on the sheet); the print takes the canvas's screen and texture where
-  any drum's mark is set, and reads still texture there from the noise texture (the bakes are in sheet space). No sheet edge.
+  canvas, in the same print and drawing order. A drum holds its ink alone (one separation, gray);
+  `drum.marks` beside it holds what the drawing knows about each pixel (ADR-0016): green pinned,
+  red the stencil's cut coverage. Each write sets its pixels' marks; gray drawn straight into
+  `drum.framebuffer` leaves them as they were (on the sheet unless marked). The print takes the
+  canvas's screen and texture where any drum's pinned mark is set, and reads still texture there
+  from the noise texture (the bakes are in sheet space); where a drum's cut mark is set, it screens
+  the tint and takes the edge from the coverage. No sheet edge.
 - **Press, view, display** *(ADR-0013)*: the press holds what's printed (would it change a real
   print or an export?), `press.view` where you're looking (`x`, `y`, `zoom`), and `press.display`
   how this screen renders it. Each can be set at creation and changed live under the same names.
@@ -93,8 +96,9 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   stamps (4 ms) a frame when something can stand in (the text's last stamp, or a level below); a
   stamp with no room is set a level below, alone. Gray bars only below `redactedBelow` (8 device px
   per em). Overlap on type takes the max or min over a ring.
-- Still to come (ADR-0016): drums as pure separations with a marks layer (pinned, cut) and
-  `stencil: "cut" | "screened"` on artwork objects.
+- The stencil (ADR-0016): each object's `stencil` (type and hairlines cut by default) rides in the
+  instance row; after each drum's ink, the same batches draw its marks layer, always covering: red
+  the cut coverage, green pinned.
 - Hit testing and bounds run on the CPU with the same geometry (`hit.js`).
 - 150 cards (900 instances, 420 batches) turning every frame: 4.6 ms draw + print on the M5 Pro.
 

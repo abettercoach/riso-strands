@@ -21,10 +21,11 @@
 // depends only on how many writes a drum takes and which of them erode: a handful of shaders
 // however swatches are combined (#47).
 //
-// The drum's red channel is its coverage. The pinned mark (ADR-0009) is green above blue: each write
-// sets green to 1 (pinned) or 0 (on the sheet) under its mask and blue to 0, so the mark follows
-// whatever was drawn last at a pixel, and the print anchors that pixel's screen and texture to the
-// canvas. Gray drawn straight into drum.framebuffer has green equal to blue: not pinned.
+// The drum holds its coverage alone, gray (one separation). A second pass writes its marks layer
+// (ADR-0016): green, the pinned mark (ADR-0009), set to 1 (pinned) or 0 (on the sheet) under each
+// write's mask, so it follows whatever was drawn last at a pixel and the print anchors that pixel's
+// screen and texture to the canvas; red, the stencil's cut mark, which swatches and drum.draw()
+// clear under their mask (they're screened).
 
 import { drawFilter, fit } from "./draw.js";
 
@@ -133,12 +134,12 @@ export function createComposer(press) {
     p._renderer.activeFramebuffer().end();
   }
 
-  /** The shader for one drum's list of writes. */
-  function shaderFor(/** @type {boolean} */ fresh, /** @type {Write[]} */ writes) {
-    const key = `${fresh}|${writes.map((w) => (w.reach !== 0 ? "e" : "-")).join("")}`;
+  /** The shader for one drum's list of writes, for its ink or (`marks`) its marks layer. */
+  function shaderFor(/** @type {boolean} */ fresh, /** @type {Write[]} */ writes, marks = false) {
+    const key = `${fresh}|${marks}|${writes.map((w) => (w.reach !== 0 ? "e" : "-")).join("")}`;
     let sh = shaders.get(key);
     if (!sh) {
-      sh = p.buildFilterShader(source(fresh, writes), { p, st, CHANNEL, MODE, amountUniforms });
+      sh = p.buildFilterShader(source(fresh, writes, marks), { p, st, CHANNEL, MODE, amountUniforms });
       shaders.set(key, sh);
     }
     return sh;
@@ -151,13 +152,18 @@ export function createComposer(press) {
       drum.fit();
       st.writes = drum.writes;
       const sh = shaderFor(drum.fresh, drum.writes);
+      const shm = shaderFor(drum.fresh, drum.writes, true);
       if (drum.fresh) {
         drawFilter(p, sh, drum.current, sheets[0] ?? drum.other);
+        drawFilter(p, shm, drum.marksCurrent, sheets[0] ?? drum.marksOther);
       } else {
-        // The pass reads the drum, so it writes the other buffer and they swap.
+        // A pass reads the drum (or its marks), so it writes the other buffer and they swap.
         st.prev = drum.current;
         drawFilter(p, sh, drum.other, drum.current);
         drum.swap();
+        st.prev = drum.marksCurrent;
+        drawFilter(p, shm, drum.marksOther, drum.marksCurrent);
+        drum.swapMarks();
       }
       drum.writes = [];
       drum.fresh = false;
@@ -238,8 +244,9 @@ const over = (/** @type {string} */ b, /** @type {string} */ a, /** @type {strin
 /**
  * @param {boolean} fresh Start from a cleared drum instead of reading it.
  * @param {Write[]} writes Only how many there are and which erode shape the source.
+ * @param {boolean} marks The marks layer's pass instead of the ink's.
  */
-function source(fresh, writes) {
+function source(fresh, writes, marks) {
   let s = "function () {\n";
   if (!fresh) s += "  const prev = p.uniformTexture(() => st.prev);\n";
   writes.forEach((w, j) => {
@@ -260,8 +267,8 @@ function source(fresh, writes) {
   });
   s += "  p.filterColor.begin();\n  const uv = p.filterColor.texCoord;\n";
   s += fresh
-    ? "  let d = 0.0;\n  let f = 0.0;\n"
-    : "  const pv = p.getTexture(prev, uv);\n  let d = pv.r;\n  let f = p.clamp(pv.g - pv.b, 0.0, 1.0);\n";
+    ? "  let d = 0.0;\n  let f = 0.0;\n  let c = 0.0;\n"
+    : "  const pv = p.getTexture(prev, uv);\n  let d = pv.r;\n  let f = pv.g;\n  let c = pv.r;\n";
   writes.forEach((w, j) => {
     // getTexture un-premultiplies, so a direct draw's r is the drawn gray and a its coverage.
     s += `  const t${j} = p.getTexture(sheet${j}, uv);
@@ -291,6 +298,10 @@ function source(fresh, writes) {
       }
       s += `  m${j} = ${over(`lo${j}`, `hi${j}`, `grow${j}`)};\n`;
     }
+    if (marks) {
+      s += `  f = ${over("f", `pin${j}`, `m${j}`)};\n  c = ${over("c", "0.0", `m${j}`)};\n`;
+      return;
+    }
     // The amount: flat, or a gradient's t from the texture coordinates.
     s += `  const lin${j} = p.clamp(p.dot(uv, [grad${j}.x, grad${j}.y]) + grad${j}.z, 0.0, 1.0);
   const rad${j} = p.clamp(p.length(uv * [grad${j}.x, grad${j}.y] + [grad${j}.z, grad${j}.w]), 0.0, 1.0);
@@ -300,9 +311,9 @@ function source(fresh, writes) {
   const add${j} = p.max(d, a${j} * m${j});
   const inv${j} = ${over("d", "(1.0 - d)", `a${j} * m${j}`)};
   d = cover${j} * mode${j}.x + add${j} * mode${j}.y + inv${j} * mode${j}.z;
-  f = ${over("f", `pin${j}`, `m${j}`)};
 `;
   });
-  s += "  p.filterColor.set([d, f, 0.0, 1.0]);\n  p.filterColor.end();\n}";
+  s += marks ? "  p.filterColor.set([c, f, 0.0, 1.0]);\n" : "  p.filterColor.set([d, d, d, 1.0]);\n";
+  s += "  p.filterColor.end();\n}";
   return s;
 }

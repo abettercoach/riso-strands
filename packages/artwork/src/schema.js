@@ -72,6 +72,7 @@ const KNOWN = {
     "rotate",
     "name",
     "locked",
+    "stencil",
   ],
   rect: ["x", "y", "w", "h", "corner", "stroke"],
   ellipse: ["x", "y", "w", "h", "stroke"],
@@ -97,8 +98,22 @@ const KNOWN = {
     "wrap",
     "outline",
   ],
-  group: ["type", "name", "mask", "items", "rotate", "locked"],
-  frame: ["type", "name", "x", "y", "w", "h", "corner", "border", "clip", "items", "rotate", "locked"],
+  group: ["type", "name", "mask", "items", "rotate", "locked", "stencil"],
+  frame: [
+    "type",
+    "name",
+    "x",
+    "y",
+    "w",
+    "h",
+    "corner",
+    "border",
+    "clip",
+    "items",
+    "rotate",
+    "locked",
+    "stencil",
+  ],
   mask: ["type", "x", "y", "w", "h", "corner", "rotate", "points"],
 };
 
@@ -254,6 +269,7 @@ function object(ctx, path, o, depth) {
   if (o.name !== undefined) out.name = str(ctx, P("name"), o.name, 200);
   if (o.locked !== undefined) out.locked = bool(ctx, P("locked"), o.locked);
   if (o.rotate !== undefined) out.rotate = num(ctx, P("rotate"), o.rotate);
+  if (o.stencil !== undefined) out.stencil = oneOf(ctx, P("stencil"), o.stencil, ["cut", "screened"]);
 
   if (t === "group") {
     if (o.mask !== undefined) {
