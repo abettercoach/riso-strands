@@ -1,6 +1,6 @@
 # ADR-0014: Masters made on change, printed every frame
 
-- **Status:** Proposed
+- **Status:** Accepted, 2026-12-06
 - **Deciders:** Owner
 - **Amends:** ADR-0003 (the print pass), ADR-0013 (where masters exist; `masterDensity`).
 - **Spike:** `spikes/09-stencil/` (#108, PR #109)
@@ -42,7 +42,7 @@ belong to the paper. Pinned drawing keeps masters fixed to the canvas, as today.
 the same pass, once, at 600 dpi.
 
 ### Tint dots on the canvas, as an option
-A display setting chooses where the screen sits: on the paper (the default: what a press does) or
+`display.screenAnchor` chooses where the screen sits: on the paper (the default: what a press does) or
 on the canvas (the screen stays put while the artwork moves and scales; solids and their edges
 still come from the master on the paper). On the canvas the tone (G) is screened in the print pass.
 It's a screen-only look: it can't be exported, lpi counts canvas pixels, and the dots never get too
@@ -55,14 +55,14 @@ pixel); (2) the masters on the paper, after measuring memory on the owner's iPho
 on the canvas. The single pass goes only once the new path is the default and has held up in the
 app.
 
-## Names (owner decides; rule 11)
+## Names (rule 11)
 - **The masters:** "master" is the riso word for the stencil a press makes from each separation,
   and it now names something that exists, so `masterDensity` keeps its name (ADR-0013 left it
   open). Its meaning grows: how fine the masters are, now also finer than the print.
-- **Where the screen sits:** no riso tool has this, since on paper the screen is always in the
-  master. Candidates: `display.screenAnchor: "paper" | "canvas"` (recommended: the riso word
-  "screen", and "canvas" rather than "screen" so it can't be read as the display), `display.dots:
-  "paper" | "canvas"`, `display.halftone: "paper" | "canvas"`.
+- **Where the screen sits: `display.screenAnchor: "paper" | "canvas"`** (owner's choice). No riso
+  tool has this, since on paper the screen is always in the master: "screen" is the riso word for
+  the halftone, and "canvas" rather than "screen" so it can't be read as the display. Considered:
+  `display.dots` (line and grain screens have no dots), `display.halftone`.
 - The switch during the build is internal, not a public name.
 
 ## Consequences
