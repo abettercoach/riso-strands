@@ -7,8 +7,7 @@
   to the case) to make room: no more starting over while zooming or when the artwork changes, and
   no more setting all type softer at once (a stamp with no room is set a level below, alone). Gray
   bars only below a size on screen: `riso.artwork(press, { redactedBelow })`, default 8 device px
-  per em (was 6). `art.type.squeeze` is gone; `art.type.softer` and `art.type.distributed` count
-  what happened. (#127)
+  per em (was 6). `art.type.squeeze` is gone. (#127)
 - Artwork type as distance fields (ADR-0016): each line stamped at the level of 8, 16, 32 or 64
   device px per em that matches its size on screen; bigger type enlarges cleanly and keeps its
   corners, and zooming crosses levels instead of setting type again at every step. Small type
@@ -19,7 +18,7 @@
   `await art.ready()`. Larger stamps are made when first needed, in a worker (the main thread
   where workers aren't allowed), with a smaller one standing in meanwhile. Made stamps are kept
   in memory and come back without being made again: `riso.artwork(press, { keptMB })`, default
-  32. `art.type.fields` counts fields made and bytes kept. (#129)
+  32. (#129)
 - Removed the masters preview (`press._masters`, `display.screenAnchor`, `press.drumSpace()`),
   set aside by ADR-0015: the print is one pass again, as in 0.2.0-beta.3. (#126)
 
