@@ -82,7 +82,16 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   edges, hairlines antialiased); overlap and holdback move the edge by distance; gradients set the
   amount; the 14 cut patterns set the coverage; frames clip (turned, round corners); a group's
   masks (rect, ellipse, triangle) clip to their union from a second packed texture.
-- Type: laid out once per text and font with the 2D canvas (`measureText`), in artwork units;
+- Type, as accepted in ADR-0017 and being built: shaped glyphs. Lines are split into runs by bidi
+  level (bidi-js) and script and shaped by HarfBuzz (harfbuzzjs); each glyph is stamped once per
+  font, glyph and level as a distance field and shared by every text, its quad placed from the
+  shaped advances; line breaks measure with the shaped advances. Each word is tested against the
+  canvas and a coverage map of later placements' paper (per cell, the topmost placement covering
+  all of it) and isn't set if hidden. The library fetches the fonts the app supplies and gives the
+  bytes to the browser and HarfBuzz (WOFF2 through `wawoff2`); type in other fonts, outlined type
+  and emoji keep line stamps, below. Small type keeps the exact outline, with a setting that
+  thickens it (ink spread).
+- Type today (line stamps, ADR-0016): laid out once per text and font with the 2D canvas (`measureText`), in artwork units;
   each line drawn whole, white on black, then turned into a signed distance field (`distance.js`,
   from tiny-sdf) in the atlas (`atlas.js`: a p5.Image in shelves, uploaded when a stamp is added).
   Stamps are keyed by what they show, in ems, at the level of 8 to 512 device px per em (powers
