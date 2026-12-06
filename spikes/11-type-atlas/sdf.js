@@ -39,7 +39,18 @@ alphaTable[255] = -INF;
 export function toDistanceField(ctx, x, y, w, h, spread = 8) {
   if (w < 1 || h < 1) return;
   const img = ctx.getImageData(x, y, w, h);
-  const px = img.data;
+  fieldFromPixels(img.data, w, h, spread);
+  ctx.putImageData(img, x, y);
+}
+
+/**
+ * The same, on RGBA pixels in place (no canvas: a worker can run it).
+ * @param {Uint8ClampedArray} px
+ * @param {number} w
+ * @param {number} h
+ * @param {number} spread
+ */
+export function fieldFromPixels(px, w, h, spread = 8) {
   const n = w * h;
   const outer = new Float64Array(n).fill(INF);
   const inner = new Float64Array(n);
@@ -64,7 +75,6 @@ export function toDistanceField(ctx, x, y, w, h, spread = 8) {
     px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = b;
     px[i * 4 + 3] = 255;
   }
-  ctx.putImageData(img, x, y);
 }
 
 // 2D Euclidean squared distance transform (Felzenszwalb & Huttenlocher), as in tiny-sdf.

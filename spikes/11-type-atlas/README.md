@@ -169,6 +169,23 @@ main thread, and no per-frame limit can split one. The distance transform is pla
 pixels: drawing the line stays on the main thread (fast), the transform can run in a worker while a
 level already made stands in.
 
+### F: conversions in a worker
+`sdf-worker.js`: the main thread draws a stamp's coverage (fast, it has the page's fonts) and posts
+the pixels; the worker runs the distance transform and sends the field back to be kept; the
+nearest level already made stands in meanwhile.
+
+| | avg | 95th pct | slowest 5% | fallback-bar frames |
+|---|---|---|---|---|
+| today, 1,000 unique | 6.2 ms | 10.1 ms | 12.1 ms | 458 |
+| C, 1,000 unique | 8.2 ms | 15.5 ms | 17.4 ms | 42 |
+| **F, 1,000 unique** | **6.4 ms** | **9.9 ms** | **12.2 ms** | 53 |
+| F, 1,000 shared | 5.6 ms | 9.1 ms | 9.6 ms | 0 |
+| F, 100 shared | 1.9 ms | 3.6 ms | 4.3 ms | 1 |
+
+Frame times now match today's at 1,000 unique cards (1.2 s of conversions moved off the main
+thread). The fallback bars left there come with start-overs (56) while zooming to and from the
+whole board: the 2048 atlas fills. A 4096 atlas is the next thing to try for that case.
+
 The remaining bars are small type at whole-board zoom (still a picture per px/em step), not the
 distance fields: distance fields for all type would remove them, if small type looks right.
 

@@ -228,6 +228,39 @@ export function createTypesetter(p, options) {
   const sdfCache = new Map();
   let preparing = false;
   let cachePx = 0;
+  // The worker (x.worker): the main thread draws a stamp's coverage, the worker turns it into a
+  // distance field and sends it back to be kept; a level already made stands in meanwhile.
+  /** @type {Worker | null} */
+  let worker = null;
+  const inFlight = new Set();
+  function startField(/** @type {string} */ key, w, h, drawFn, /** @type {number} */ level) {
+    if (!worker) {
+      worker = new Worker(new URL("./sdf-worker.js", import.meta.url), { type: "module" });
+      worker.onmessage = (e) => {
+        const { key: k, w: iw, h: ih, data, ms } = e.data;
+        inFlight.delete(k);
+        keep(k, new ImageData(data, iw, ih));
+        const ta = TA();
+        ta.workerMs = (ta.workerMs ?? 0) + ms;
+        ta.workerCount = (ta.workerCount ?? 0) + 1;
+        atlas.pending = true;
+      };
+    }
+    const iw = Math.max(1, Math.min(A, Math.ceil(w)));
+    const ih = Math.max(1, Math.min(A, Math.ceil(h)));
+    const c = /** @type {CanvasRenderingContext2D} */ (
+      Object.assign(document.createElement("canvas"), { width: iw, height: ih }).getContext("2d", { willReadFrequently: true })
+    );
+    c.fillStyle = "#000";
+    c.fillRect(0, 0, iw, ih);
+    c.fillStyle = "#fff";
+    c.strokeStyle = "#fff";
+    drawFn(c);
+    const im = c.getImageData(0, 0, iw, ih);
+    inFlight.add(key);
+    worker.postMessage({ key, w: iw, h: ih, spread: level / 8, data: im.data }, [im.data.buffer]);
+  }
+
   /** Keeps a stamp (most recently used last), dropping the least recently used past the cap. */
   function keep(/** @type {string} */ key, /** @type {ImageData} */ im) {
     const old = sdfCache.get(key);
@@ -323,6 +356,16 @@ export function createTypesetter(p, options) {
     // A distance field not made yet, and no time left this frame to make it: a level below stands in.
     if (sdf && !canConvert && !sdfCache.has(key)) {
       atlas.pending = true; // draw again: it's made in a later frame
+      return null;
+    }
+    if (sdf && X().worker && !sdfCache.has(key)) {
+      if (!inFlight.has(key)) {
+        const t1 = performance.now();
+        startField(key, w, h, drawFn, sdf);
+        atlas.convMs += performance.now() - t1;
+        TA().posted = (TA().posted ?? 0) + 1;
+      }
+      atlas.pending = true;
       return null;
     }
     // Copying kept stamps back is limited per frame too (copyMs): past it, what's already in the
