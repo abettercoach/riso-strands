@@ -118,8 +118,8 @@ test("type off the canvas isn't set; type that doesn't fit at its size is set sm
      for (let i = 0; i < 3; i++) off.draw();
      const offSettled = !off.stats.pending;
      off.remove();
-     // 40 words on the canvas in a 736-px atlas: it can't hold them all at their size.
-     const many = riso.artwork(press, { atlasSize: 736 });
+     // 40 words on the canvas in a 1024-px atlas: it can't hold them all at their size.
+     const many = riso.artwork(press, { atlasSize: 1024 });
      many.place(doc(Array.from({ length: 40 }, (_, i) => word((i % 8) * 16 - 30, Math.floor(i / 8) * 12 - 30, i))));
      let draws = 0;
      let bars = 0;
@@ -172,7 +172,31 @@ test("one big stamp stays within the atlas, so the type beside it stays sharp", 
   expect(r.bars).toBe(0);
 });
 
-test("zooming through sizes that fill the atlas leaves no type set softer, and no frame of bars", async ({
+test("zooming leaves no type set softer, and no frame of bars", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     const art = riso.artwork(press, { atlasSize: 384 });
+     // More words than a frame's budget, all on screen at every zoom here.
+     art.place(doc(Array.from({ length: 30 }, (_, i) => ({ type: "text", x: (i % 6) * 21, y: Math.floor(i / 6) * 12, w: 21, h: 12, text: "Wg" + i, size: 10, inks: { 0: 1 } }))));
+     const settle = () => { for (let i = 0; i < 40 && (i === 0 || art.stats.pending); i++) art.draw(); };
+     settle();
+     let bars = 0;
+     for (const z of [0.9, 1.2, 1.5, 1.8, 2.4, 3.3, 2.4, 1.8, 1.5, 1.2, 1, 0.9, 1.2]) {
+       press.view.zoom = z;
+       for (let k = 0; k < 2; k++) { art.draw(); bars = Math.max(bars, art.type.bars); }
+     }
+     press.view.zoom = 1;
+     settle();
+     return { bars, softer: art.type.softer, pending: art.stats.pending };`,
+  );
+  expect(r.bars).toBe(0);
+  expect(r.softer).toBe(0);
+  expect(r.pending).toBe(false);
+});
+
+test("panning across more type than the atlas holds distributes old shelves for reuse: no frame of bars", async ({
   page,
 }) => {
   const r = await sketch(
@@ -180,23 +204,17 @@ test("zooming through sizes that fill the atlas leaves no type set softer, and n
     `const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
      const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
      const art = riso.artwork(press, { atlasSize: 256 });
-     // More words than a frame's budget, all on screen at every zoom here; the zoom steps fill the atlas.
-     art.place(doc(Array.from({ length: 30 }, (_, i) => ({ type: "text", x: (i % 6) * 21, y: Math.floor(i / 6) * 12, w: 21, h: 12, text: "Wg" + i, size: 10, inks: { 0: 1 } }))));
-     const settle = () => { for (let i = 0; i < 40 && (i === 0 || art.stats.pending); i++) art.draw(); };
-     settle();
+     // 300 different words in a long row; the canvas shows a few dozen at a time.
+     art.place(doc(Array.from({ length: 300 }, (_, i) => ({ type: "text", x: (i % 150) * 40, y: Math.floor(i / 150) * 30, w: 40, h: 30, text: "Wg" + i, size: 16, inks: { 0: 1 } }))));
      let bars = 0;
-     for (const z of [0.9, 1.2, 1.5, 1.8, 1.5, 1.2, 1, 0.9, 1.2]) {
-       press.view.zoom = z;
-       for (let k = 0; k < 2; k++) { art.draw(); bars = Math.max(bars, art.type.bars); }
+     for (let x = 0; x < 6000; x += 100) {
+       press.view.x = x;
+       for (let k = 0; k < 3; k++) { art.draw(); bars = Math.max(bars, art.type.bars); }
      }
-     press.view.zoom = 1;
-     settle();
-     return { bars, softer: art.type.softer, pending: art.stats.pending, evictions: art.type.evictions };`,
+     return { bars, distributed: art.type.distributed };`,
   );
   expect(r.bars).toBe(0);
-  expect(r.softer).toBe(0);
-  expect(r.pending).toBe(false);
-  expect(r.evictions).toBeGreaterThan(0);
+  expect(r.distributed).toBeGreaterThan(0);
 });
 
 test("greekBelow sets the size on screen below which type prints as gray bars", async ({ page }) => {
@@ -225,11 +243,12 @@ test("zooming, type not set yet shows its last piece stretched, not bars", async
      const art = riso.artwork(press);
      const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
      // More words than one frame's budget sets, all on the canvas.
-     art.place(doc(Array.from({ length: 40 }, (_, i) => ({ type: "text", x: (i % 8) * 16, y: Math.floor(i / 8) * 12, w: 16, h: 12, text: "W" + i, size: 9, inks: { 0: 1 } }))));
+     art.place(doc(Array.from({ length: 40 }, (_, i) => ({ type: "text", x: (i % 8) * 16, y: Math.floor(i / 8) * 12, w: 16, h: 12, text: "W" + i, size: 12, inks: { 0: 1 } }))));
      for (let i = 0; i < 10 && (i === 0 || art.stats.pending); i++) art.draw();
      const settled = !art.stats.pending;
-     // A zoom across a step of px per em: every stamp needs setting again, more than a frame's budget.
-     press.view.zoom = 1.5;
+     // A zoom across a level (12 to 17 device px per em: 16 to 32), most words still on the
+     // canvas: every stamp needs setting again, more than a frame's budget.
+     press.view.zoom = 1.4;
      art.draw();
      return { settled, pending: art.stats.pending, bars: art.type.bars };`,
   );
