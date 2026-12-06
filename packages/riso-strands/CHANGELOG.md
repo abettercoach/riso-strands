@@ -4,6 +4,8 @@
 
 ### Artwork
 
+- Type no longer flickers to gray bars when the atlas starts over while zooming: everything on screen
+  is set again in that frame, since nothing is left to stand in for it.
 - One large piece of type (a letter taller than half the atlas) is drawn at most half the atlas tall,
   as the canvas prototype did, instead of crowding out the rest and leaving all type set softer.
 - Zooming no longer leaves type set softer (heavier and blurred, most visible on small type). Type

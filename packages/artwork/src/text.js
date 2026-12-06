@@ -10,7 +10,7 @@ import { DEFAULTS } from "./schema.js";
 const NATIVE_TRACKING =
   typeof CanvasRenderingContext2D !== "undefined" && "letterSpacing" in CanvasRenderingContext2D.prototype;
 const D2R = Math.PI / 180;
-/** New atlas pieces drawn per frame; the rest wait as gray bars. */
+/** New atlas pieces drawn per frame (all of them after a start-over); the rest wait. */
 const BUDGET = 16;
 // When one view's type doesn't fit the atlas: each step sets it 0.7× as sharp, down to a quarter.
 // A step back up once a view's type is all set and its pieces cover under 0.3 of the atlas (about
@@ -298,6 +298,8 @@ export function createTypesetter(p, options) {
 
   /** Empties the atlas: every piece is set again. */
   function startOver() {
+    // Nothing is left to stand in for type not set yet, so this frame sets all of it.
+    atlas.budget = Infinity;
     atlas.saturated = false;
     atlas.map.clear();
     atlas.gen++;
