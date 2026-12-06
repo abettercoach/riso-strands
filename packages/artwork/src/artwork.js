@@ -102,6 +102,9 @@ export class Placed {
  *   byte a pixel (default 32); the least recently used go first.
  * @property {number} [redactedBelow] Type smaller than this many device pixels per em on screen prints
  *   as gray bars, redacted, the same at every zoom (default 8).
+ * @property {number} [inkSpread] How far ink spreads past the edge of type, in the press's units
+ *   (default 0): type is set from the font's exact outline, and this thickens it as ink spreading
+ *   into paper does (ADR-0017). Set `art.inkSpread` to change it at any time.
  */
 
 export class Art {
@@ -119,6 +122,8 @@ export class Art {
     /** Stats from the last draw. */
     this.stats = { batches: 0, instances: 0, drawn: false, pending: false };
     this.renderer = createRenderer(this.p, press);
+    /** How far ink spreads past the edge of type, in the press's units (0 or more). */
+    this.inkSpread = options.inkSpread ?? 0;
     this.type = createTypesetter(this.p, options);
     this.type.watch(() => this.placed.map((pl) => pl.artwork));
     /** @type {(() => void)[]} */
@@ -270,6 +275,7 @@ export class Art {
       press.drumDensity(),
       darkest,
       press.drums.map((/** @type {any} */ d) => d.version),
+      this.inkSpread,
     ]);
     if (key === this.lastKey) {
       this.stats.drawn = false;
@@ -290,7 +296,9 @@ export class Art {
       drumDensity: press.drumDensity(),
       text: (o, t, emit, env) => this.type.emitText(o, t, emit, env),
     });
-    const r = this.renderer.draw(scene, { darkest, atlas: this.type.atlas });
+    // Drawing is in CSS px at zoom 1, pinned or not.
+    const spread = Math.max(0, Number(this.inkSpread) || 0) * k;
+    const r = this.renderer.draw(scene, { darkest, atlas: this.type.atlas, inkSpread: spread });
     const pending = this.type.pending;
     this.settled = !pending;
     this.stats = { ...r, drawn: true, pending };
@@ -308,6 +316,7 @@ export class Art {
           press.drumDensity(),
           darkest,
           press.drums.map((/** @type {any} */ d) => d.version),
+          this.inkSpread,
         ]);
     if (!pending && this.waiting.length) {
       this.type.fontsReady.then(() => {
