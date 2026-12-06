@@ -89,9 +89,10 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   canvas and the scene's test of later placements' paper, and isn't set if hidden (a coverage map
   per cell is next). The library fetches the fonts the app supplies and gives the same bytes to the
   browser and to HarfBuzz; HarfBuzz's WebAssembly is embedded by the build, which swaps its
-  top-level await for a promise. Type in other fonts or WOFF2 fonts (until the WOFF2 decoder,
-  `wawoff2`, lands), outlined type, and text with a character its font lacks keep line stamps,
-  below. Small type keeps the exact outline; a setting to thicken it (ink spread) is to come.
+  top-level await for a promise. WOFF2 files are decompressed for HarfBuzz with wawoff2 (Google's
+  decoder compiled to WebAssembly, bundled always: owner, 2026-12-06; the build makes it export
+  itself in a browser). Type in a named font the app didn't supply warns once. Type in other
+  fonts, outlined type, and text with a character its font lacks keep line stamps, below. Small type keeps the exact outline; a setting to thicken it (ink spread) is to come.
 - Type today (line stamps, ADR-0016): laid out once per text and font with the 2D canvas (`measureText`), in artwork units;
   each line drawn whole, white on black, then turned into a signed distance field (`distance.js`,
   from tiny-sdf) in the atlas (`atlas.js`: a p5.Image in shelves, uploaded when a stamp is added).

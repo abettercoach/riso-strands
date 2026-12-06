@@ -2,10 +2,18 @@
 // has them: ligatures, joined forms, conjuncts, kerning, marks. A line is first split into runs by
 // bidi level (the Unicode bidirectional algorithm) and script; each run is shaped by HarfBuzz with
 // its own direction and script, and the runs are put in visual order. Outlines and ink boxes are
-// read once per glyph. Fonts come as bytes (TrueType or OpenType).
+// read once per glyph. Fonts come as bytes: TrueType or OpenType, or WOFF2, decompressed first
+// (HarfBuzz doesn't read WOFF2) with wawoff2, Google's reference decoder.
 
 import bidiFactory from "bidi-js";
 import * as hb from "harfbuzzjs";
+import woff2 from "wawoff2/build/decompress_binding.js";
+
+/** The WOFF2 decoder started (it may have started before anyone waited). */
+const woff2Ready = new Promise((resolve) => {
+  if (woff2.calledRun) resolve(undefined);
+  else woff2.onRuntimeInitialized = () => resolve(undefined);
+});
 
 const bidi = bidiFactory();
 /** Scripts told apart when splitting a line (others are left to HarfBuzz's guess). */
@@ -94,6 +102,23 @@ export function shapeable(/** @type {ArrayBuffer} */ bytes) {
   if (bytes.byteLength < 4) return false;
   const tag = new DataView(bytes).getUint32(0);
   return tag === 0x00010000 || tag === 0x4f54544f || tag === 0x74727565 || tag === 0x74746366; // OTTO, true, ttcf
+}
+
+/**
+ * A font's bytes as HarfBuzz reads them: as they are (TrueType, OpenType), decompressed (WOFF2), or
+ * null (WOFF, or not a font).
+ * @param {ArrayBuffer} bytes
+ * @returns {Promise<ArrayBuffer | null>}
+ */
+export async function sfnt(bytes) {
+  if (shapeable(bytes)) return bytes;
+  if (bytes.byteLength < 4 || new DataView(bytes).getUint32(0) !== 0x774f4632) return null; // wOF2
+  await woff2Ready;
+  const out = woff2.decompress(new Uint8Array(bytes));
+  if (!out) return null;
+  const copy = new Uint8Array(out.length);
+  copy.set(out);
+  return shapeable(copy.buffer) ? copy.buffer : null;
 }
 
 export function createShaper() {

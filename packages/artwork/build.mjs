@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 import { build, context } from "esbuild";
 
 const watch = process.argv.includes("--watch");
-// HarfBuzz (ADR-0017) comes as an ES module that awaits its WebAssembly at the top level, which a
+// HarfBuzz and the WOFF2 decoder (ADR-0017) need two changes to bundle. HarfBuzz comes as an ES module that awaits its WebAssembly at the top level, which a
 // single-file script can't do: the build swaps that await for a promise the typesetter waits on
 // (`ready`), and embeds the WebAssembly.
 /** @type {import("esbuild").Plugin} */
@@ -21,6 +21,11 @@ const harfbuzz = {
         'import wasmBinary from "./harfbuzz.wasm";\nexport const ready = createHarfBuzz({ wasmBinary, locateFile: (f) => f }).then(init);',
       );
       return { contents: js, loader: "js", resolveDir: dirname(args.path) };
+    });
+    // wawoff2's decoder exports itself only under Node; bundled for a browser it must too.
+    b.onLoad({ filter: /wawoff2[\\/]build[\\/]decompress_binding\.js$/ }, async (args) => {
+      const js = await readFile(args.path, "utf8");
+      return { contents: `${js}\n;module.exports = Module;`, loader: "js", resolveDir: dirname(args.path) };
     });
   },
 };
