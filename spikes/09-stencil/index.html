@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stencil spike</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,400;0,700&family=Space+Grotesk:wght@400;700&family=Archivo+Black&display=swap">
+<style>
+  body { margin: 0; font: 12px/1.4 system-ui, sans-serif; background: #ddd8cc; color: #222; }
+  header { position: sticky; top: 0; z-index: 5; box-shadow: 0 1px 4px #0002; padding: 8px 16px; background: #f7f4ec; border-bottom: 1px solid #bbb; display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  header p { margin: 0; color: #555; max-width: 900px; }
+  main { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; padding: 12px 16px; }
+  figure { margin: 0; }
+  figcaption { font-weight: 600; margin-bottom: 4px; }
+  figcaption span { font-weight: 400; color: #555; display: block; }
+  .stage { width: 100%; aspect-ratio: 3 / 2; background: #f3efe4; overflow: hidden; position: relative; box-shadow: 0 1px 3px #0003; }
+  .stage canvas { position: absolute; left: 0; top: 0; }
+  #mag { image-rendering: pixelated; }
+  .mag { width: 100%; image-rendering: pixelated; margin-top: 6px; box-shadow: 0 1px 3px #0003; background: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Stencil spike</strong>
+  <label>scale <input id="scale" type="range" min="0.5" max="3" step="0.01" value="1"> <output id="sv">1</output></label>
+  <label><input id="anim" type="checkbox"> animate</label>
+  <label>stencil fineness <select id="fine"><option value="1">1× screen</option><option value="2" selected>2× screen</option><option value="3">3× screen</option></select></label>
+  <label>lpi <select id="lpi"><option>24</option><option>45</option><option>85</option></select></label>
+  <p>The same card four ways. <b>A</b> is the app today: pinned, scaled by the app. <b>B</b> is the library's own zoom (<code>press.view.zoom</code>). <b>C</b> prints the card once on the paper, finer than the screen, keeps it, and shows it scaled with the card: what a stencil on the paper would look like. <b>D</b> combines them: solids and their edges from C, tints screened live with dots fixed to the screen as in A (in this spike: A with only the tints, C with only the solids, the darker of the two per pixel). Magnified below each, ×3 in device pixels, around the type.</p>
+</header>
+<main>
+  <figure><figcaption>A · today, pinned and scaled by the app<span>dots and edges fixed to the screen</span></figcaption><div class="stage" id="a"></div><canvas class="mag" id="ma" width="360" height="120"></canvas></figure>
+  <figure><figcaption>B · today, the view's zoom<span>dots on the paper, cut again every frame</span></figcaption><div class="stage" id="b"></div><canvas class="mag" id="mb" width="360" height="120"></canvas></figure>
+  <figure><figcaption>C · stencil on the paper (printed once)<span>dots and edges belong to the card</span></figcaption><div class="stage" id="c"></div><canvas class="mag" id="mc" width="360" height="120"></canvas></figure>
+  <figure><figcaption>D · solids from the stencil on the paper, tint dots fixed to the screen<span>type and solid edges belong to the card; the tint's dots stay put as it scales</span></figcaption><div class="stage" id="d"></div><canvas class="mag" id="md" width="360" height="120"></canvas></figure>
+</main>
+<script src="../../node_modules/p5/lib/p5.min.js"></script>
+<script src="../../packages/riso-strands/dist/riso-strands.js"></script>
+<script src="../../packages/artwork/dist/riso-strands-artwork.js"></script>
+<script>
+// Card: 240 × 160 px of artwork. Each stage shows it at the scale chosen, from the stage's centre.
+const CW = 240, CH = 160;
+const ui = { scale: 1, anim: false, fine: 2, lpi: 24, version: 0 };
+const TINT = (o) => o.inks && Object.values(o.inks).some((v) => typeof v === "number" && v > 0 && v < 1);
+const card = (only = "all") => ({ schema: "riso-artwork", version: 1, units: "px", items: [
+  { type: "rect", x: 0, y: 0, w: CW, h: CH, swatch: "paper", knockout: true },
+  { type: "rect", x: 1, y: 1, w: CW - 2, h: CH - 2, stroke: 1.5, inks: { 0: 1 } },
+  { type: "text", x: 14, y: 10, w: 220, h: 26, text: "That's all the cards.", font: "Fraunces", size: 17, inks: { 0: 1 } },
+  { type: "text", x: 14, y: 36, w: 220, h: 26, text: "When you're done,", font: "Fraunces", size: 17, inks: { 0: 1 } },
+  { type: "text", x: 14, y: 66, w: 220, h: 18, text: "Sort each card into a pile.", font: "Space Grotesk", size: 12, inks: { 0: 1 } },
+  { type: "rect", x: 14, y: 96, w: 80, h: 50, inks: { 0: 0.5 } },
+  { type: "ellipse", x: 60, y: 100, w: 46, h: 46, inks: { 0: 1 } },
+  { type: "rect", x: 120, y: 96, w: 104, h: 50, inks: { 0: 1 } },
+  { type: "text", x: 126, y: 108, w: 100, h: 30, text: "knock", font: "Archivo Black", size: 20, swatch: "paper", knockout: true },
+].filter((o, k) => only === "all" || k === 0 || (only === "tints" ? TINT(o) : !TINT(o))) });
+const DPR = window.devicePixelRatio || 1;
+const stageSize = (el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+function magnify(src, dst, cx, cy) {
+  const g = dst.getContext("2d");
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = "#fff"; g.fillRect(0, 0, dst.width, dst.height);
+  g.drawImage(src, (cx - 60 / 2 * 1) * DPR - 0, (cy - 10) * DPR, 120, 40, 0, 0, 360, 120);
+}
+
+// A and B: the library as it is, one press each, printing every frame.
+const lastFrame = {};
+function today(id, mode, only = "all", magId = "m" + id) {
+  const el = document.getElementById(id);
+  return new p5((p) => {
+    let press, art, pl;
+    p.setup = async () => {
+      const [w, h] = stageSize(el);
+      p.pixelDensity(DPR);
+      p.createCanvas(w, h, p.WEBGL).parent(el);
+      press = riso.createPress(p, { inks: ["black"], screens: ["dot"], units: "px", seed: 3, display: { quality: "full" } });
+      press.drums[0].offset = [0, 0]; press.drums[0].rotation = 0;
+      art = riso.artwork(press);
+      pl = art.place(card(only), { x: 0, y: 0, pinned: mode === "pinned" });
+      p.el = el;
+    };
+    p.draw = () => {
+      if (!art) return;
+      press.drums[0].screen.lpi = ui.lpi;
+      const [w, h] = [p.width, p.height], s = ui.scale;
+      // The card centred in the stage at scale s.
+      if (mode === "pinned") {
+        pl.move({ x: w / 2 - (CW / 2) * s, y: h / 2 - (CH / 2) * s, scale: s });
+      } else {
+        press.view.zoom = s;
+        press.view.x = CW / 2 - w / 2 / s;
+        press.view.y = CH / 2 - h / 2 / s;
+      }
+      art.draw();
+      press.print();
+      if (magId) magnify(p.canvas, document.getElementById(magId), w / 2 - (CW / 2 - 14 - 60) * s, h / 2 - (CH / 2 - 10 - 12) * s);
+      const lf = (lastFrame[id] ??= document.createElement("canvas"));
+      if (lf.width !== p.canvas.width) { lf.width = p.canvas.width; lf.height = p.canvas.height; }
+      lf.getContext("2d").drawImage(p.canvas, 0, 0);
+    };
+  });
+}
+
+// C: the card printed once on the paper, at the stencil's fineness, then shown scaled.
+function stencil(id = "c", only = "all", overlay = false) {
+  const el = document.getElementById(id);
+  const out = document.createElement("canvas");
+  if (overlay) { out.style.mixBlendMode = "darken"; out.style.zIndex = "1"; }
+  el.append(out);
+  const kept = document.createElement("canvas");
+  let made = "";
+  const paper = new p5((p) => {
+    let press, art, frames = 0;
+    const make = () => {
+      art?.remove(); press?.remove();
+      p.pixelDensity(DPR * ui.fine);
+      p.resizeCanvas(CW, CH);
+      press = riso.createPress(p, { inks: ["black"], screens: ["dot"], units: "px", seed: 3, display: { quality: "full", pixelDensity: DPR * ui.fine } });
+      press.drums[0].offset = [0, 0]; press.drums[0].rotation = 0;
+      press.drums[0].screen.lpi = ui.lpi;
+      art = riso.artwork(press);
+      art.place(card(only), { x: 0, y: 0 });
+      frames = 0;
+    };
+    p.setup = () => { p.createCanvas(CW, CH, p.WEBGL); p.canvas.style.display = "none"; };
+    p.draw = () => {
+      const key = `${ui.fine}|${ui.lpi}`;
+      if (key !== made) { made = key; make(); }
+      if (frames > 6 && !art.stats.pending) return;
+      art.draw(); press.print(); frames++;
+      // Keep the print: the "stencil, inked" for this spike's look.
+      kept.width = p.canvas.width; kept.height = p.canvas.height;
+      kept.getContext("2d").drawImage(p.canvas, 0, 0);
+    };
+  });
+  // Show it every frame, scaled with the card.
+  const show = () => {
+    const [w, h] = stageSize(el);
+    if (out.width !== w * DPR) { out.width = w * DPR; out.height = h * DPR; out.style.width = w + "px"; out.style.height = h + "px"; }
+    const g = out.getContext("2d");
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    if (overlay) g.clearRect(0, 0, out.width, out.height);
+    else { g.fillStyle = "#f3efe4"; g.fillRect(0, 0, out.width, out.height); }
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+    const s = ui.scale;
+    g.drawImage(kept, (w / 2 - (CW / 2) * s) * DPR, (h / 2 - (CH / 2) * s) * DPR, CW * s * DPR, CH * s * DPR);
+    const mx = w / 2 - (CW / 2 - 14 - 60) * s, my = h / 2 - (CH / 2 - 10 - 12) * s;
+    if (!overlay) magnify(out, document.getElementById("m" + id), mx, my);
+    else if (lastFrame[id]) {
+      // The two layers as the page shows them: the darker per pixel.
+      const both = (stencil.both ??= document.createElement("canvas"));
+      both.width = out.width; both.height = out.height;
+      const bg = both.getContext("2d");
+      bg.drawImage(lastFrame[id], 0, 0);
+      bg.globalCompositeOperation = "darken";
+      bg.drawImage(out, 0, 0);
+      magnify(both, document.getElementById("m" + id), mx, my);
+    }
+    requestAnimationFrame(show);
+  };
+  requestAnimationFrame(show);
+  return paper;
+}
+
+const $ = (id) => document.getElementById(id);
+$("scale").oninput = () => { ui.scale = Number($("scale").value); $("sv").value = ui.scale.toFixed(2); };
+$("anim").onchange = () => { ui.anim = $("anim").checked; };
+$("fine").onchange = () => { ui.fine = Number($("fine").value); };
+$("lpi").onchange = () => { ui.lpi = Number($("lpi").value); };
+let t0 = performance.now();
+(function tick() {
+  if (ui.anim) { ui.scale = 1.4 + 0.6 * Math.sin((performance.now() - t0) / 1200); $("scale").value = ui.scale; $("sv").value = ui.scale.toFixed(2); }
+  requestAnimationFrame(tick);
+})();
+
+(async () => {
+  for (const f of ['400 17px "Fraunces"', '400 12px "Space Grotesk"', '400 20px "Archivo Black"']) await document.fonts.load(f);
+  today("a", "pinned");
+  today("b", "view");
+  stencil();
+  today("d", "pinned", "tints", null);
+  stencil("d", "solids", true);
+})();
+</script>
+</body>
+</html>
