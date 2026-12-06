@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Type atlas: scripts</title>
+<style>
+  body { margin: 0; font: 12px/1.4 system-ui, sans-serif; background: #ddd8cc; color: #222; }
+  header { position: sticky; top: 0; z-index: 2; background: #f7f4ec; border-bottom: 1px solid #bbb; padding: 8px 16px; }
+  header p { margin: 4px 0 0; color: #555; max-width: 900px; }
+  main { padding: 12px 16px; }
+  table { border-collapse: separate; border-spacing: 10px 10px; }
+  th { text-align: left; font-weight: 600; vertical-align: top; }
+  td { vertical-align: top; }
+  .ref { width: 300px; background: #fff; padding: 8px; box-shadow: 0 1px 3px #0003; }
+  .ref b { display: block; font-size: 40px; line-height: 1.2; }
+  .ref span { font-size: 14px; }
+  canvas { display: block; width: 300px; height: 120px; background: #fff; box-shadow: 0 1px 3px #0003; }
+  #status { color: #a40; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Type atlas: scripts</strong> <span id="status"></span>
+  <p>Each script as the browser sets it (reference), then printed by the press at 1× and enlarged 5× (the start of the word, 200 px per em). <b>today</b>: the library's stamps, a picture of the line at the size on screen. <b>capped</b>: type over 64 px per em stamped at 64 and enlarged, as a picture (the cap alone) or as a distance field. Lines are still drawn whole by the browser in both, so shaping, joining and kerning come from the browser.</p>
+</header>
+<main><table id="grid"></table></main>
+<script src="../../node_modules/p5/lib/p5.min.js"></script>
+<script src="../../packages/riso-strands/dist/riso-strands.js"></script>
+<script type="importmap">
+{ "imports": { "/packages/artwork/src/text.js": "/spikes/11-type-atlas/text-next.js", "/packages/artwork/src/shader.js": "/spikes/11-type-atlas/shader-next.js" } }
+</script>
+<script type="module">
+import { artwork } from "/packages/artwork/src/index.js";
+import { LANGS, loadFonts } from "./langs.js";
+
+const status = document.getElementById("status");
+const COLS = [
+  { name: "today, 1×", x: {}, zoom: 1 },
+  { name: "today, 5×", x: {}, zoom: 5 },
+  { name: "capped at 64 px/em, a picture, 5×", x: { steps: true, noSoften: true, emMax: 64 }, zoom: 5 },
+  { name: "capped at 64 px/em, distance field, 5×", x: { steps: true, noSoften: true, sdf: 64 }, zoom: 5 },
+];
+const W = 300, H = 120;
+
+const doc = (l) => ({
+  schema: "riso-artwork", version: 1, units: "px",
+  items: [
+    { type: "text", x: 8, y: 4, w: 284, h: 56, text: l.word, font: l.font, weight: 700, size: 40, align: l.rtl ? "right" : "left", inset: 0, inks: { 0: 1 } },
+    { type: "text", x: 8, y: 62, w: 284, h: 54, text: l.line, font: l.font, size: 14, align: l.rtl ? "right" : "left", inset: 0, inks: { 0: 1 } },
+  ],
+});
+
+const grid = document.getElementById("grid");
+const head = grid.insertRow();
+for (const t of ["", "browser (reference)", ...COLS.map((c) => c.name)]) head.insertCell().outerHTML = `<th>${t}</th>`;
+const cells = new Map();
+for (const l of LANGS) {
+  const row = grid.insertRow();
+  row.insertCell().outerHTML = `<th>${l.name}</th>`;
+  const ref = row.insertCell();
+  ref.innerHTML = `<div class="ref" dir="${l.rtl ? "rtl" : "ltr"}"><b></b><span></span></div>`;
+  Object.assign(ref.querySelector("b").style, { fontFamily: `"${l.font}"`, fontWeight: "700" });
+  ref.querySelector("b").textContent = l.word;
+  ref.querySelector("span").style.fontFamily = `"${l.font}"`;
+  ref.querySelector("span").textContent = l.line;
+  for (const c of COLS) {
+    const cv = Object.assign(document.createElement("canvas"), { width: W * 2, height: H * 2 });
+    row.insertCell().append(cv);
+    cells.set(`${l.name}|${c.name}`, cv);
+  }
+}
+
+status.textContent = "loading fonts…";
+await loadFonts();
+
+new p5((p) => {
+  const queue = [];
+  for (const l of LANGS) for (const c of COLS) queue.push({ l, c });
+  let job = null, press = null, art = null;
+  p.setup = () => {
+    p.pixelDensity(2);
+    p.createCanvas(W, H, p.WEBGL).elt.style.display = "none";
+  };
+  p.draw = () => {
+    if (!job) {
+      job = queue.shift();
+      if (!job) { status.textContent = ""; p.noLoop(); return; }
+      art?.remove();
+      press?.remove();
+      globalThis.__atlasExp = { ...job.c.x };
+      press = riso.createPress(p, { inks: ["black"], units: "px", seed: 3, display: { quality: "full" } });
+      art = artwork(press);
+      const z = job.c.zoom;
+      // Enlarged: the start of the word (its right end for right-to-left scripts).
+      const x = z === 1 ? 0 : job.l.rtl ? -(292 * z - W) - 4 * z : -4 * z;
+      art.place(doc(job.l), { pinned: true, x, y: z === 1 ? 0 : -14 * z, scale: z });
+      job.frames = 0;
+    }
+    art.draw();
+    press.print();
+    job.frames++;
+    status.textContent = `printing ${job.l.name}, ${job.c.name}… (${queue.length} left)`;
+    if (job.frames < 4 || (art.stats.pending && job.frames < 60)) return;
+    cells.get(`${job.l.name}|${job.c.name}`).getContext("2d").drawImage(p.canvas, 0, 0, W * 2, H * 2);
+    job = null;
+  };
+});
+</script>
+</body>
+</html>
