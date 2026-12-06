@@ -56,6 +56,8 @@ export const EFFECTS = /** @type {const} */ ([
  *   is the paper's surface (tooth and paper texture).
  * @property {boolean} [pinned] Some drawing is pinned to the canvas (ADR-0009): read the drums'
  *   pinned mark and anchor those pixels' screen and texture to the canvas.
+ * @property {"all" | "print" | number} [part] One pass (the default); the print pass, inking the
+ *   masters in `state.masters`; or, for drum i, its master pass (ADR-0014).
  */
 
 /** @param {number} x */
@@ -156,8 +158,11 @@ const wobble = (i) => `  const wq${i} = sp${i} / tu * 0.15 + oWobble${i};
  * @param {(typeof SCREENS)[number]} screen
  * @param {Set<Effect>} fx
  * @param {Map<string, string>} baked Baked field name → where to read it.
+ * @param {boolean} [pinned]
+ * @param {"all" | "master" | "print"} [part] All of it (one pass); the master only: the cut edge
+ *   and the screen (ADR-0014); or the inking only, reading the master from `state.masters`.
  */
-function drumSource(i, screen, fx, baked, pinned = false) {
+function drumSource(i, screen, fx, baked, pinned = false, part = "all") {
   const d = `state.drums[${i}]`;
   const tu = fx.size > 0 || screen === "grain";
   const solid = fx.has("mottle");
@@ -181,13 +186,24 @@ function drumSource(i, screen, fx, baked, pinned = false) {
   s += `  const mq${i} = p.clamp(sheetQ + px / zoom, sheetH * -1.0, sheetH);
   const sp${i} = px + ([mr${i}.x * mq${i}.x - mr${i}.y * mq${i}.y, mr${i}.y * mq${i}.x + mr${i}.x * mq${i}.y] - [mr${i}.z, mr${i}.w]) * zoom;
   const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, size.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, size.y);
-${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i} + wob${i})` : `sp${i}`} / size;
+`;
+  if (part !== "print")
+    s += `${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i} + wob${i})` : `sp${i}`} / size;
   const raw${i} = p.getTexture(drum${i}, uv${i}).r;
   // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
 `;
   // Texture position: local, plus where the canvas sits on the sheet (folded into each field's offset).
   if (tu) s += `  const su${i} = sp${i} / tu;\n`;
+  if (part === "print") {
+    // The master pass made this pixel's master (R) and, for mottle, its solid mask (B).
+    s += `  const master${i} = p.uniformTexture(() => state.masters[${i}]);
+  const mt${i} = p.getTexture(master${i}, px / size);
+  let a${i} = mt${i}.r;
+`;
+    if (solid) s += `  const solid${i} = mt${i}.b;\n`;
+    return s + inkSource(i, fx);
+  }
   if (solid) {
     // Is this inside a big solid? Eight reads around the pixel, at a reach that wanders, so the
     // edge of the starved area is ragged rather than a straight inset line at print resolution.
@@ -297,6 +313,16 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   }
   // Zoomed far out (view.far "fade"), the screen gives way to the tone it averages to.
   if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});\n`;
+  return part === "master" ? s : s + inkSource(i, fx);
+}
+
+/**
+ * One drum's ink film and paper on its master `a<i>`: strands statements.
+ * @param {number} i
+ * @param {Set<Effect>} fx
+ */
+function inkSource(i, fx) {
+  let s = "";
 
   // The ink film varies; the stencil doesn't. So these multiply the screened coverage, and a
   // solid stays solid. Roller streaks run along the feed; density drifts slowly across the sheet.
@@ -443,7 +469,17 @@ export function printSource(config) {
   } else if (sheet) {
     s += `  const fine = ${baked.get("fine")};\n`;
   }
-  for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked, pinned);
+  const part = config.part ?? "all";
+  if (typeof part === "number") {
+    // The master pass for one drum: its master (R) and, for mottle, its solid mask (B).
+    const i = part;
+    s += drumSource(i, screens[i], fx, baked, pinned, "master");
+    s += `  p.filterColor.set([a${i}, 0.0, ${fx.has("mottle") ? `solid${i}` : "0.0"}, 1.0]);
+  p.filterColor.end();
+}`;
+    return s;
+  }
+  for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked, pinned, part);
   for (let i = 0; i < drums; i++) s += `  const b${i} = 1.0 - a${i};\n`;
   // Yule–Nielsen modified Neugebauer: Demichel weights over the 2^N overlap colors.
   s += "  const e = [invN, invN, invN];\n  let acc = [0.0, 0.0, 0.0];\n";

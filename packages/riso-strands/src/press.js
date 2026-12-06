@@ -247,6 +247,11 @@ export class Press {
     /** Set once anything is drawn pinned; the print shader then reads the pinned mark. */
     this.pinnedUsed = false;
     /**
+     * Internal, while ADR-0014 is built: make each drum's master in its own pass, then ink them,
+     * instead of one pass. Off by default; not part of the public API.
+     */
+    this._masters = !!(/** @type {any} */ (options)._masters);
+    /**
      * Effect strengths (0–1), live. `false` leaves an effect out of the shader, so switching it
      * on or off rebuilds the shader.
      * @type {Effects}
@@ -385,13 +390,20 @@ export class Press {
    */
   ensurePrinter(fx, boiling) {
     const effects = EFFECTS.filter((e) => fx[e] !== false);
-    const key = `${effects}|${boiling}|${this.pinnedUsed}`;
+    const key = `${effects}|${boiling}|${this.pinnedUsed}|${this._masters}`;
     if (this.printer && key === this.printerKey) return;
     if (effects.length > 0) this.state.noise = noiseTexture(this.p);
     this.printer?.remove();
     this.printer = createPrinter(
       this.p,
-      { drums: this.drums.length, screens: this.screens, effects, boiling, pinned: this.pinnedUsed },
+      {
+        drums: this.drums.length,
+        screens: this.screens,
+        effects,
+        boiling,
+        pinned: this.pinnedUsed,
+        masters: this._masters,
+      },
       this.state,
     );
     this.printerKey = key;
