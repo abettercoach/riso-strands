@@ -217,7 +217,7 @@ function objectShader() {
   const thin = lineLike * (1 - p.step(2 * px, r1 * (1 + sel(2))));
   const hard = 1 - p.step(0, d - grow);
   const soft = p.clamp(0.5 - (d - grow) / px, 0, 1);
-  // Type: coverage from the atlas, cut at 50% unless small enough to need the gray.
+  // Type: a distance field from the atlas (below).
   const uvA = p.vec2(g2.x, g2.y);
   const uvB = p.vec2(g2.z, g2.w);
   const uvLo = p.min(uvA, uvB);
@@ -253,7 +253,12 @@ function objectShader() {
     }
     gl = p.mix(lo, hi, p.step(0, grow));
   }
-  const glyphCut = p.mix(gl, p.step(0.5, gl), p.step(p.fwidth(gl), 0.5));
+  // Type stamps are distance fields (edge at 0.5; the distance changes by 4 / (device px per em) per
+  // device px at every level): coverage is the distance across one device px. Type bigger than 24
+  // device px per em is cut hard, as on a master; smaller keeps its antialiased edge.
+  const gfw = p.max(p.fwidth(gl), 0.00001);
+  const glyphCov = p.clamp((gl - 0.5) / gfw + 0.5, 0, 1);
+  const glyphCut = p.mix(glyphCov, p.step(0.5, gl), p.step(gfw, 4 / 24));
   let m = p.mix(hard, soft, thin);
   m = p.mix(m, glyphCut, sel(4)) * g1.w;
 

@@ -1,6 +1,7 @@
 // The type atlas (ADR-0016): one 2D canvas of stamps, packed in shelves and uploaded when a stamp is
-// added. It holds what's on screen: room is made by emptying the shelf used longest ago (never one
-// used this frame), and the whole atlas is cleared only when fonts change.
+// added. It holds what's on screen: room is made by distributing the shelf used longest ago (never
+// one used this frame) — as a compositor distributes used type back to the case — and the whole
+// atlas is cleared only when fonts change.
 
 /**
  * @typedef {object} Shelf
@@ -8,7 +9,7 @@
  * @property {number} h
  * @property {number} x Where the next stamp goes.
  * @property {number} last The frame it was last used in.
- * @property {number} epoch Bumped when it's emptied: stamps from before are gone.
+ * @property {number} epoch Bumped when it's distributed: stamps from before are gone.
  * @property {string[]} keys
  */
 
@@ -35,7 +36,7 @@ export function createAtlas(p, A) {
   let shelves = [];
   let top = 0;
   let frameNo = 0;
-  const stats = { evictions: 0 };
+  const stats = { distributed: 0 };
 
   function clear() {
     map.clear();
@@ -48,7 +49,7 @@ export function createAtlas(p, A) {
   }
   clear();
 
-  /** A shelf with room for pw × ph: one that fits, a new one, or the one used longest ago, emptied. */
+  /** A shelf with room for pw × ph: one that fits, a new one, or the one used longest ago, distributed. */
   function shelfFor(/** @type {number} */ pw, /** @type {number} */ ph) {
     // Shelves come in heights of 8 px; a stamp takes a shelf at most half again its height.
     const hb = Math.min(A, Math.ceil(ph / 8) * 8);
@@ -64,7 +65,7 @@ export function createAtlas(p, A) {
       shelves.push(sh);
       return sh;
     }
-    // No room for a new shelf: any shelf with room, however tall, before emptying one.
+    // No room for a new shelf: any shelf with room, however tall, before distributing one.
     for (const sh of shelves) if (sh.h >= ph && sh.x + pw <= A && (!best || sh.h < best.h)) best = sh;
     if (best) return best;
     /** @type {Shelf | null} */
@@ -83,7 +84,7 @@ export function createAtlas(p, A) {
     old.epoch++;
     ctx.fillStyle = "#000";
     ctx.fillRect(0, old.y, A, old.h);
-    stats.evictions++;
+    stats.distributed++;
     return old;
   }
 
@@ -107,14 +108,16 @@ export function createAtlas(p, A) {
       return e;
     },
     /**
-     * Adds a stamp drawn white on black by `draw`, at `w` × `h` pixels; null when no room can be made.
+     * Adds a stamp drawn white on black by `draw`, at `w` × `h` pixels, then `finish` on its pixels
+     * (x, y, width, height in the atlas); null when no room can be made.
      * @param {string} key
      * @param {number} w
      * @param {number} h
      * @param {(c: CanvasRenderingContext2D) => void} draw
+     * @param {(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) => void} [finish]
      * @returns {Stamp | null}
      */
-    add(key, w, h, draw) {
+    add(key, w, h, draw, finish) {
       const pw = Math.min(A, Math.ceil(w) + 2);
       const ph = Math.min(A, Math.ceil(h) + 2);
       const shelf = shelfFor(pw, ph);
@@ -135,6 +138,7 @@ export function createAtlas(p, A) {
       ctx.strokeStyle = "#fff";
       draw(ctx);
       ctx.restore();
+      finish?.(ctx, x, y, pw - 2, ph - 2);
       img.setModified(true);
       const e = {
         u0: x / A,

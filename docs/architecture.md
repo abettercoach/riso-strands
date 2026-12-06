@@ -80,16 +80,18 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   amount; the 14 cut patterns set the coverage; frames clip (turned, round corners); a group's
   masks (rect, ellipse, triangle) clip to their union from a second packed texture.
 - Type: laid out once per text and font with the 2D canvas (`measureText`), in artwork units;
-  each line drawn whole, white on black, into an atlas (`atlas.js`: a p5.Image in shelves, uploaded
-  when a stamp is added). Stamps are keyed by what they show, in ems, at half-octave steps of
-  device px per em near their size on screen (at most 128); the atlas empties the shelf used
-  longest ago to make room and clears only when fonts change. 16 new stamps a frame when the
-  text's last stamp can stand in; a stamp with no room is set a step smaller, alone. Gray bars
-  only below `greekBelow` (8 device px per em). Overlap on type takes the max or min over a ring.
-- Being replaced (ADR-0016): type as distance fields keyed by text, levels of 8 to 64 px per em,
-  an atlas that evicts instead of starting over, gray bars by a size rule only, small levels made
-  on placing and large ones in a worker; drums as pure separations with a marks layer (pinned,
-  cut) and `stencil: "cut" | "screened"` on artwork objects.
+  each line drawn whole, white on black, then turned into a signed distance field (`distance.js`,
+  from tiny-sdf) in the atlas (`atlas.js`: a p5.Image in shelves, uploaded when a stamp is added).
+  Stamps are keyed by what they show, in ems, at the level of 8, 16, 32 or 64 device px per em
+  matching their size on screen (bigger type enlarges the 64 stamp); the shader works coverage
+  out from the distance, cut hard above 24 device px per em. The atlas distributes the shelf used
+  longest ago to make room and clears only when fonts change. Up to 16 new stamps (4 ms) a frame
+  when the text's last stamp can stand in; a stamp with no room is set a level below, alone. Gray
+  bars only below `greekBelow` (8 device px per em). Overlap on type takes the max or min over a
+  ring.
+- Still to come (ADR-0016): small levels made on placing and large ones in a worker; drums as
+  pure separations with a marks layer (pinned, cut) and `stencil: "cut" | "screened"` on artwork
+  objects.
 - Hit testing and bounds run on the CPU with the same geometry (`hit.js`).
 - 150 cards (900 instances, 420 batches) turning every frame: 4.6 ms draw + print on the M5 Pro.
 

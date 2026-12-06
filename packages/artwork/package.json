@@ -11,7 +11,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "NOTICE.md"
   ],
   "peerDependencies": {
     "p5": ">=2.4.0 <3"

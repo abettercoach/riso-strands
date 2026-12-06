@@ -2,10 +2,12 @@
 // loads works (WOFF2 included), and each line is drawn whole (shaping, joining and kerning are the
 // browser's). Lines are laid out once per text and font, in artwork units, so a card breaks the
 // same at every size and moving it never lays it out again. Each line is stamped into the atlas
-// (atlas.js) keyed by what it shows, at a resolution in half-octave steps of pixels per em near its
-// size on screen; type smaller on screen than `greekBelow` prints as gray bars ("greeking").
+// (atlas.js) keyed by what it shows, as a signed distance field (distance.js) at the level of 8,
+// 16, 32 or 64 px per em that matches its size on screen; bigger type enlarges the 64 stamp. Type
+// smaller on screen than `greekBelow` prints as gray bars ("greeking").
 
 import { createAtlas } from "./atlas.js";
+import { toDistanceField } from "./distance.js";
 import { apply, KIND, solidStyle } from "./scene.js";
 import { DEFAULTS } from "./schema.js";
 
@@ -14,8 +16,10 @@ const NATIVE_TRACKING =
 const D2R = Math.PI / 180;
 /** New stamps drawn per frame when a stamp of the same text can stand in meanwhile; the rest wait. */
 const BUDGET = 16;
-/** Stamps are at most this many device px per em; bigger type is enlarged. */
-const EM_MAX = 128;
+/** ...and at most this many ms of drawing and turning them into distance fields. */
+const BUDGET_MS = 4;
+/** Stamp levels, device px per em: each stamp is drawn at the smallest at least its size on screen. */
+const LEVELS = [8, 16, 32, 64];
 /** Type under this many device px per em on screen prints as gray bars, by default. */
 const GREEK_BELOW = 8;
 
@@ -175,6 +179,10 @@ export function createTypesetter(p, options) {
     bars: 0,
     /** Stamps set smaller than their size this frame, because the atlas had no room for them. */
     softer: 0,
+    /** Time spent setting stamps this frame. */
+    ms: 0,
+    /** Stamps that found no room at their level: set a level below until fonts change or they leave. */
+    noRoom: new Set(),
     /** The last stamp of each text, whatever its size: it stands in while a new one waits. */
     /** @type {Map<string, {e: import("./atlas.js").Stamp, q: number[]}>} */
     last: new Map(),
@@ -187,16 +195,19 @@ export function createTypesetter(p, options) {
    * @param {number} w
    * @param {number} h
    * @param {(c: CanvasRenderingContext2D) => void} drawFn
+   * @param {number} spread The distance field's reach each side of the edge, device px.
    * @param {boolean} must
    */
-  function stamp(key, w, h, drawFn, must) {
+  function stamp(key, w, h, drawFn, spread, must) {
     const hit = atlas.get(key);
     if (hit) return hit;
-    if (state.budget <= 0 && !must) {
+    if ((state.budget <= 0 || state.ms >= BUDGET_MS) && !must) {
       state.pending = true;
       return null;
     }
-    const e = atlas.add(key, w, h, drawFn);
+    const t0 = performance.now();
+    const e = atlas.add(key, w, h, drawFn, (c, x, y, sw, sh) => toDistanceField(c, x, y, sw, sh, spread));
+    state.ms += performance.now() - t0;
     if (e) state.budget--;
     return e;
   }
@@ -207,12 +218,14 @@ export function createTypesetter(p, options) {
       state.reset = false;
       atlas.clear();
       state.last.clear();
+      state.noRoom.clear();
     }
     atlas.frame();
     state.budget = BUDGET;
     state.pending = false;
     state.bars = 0;
     state.softer = 0;
+    state.ms = 0;
   }
 
   /**
@@ -300,16 +313,15 @@ export function createTypesetter(p, options) {
       return;
     }
     // The lines' area, not the whole box: a word in a big box would otherwise take the box's worth
-    // of atlas. Stamped at a resolution in half-octave steps of device px per em at or above its size
-    // on screen (at most 1.41× the pixels needed each way), up to EM_MAX, and within the atlas (at
-    // most its width and half its height, so one stamp can't crowd out the rest).
+    // of atlas. Stamped at the level matching its size on screen (at most twice the pixels needed
+    // each way; bigger than the top level, enlarged), and within the atlas (at most its width and
+    // half its height, so one stamp can't crowd out the rest).
     const [qx0, qy0, qx1, qy1] = area;
-    /** @param {number} v */
-    const halfOctave = (v) => 2 ** (Math.ceil(2 * Math.log2(Math.max(v, 1 / 64))) / 2);
     /** Device px per artwork unit for a stamp at `em` px per em, within the atlas. @param {number} em */
     const scaleFor = (em) =>
       Math.min(em / st.size, (A - 2) / Math.max(qx1 - qx0, 1e-6), (A / 2 - 2) / Math.max(qy1 - qy0, 1e-6));
-    const emFull = Math.min(halfOctave(st.size * dev), EM_MAX);
+    const devEm = st.size * dev;
+    const level = LEVELS.find((lv) => lv >= devEm) ?? LEVELS[LEVELS.length - 1];
     const linesKey = lines.map((l) => l.text).join("\n");
     // A stamp's key is what it shows, in ems: the same text at another size and the same px per em
     // shares it, and moving, turning or zooming within a step keeps it.
@@ -337,30 +349,53 @@ export function createTypesetter(p, options) {
         c.restore();
       }
     };
+    /** Its level and the ones below, down to two steps. */
+    const levels = LEVELS.filter((lv) => lv <= level)
+      .reverse()
+      .slice(0, 3);
     /**
-     * The stamp at its size, or (no room in the atlas, even after emptying shelves) a step smaller,
-     * down to a quarter: only the stamps that don't fit are set softer, never all type.
+     * The stamp at its level, or (no room in the atlas, even after distributing shelves) a level below,
+     * down to two: only the stamps that don't fit are set softer, never all type.
      * @param {boolean} stroke
      * @param {boolean} must Nothing can stand in: set it now, whatever the frame's budget.
      */
     const stampFor = (stroke, must) => {
-      // Already stamped at one of these sizes: the sharpest there (a stamp set smaller for want of
-      // room stays so until its size on screen changes, instead of pushing others out every frame).
-      for (let k = 1; k >= 0.25; k /= 2) {
-        const hit = atlas.get(keyOf(stroke, scaleFor(emFull * k)));
-        if (hit) {
-          if (k < 1) state.softer++;
-          return hit;
+      const keyAt = (/** @type {number} */ lv) => keyOf(stroke, scaleFor(lv));
+      const own = atlas.get(keyAt(level));
+      if (own) return own;
+      // At its level, unless it had no room there already (it would push others out every frame).
+      if (!state.noRoom.has(keyAt(level))) {
+        const sc = scaleFor(level);
+        const e = stamp(
+          keyAt(level),
+          (qx1 - qx0) * sc,
+          (qy1 - qy0) * sc,
+          drawAt(stroke, sc),
+          (sc * st.size) / 8,
+          must,
+        );
+        if (e) return e;
+        if (state.pending && !must) {
+          // Waiting for the next frame: a level below of this text, if it's there, stands in.
+          for (const lv of levels.slice(1)) {
+            const hit = atlas.get(keyAt(lv));
+            if (hit) return hit;
+          }
+          return null;
         }
+        state.noRoom.add(keyAt(level));
       }
-      for (let k = 1; k >= 0.25; k /= 2) {
-        const sc = scaleFor(emFull * k);
-        const e = stamp(keyOf(stroke, sc), (qx1 - qx0) * sc, (qy1 - qy0) * sc, drawAt(stroke, sc), must);
+      // No room at its level: a level below, there already or set now.
+      for (const lv of levels.slice(1)) {
+        const sc = scaleFor(lv);
+        const e =
+          atlas.get(keyAt(lv)) ??
+          stamp(keyAt(lv), (qx1 - qx0) * sc, (qy1 - qy0) * sc, drawAt(stroke, sc), (sc * st.size) / 8, must);
         if (e) {
-          if (k < 1) state.softer++;
+          state.softer++;
           return e;
         }
-        if (state.budget <= 0 && !must) return null; // waiting for the next frame, not for room
+        if (state.pending && !must) return null;
       }
       return null;
     };
@@ -441,9 +476,9 @@ export function createTypesetter(p, options) {
     get bars() {
       return state.bars;
     },
-    /** Shelves of the atlas emptied to make room, so far. */
-    get evictions() {
-      return atlas.stats.evictions;
+    /** Shelves of type distributed to make room (used longest ago, set again if needed), so far. */
+    get distributed() {
+      return atlas.stats.distributed;
     },
     /** Stamps set smaller than their size in the last frame: the atlas had no room for them. */
     get softer() {
