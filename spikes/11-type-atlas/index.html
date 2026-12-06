@@ -58,6 +58,8 @@ const VARIANTS = [
   { name: "B: two levels (64 + 32), made on deck load", x: { noSoften: true, evict: true, sdfAll: true, sdf: 64, sdfSmall: 32, prepare: true } },
   { name: "B: level chain 16/32/64; 16 and 32 on deck load, 64 when close (4 ms a frame), kept stamps under 32 MB", x: { noSoften: true, evict: true, sdfAll: true, levels: [16, 32, 64], ratio: 1.5, prepLevels: [16, 32], convMs: 4, cacheMB: 32, prepare: true } },
   { name: "C: bars only under 8 px/em; levels 8/16/32/64 to size; 8 and 16 on load, 32 and 64 when needed (4 ms a frame), stand-ins not bars, kept under 64 MB", x: { noSoften: true, evict: true, sdfAll: true, levels: [8, 16, 32, 64], ratio: 1, prepLevels: [8, 16], convMs: 4, cacheMB: 64, anyLevel: true, barsBelow: 8, prepare: true } },
+  { name: "E: D, with conversions limited by their expected cost (2 ms a frame)", x: { noSoften: true, evict: true, sdfAll: true, levels: [8, 16, 32, 64], ratio: 1, prepLevels: [8, 16], convMs: 2, convEstimate: true, copyMs: 2, cacheMB: 64, anyLevel: true, barsBelow: 8, prepare: true } },
+  { name: "D: C, with copies of kept stamps limited to 2 ms a frame", x: { noSoften: true, evict: true, sdfAll: true, levels: [8, 16, 32, 64], ratio: 1, prepLevels: [8, 16], convMs: 4, copyMs: 2, cacheMB: 64, anyLevel: true, barsBelow: 8, prepare: true } },
 ];
 const sel = document.getElementById("variant");
 VARIANTS.forEach((v, i) => sel.append(new Option(v.name, String(i))));
@@ -223,6 +225,7 @@ new p5((p) => {
     layout(run ? run.frame : p.frameCount);
     const t0 = performance.now();
     art.draw();
+    const tDraw = performance.now() - t0;
     press.print();
     const dt = performance.now() - t0;
     if (run) {
@@ -232,6 +235,8 @@ new p5((p) => {
       }
       if (run.frame >= 0) {
         run.times.push(dt);
+        const at = globalThis.__atl2 ?? {};
+        (run.parts ??= []).push({ dt, draw: tDraw, print: dt - tDraw, conv: at.convMs ?? 0, copy: at.copyMs ?? 0, so: globalThis.__ta?.startOvers ?? 0, news: globalThis.__ta?.newStamps ?? 0 });
         if (art.type.bars > 0) run.bars++;
         // Which step of the path (between keys) the start-overs and bars fall in.
         const k = Math.floor(run.frame / SEG) + 1;
@@ -248,6 +253,7 @@ new p5((p) => {
         const row = results.insertRow();
         for (const v of [run.label, s.length, (s.reduce((a, b) => a + b, 0) / s.length).toFixed(1), s[Math.floor(0.95 * s.length)].toFixed(1), ta.startOvers, ta.newStamps, ta.rasterMs.toFixed(0), ta.evictions, run.bars, run.softest.toFixed(2), Object.entries(run.at).filter(([, v]) => v[0] || v[1]).map(([k, v]) => `${k}: ${v[0]}/${v[1]}`).join(", "), run.prepCount ? `${run.prepMs.toFixed(0)} (${run.prepCount} stamps)` : "", ta.sdfCount ?? 0, ta.standIns ?? 0, ((ta.cachePx ?? 0) / 1e6).toFixed(1)])
           row.insertCell().textContent = String(v);
+        globalThis.__lastParts = run.parts;
         run = null;
         if (queue.length) start(queue.shift());
       }

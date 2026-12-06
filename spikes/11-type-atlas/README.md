@@ -154,6 +154,21 @@ of cards at once, all their kept stamps are copied back in one frame (copies are
 frame), and the 2048 atlas still fills. Next, if needed: a per-frame limit on copies too (the old
 level stays until the new one is in), and a 4096 atlas.
 
+### The slow frames, measured
+1,000 unique cards, the slowest 5% of frames (CPU, draw + print):
+
+| | total | converting | copying kept stamps |
+|---|---|---|---|
+| today | 11.7 ms | | (start-overs: 136 stamps set again) |
+| D (copies limited to 2 ms) | 17.5 ms | 8.4 ms | 0.4 ms |
+| E (conversions limited by expected cost) | 15.5 ms | 6.8 ms | 0.4 ms |
+
+Copies weren't the cause; conversions are. A single stamp of long text at 64 px per em (a card's
+two-line prompt, zoomed in: about 1,600 × 250 px) takes 7–10 ms to turn into a distance field on the
+main thread, and no per-frame limit can split one. The distance transform is plain arithmetic on the
+pixels: drawing the line stays on the main thread (fast), the transform can run in a worker while a
+level already made stands in.
+
 The remaining bars are small type at whole-board zoom (still a picture per px/em step), not the
 distance fields: distance fields for all type would remove them, if small type looks right.
 

@@ -217,6 +217,9 @@ export function createTypesetter(p, options) {
     shelves: [],
     frameNo: 0,
     convMs: 0,
+    copyMs: 0,
+    // Conversion cost, learned: ms per pixel (tiny-sdf's measured rate to start).
+    msPerPx: 2.6e-5,
   };
 
   // Distance-field stamps, kept once made (by prepare() on load, or the first time they're needed):
@@ -322,6 +325,13 @@ export function createTypesetter(p, options) {
       atlas.pending = true; // draw again: it's made in a later frame
       return null;
     }
+    // Copying kept stamps back is limited per frame too (copyMs): past it, what's already in the
+    // atlas stands in and the copy waits for a later frame.
+    const keptNow = sdf ? sdfCache.has(key) : false;
+    if (keptNow && atlas.copyMs >= (X().copyMs ?? Number.POSITIVE_INFINITY)) {
+      atlas.pending = true;
+      return null;
+    }
     const pw = Math.min(A, Math.ceil(w) + 2);
     const ph = Math.min(A, Math.ceil(h) + 2);
     let x;
@@ -372,6 +382,7 @@ export function createTypesetter(p, options) {
     if (kept) {
       actx.putImageData(kept, x, y);
       keep(key, kept);
+      atlas.copyMs += performance.now() - t0;
       const ta = TA();
       ta.sdfReused = (ta.sdfReused ?? 0) + 1;
     } else if (sdf) {
@@ -385,6 +396,7 @@ export function createTypesetter(p, options) {
       ta.sdfPx = (ta.sdfPx ?? 0) + (pw - 2) * (ph - 2);
       keep(key, actx.getImageData(x, y, pw - 2, ph - 2));
       atlas.convMs += ms;
+      atlas.msPerPx = 0.9 * atlas.msPerPx + (0.1 * ms) / Math.max(1, (pw - 2) * (ph - 2));
     }
     TA().rasterMs += performance.now() - t0;
     TA().newStamps++;
@@ -406,8 +418,10 @@ export function createTypesetter(p, options) {
    */
   function frame(key = "") {
     // The last frame's view, all set, with room to set it sharper.
+    globalThis.__atl2 = atlas; // spike: the page reads this frame's conversion and copy time
     atlas.frameNo++;
     atlas.convMs = 0;
+    atlas.copyMs = 0;
     if (atlas.full) TA().full++;
     const sharpen = !X().noSoften && !atlas.pending && canSharpen();
     atlas.key = key;
@@ -647,7 +661,12 @@ export function createTypesetter(p, options) {
           }
         },
         sdf,
-        !x.levels || preparing || atlas.convMs < (x.convMs ?? Number.POSITIVE_INFINITY),
+        !x.levels ||
+          preparing ||
+          (x.convEstimate
+            ? // Only if its expected cost fits what's left of the frame's time (one a frame at least).
+              atlas.convMs === 0 || atlas.convMs + pw * ph * atlas.msPerPx <= (x.convMs ?? Number.POSITIVE_INFINITY)
+            : atlas.convMs < (x.convMs ?? Number.POSITIVE_INFINITY)),
       );
     // The piece's text, whatever its resolution or crop: what to show while a new piece waits.
     /** @param {boolean} stroke */
