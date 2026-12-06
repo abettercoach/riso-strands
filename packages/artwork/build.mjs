@@ -1,9 +1,39 @@
 // Builds riso-strands-artwork (ADR-0011): an ES module for npm, and a single file that adds
 // `riso.artwork` to the global `riso` (load it after riso-strands.js). Run with `just build`.
+import { readFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { build, context } from "esbuild";
 
 const watch = process.argv.includes("--watch");
-const common = { entryPoints: ["src/index.js"], bundle: true, target: "es2022", logLevel: "info" };
+// HarfBuzz (ADR-0017) comes as an ES module that awaits its WebAssembly at the top level, which a
+// single-file script can't do: the build swaps that await for a promise the typesetter waits on
+// (`ready`), and embeds the WebAssembly.
+/** @type {import("esbuild").Plugin} */
+const harfbuzz = {
+  name: "harfbuzz",
+  setup(b) {
+    b.onLoad({ filter: /harfbuzzjs[\\/]dist[\\/]index\.mjs$/ }, async (args) => {
+      const start = "init(await createHarfBuzz());";
+      let js = await readFile(args.path, "utf8");
+      if (!js.includes(start)) throw new Error("harfbuzzjs starts up differently now: check build.mjs");
+      js = js.replace(
+        start,
+        'import wasmBinary from "./harfbuzz.wasm";\nexport const ready = createHarfBuzz({ wasmBinary, locateFile: (f) => f }).then(init);',
+      );
+      return { contents: js, loader: "js", resolveDir: dirname(args.path) };
+    });
+  },
+};
+const common = {
+  entryPoints: ["src/index.js"],
+  bundle: true,
+  target: "es2022",
+  logLevel: "info",
+  plugins: [harfbuzz],
+  loader: { ".wasm": "binary" },
+  // Only HarfBuzz's loader for Node asks for these; never reached in a browser.
+  external: ["module", "fs", "path", "url"],
+};
 const global = {
   ...common,
   format: "iife",

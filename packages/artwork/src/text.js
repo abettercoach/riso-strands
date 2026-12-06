@@ -11,6 +11,7 @@ import { imageOf } from "./distance.js";
 import { createFields } from "./fields.js";
 import { apply, KIND, solidStyle } from "./scene.js";
 import { DEFAULTS } from "./schema.js";
+import { createShaper } from "./shaper.js";
 
 const NATIVE_TRACKING =
   typeof CanvasRenderingContext2D !== "undefined" && "letterSpacing" in CanvasRenderingContext2D.prototype;
@@ -82,20 +83,32 @@ export function createTypesetter(p, options) {
   const layouts = new Map();
   let version = 0;
 
-  // Fonts the app supplies, loaded with the FontFace API.
+  // Fonts the app supplies: fetched once, the same bytes for the browser (FontFace) and for the
+  // shaper (ADR-0017), so their type is stamped as shaped glyphs.
+  const shaper = createShaper();
   /** @type {Promise<any>[]} */
   const loads = [];
   for (const f of options.fonts ?? []) {
-    const face = new FontFace(f.family, `url(${JSON.stringify(f.url)})`, {
-      weight: String(f.weight ?? 400),
-      style: f.italic ? "italic" : "normal",
-    });
-    document.fonts.add(face);
+    const weight = f.weight ?? 400;
+    const italic = !!f.italic;
     loads.push(
-      face.load().then(
-        () => fontsChanged(),
-        () => console.warn(`riso.artwork: couldn't load the font ${f.family} from ${f.url}`),
-      ),
+      fetch(f.url)
+        .then((r) => {
+          if (!r.ok) throw new Error(String(r.status));
+          return r.arrayBuffer();
+        })
+        .then(async (bytes) => {
+          const face = new FontFace(f.family, bytes.slice(0), {
+            weight: String(weight),
+            style: italic ? "italic" : "normal",
+          });
+          document.fonts.add(face);
+          await face.load();
+          await shaper.ready;
+          shaper.add(f.family, weight, italic, bytes);
+          fontsChanged();
+        })
+        .catch(() => console.warn(`riso.artwork: couldn't load the font ${f.family} from ${f.url}`)),
     );
   }
   const fontsReady = Promise.all(loads);
@@ -122,6 +135,20 @@ export function createTypesetter(p, options) {
   }
 
   /**
+   * The shaper's font for a text, if its type is set as glyphs: the app supplied the font's bytes
+   * and the font has every character (a missing one, as an emoji, keeps line stamps so the browser
+   * can fall back to another font).
+   * @param {TextStyle} st
+   * @param {string} text
+   */
+  function glyphFont(st, text) {
+    const f = shaper.fontFor(st);
+    if (!f) return null;
+    for (const para of text.split("\n")) if (shaper.shape(f, para).some((g) => g.gid === 0)) return null;
+    return f;
+  }
+
+  /**
    * Line breaks and widths, in artwork units: at spaces, or inside a word too long for the line.
    * @param {string} text
    * @param {TextStyle} st
@@ -129,14 +156,23 @@ export function createTypesetter(p, options) {
    */
   function breakLines(text, st, maxW) {
     const s = st.caps ? text.toUpperCase() : text;
-    const key = `${s}\u0000${fontCSS(st, 100)}|${st.size}|${st.tracking}|${st.sx}|${Math.round(maxW * 100)}`;
+    const gf = glyphFont(st, s);
+    const key = `${s}\u0000${fontCSS(st, 100)}|${st.size}|${st.tracking}|${st.sx}|${Math.round(maxW * 100)}|${gf ? "g" : "c"}`;
     const hit = layouts.get(key);
     if (hit) return hit;
     measure.font = fontCSS(st, 100);
     const k = st.size / 100;
     if (NATIVE_TRACKING) /** @type {any} */ (measure).letterSpacing = `${st.tracking / k / st.sx}px`;
-    const width = (/** @type {string} */ t) =>
-      measure.measureText(t).width * k * st.sx + (NATIVE_TRACKING ? 0 : st.tracking * [...t].length);
+    // Shaped advances when the type is set as glyphs, so breaks and glyphs agree; else the canvas.
+    const width = gf
+      ? (/** @type {string} */ t) => {
+          const g = shaper.shape(gf, t);
+          let w = 0;
+          for (const x of g) w += x.ax;
+          return w * st.size * st.sx + st.tracking * g.length;
+        }
+      : (/** @type {string} */ t) =>
+          measure.measureText(t).width * k * st.sx + (NATIVE_TRACKING ? 0 : st.tracking * [...t].length);
     /** @type {string[]} */
     const out = [];
     for (const para of s.split("\n")) {
@@ -228,6 +264,8 @@ export function createTypesetter(p, options) {
     bars: 0,
     /** Stamps set smaller than their size this frame, because the atlas had no room for them. */
     softer: 0,
+    /** Glyphs set this frame (ADR-0017). */
+    glyphs: 0,
     /** Time spent setting stamps this frame. */
     ms: 0,
     /** Stamps that found no room at their level: set a level below until fonts change or they leave. */
@@ -288,6 +326,54 @@ export function createTypesetter(p, options) {
     return e;
   }
 
+  /**
+   * A glyph's stamp at a level (ADR-0017), with its margin in ems: its outline drawn white on black
+   * and turned into a distance field, keyed by font, glyph and level and shared by every text. While
+   * it's made, any level of it in the atlas stands in (nearest first), else a field kept at a level
+   * below is copied in, else the smallest level is made at once (a few hundred pixels).
+   * @param {import("./shaper.js").Font} f
+   * @param {number} gid
+   * @param {number} level
+   */
+  function glyphStamp(f, gid, level) {
+    const b = /** @type {number[]} */ (shaper.box(f, gid));
+    /** @param {number} lv */
+    const keyAt = (lv) => `g|${f.key}|${gid}|${lv}`;
+    /** @param {number} lv */
+    const padOf = (lv) => Math.ceil(lv / 8) + 1;
+    /** @param {number} lv @param {boolean} now */
+    const at = (lv, now) => {
+      const pad = padOf(lv);
+      const k = lv / f.upem;
+      const e = stamp(
+        keyAt(lv),
+        (b[2] - b[0]) * lv + 2 * pad,
+        (b[3] - b[1]) * lv + 2 * pad,
+        (c) => {
+          const path = shaper.path(f, gid);
+          if (!path) return;
+          c.translate(pad - b[0] * lv, pad + b[3] * lv);
+          c.scale(k, -k);
+          c.fill(path);
+        },
+        lv / 8,
+        now,
+      );
+      return e ? { e, padE: pad / lv } : null;
+    };
+    const own = at(level, false);
+    if (own || preparing) return own;
+    const near = LEVELS.filter((l) => l !== level).sort(
+      (p, q) => Math.abs(Math.log2(p / level)) - Math.abs(Math.log2(q / level)) || p - q,
+    );
+    for (const lv of near) {
+      const hit = atlas.get(keyAt(lv));
+      if (hit) return { e: hit, padE: padOf(lv) / lv };
+    }
+    for (const lv of near) if (lv < level && fields.has(keyAt(lv))) return at(lv, true);
+    return at(LEVELS[0], true);
+  }
+
   /** Before each frame: a new budget; after fonts change, an empty atlas. */
   function frame() {
     if (state.reset) {
@@ -301,6 +387,7 @@ export function createTypesetter(p, options) {
     state.pending = false;
     state.bars = 0;
     state.softer = 0;
+    state.glyphs = 0;
     state.ms = 0;
   }
 
@@ -446,6 +533,90 @@ export function createTypesetter(p, options) {
                 0.7,
               );
           }
+        });
+      }
+      return;
+    }
+    // Glyph stamps (ADR-0017): the lines shaped into glyphs, each stamped once per font, glyph and
+    // level and shared by every text. A word off the canvas, or under a later placement's paper,
+    // isn't set. Outlined type keeps line stamps.
+    const gf = !outline && glyphFont(st, lines.map((l) => l.text).join("\n"));
+    if (gf) {
+      const devEm = st.size * dev;
+      const level = LEVELS.filter((lv) => lv <= devEm).pop() ?? LEVELS[0];
+      const gc = Math.cos(angle);
+      const gs = Math.sin(angle);
+      /** @param {number} px @param {number} py */
+      const gat = (px, py) => {
+        const dx = x0 + px * s - cx;
+        const dy = y0 + py * s - cy;
+        return [cx + gc * dx - gs * dy, cy + gs * dx + gc * dy];
+      };
+      const ux = st.size * st.sx;
+      const uy = st.size * st.sy;
+      /** @type {{x: number, y: number, w: number, h: number, e: import("./atlas.js").Stamp}[]} */
+      const quads = [];
+      for (const l of lines) {
+        let pen = l.x;
+        /** @type {{gid: number, px: number, py: number, b: number[]}[]} */
+        let word = [];
+        const flush = () => {
+          if (!word.length) return;
+          let [wx0, wy0, wx1, wy1] = [Infinity, Infinity, -Infinity, -Infinity];
+          for (const g of word) {
+            wx0 = Math.min(wx0, g.px + g.b[0] * ux);
+            wx1 = Math.max(wx1, g.px + g.b[2] * ux);
+            wy0 = Math.min(wy0, g.py - g.b[3] * uy);
+            wy1 = Math.max(wy1, g.py - g.b[1] * uy);
+          }
+          const [wcx, wcy] = gat((wx0 + wx1) / 2, (wy0 + wy1) / 2);
+          const shows =
+            env.visible(wcx, wcy, ((wx1 - wx0) / 2) * s, ((wy1 - wy0) / 2) * s, angle) &&
+            !env.covered?.([...gat(wx0, wy0), ...gat(wx1, wy0), ...gat(wx1, wy1), ...gat(wx0, wy1)]);
+          const set = word;
+          word = [];
+          if (!shows) return;
+          for (const g of set) {
+            const got = glyphStamp(gf, g.gid, level);
+            if (!got) continue;
+            const { e, padE } = got;
+            quads.push({
+              x: g.px + (g.b[0] - padE) * ux,
+              y: g.py - (g.b[3] + padE) * uy,
+              w: (g.b[2] - g.b[0] + 2 * padE) * ux,
+              h: (g.b[3] - g.b[1] + 2 * padE) * uy,
+              e,
+            });
+          }
+        };
+        for (const g of shaper.shape(gf, l.text)) {
+          const b = shaper.box(gf, g.gid);
+          if (!b) flush();
+          else word.push({ gid: g.gid, px: pen + g.dx * ux, py: l.y - g.dy * uy, b });
+          pen += g.ax * ux + st.tracking;
+        }
+        flush();
+      }
+      if (preparing || !quads.length) return;
+      state.glyphs += quads.length;
+      for (const part of fillParts) {
+        emit.style = styleOf(part);
+        emit.item(part.ink, box, () => {
+          for (const q of quads)
+            emit.push(
+              KIND.glyph,
+              x0 + q.x * s,
+              y0 + q.y * s,
+              q.w * s,
+              q.h * s,
+              0,
+              0,
+              1,
+              q.e.u0,
+              q.e.v0,
+              q.e.u1,
+              q.e.v1,
+            );
         });
       }
       return;
@@ -755,6 +926,7 @@ export function createTypesetter(p, options) {
       return {
         bars: state.bars,
         softer: state.softer,
+        glyphs: state.glyphs,
         distributed: atlas.stats.distributed,
         fields: { made: fields.stats.made, madeOff: fields.stats.madeOff, kept: fields.bytes },
       };

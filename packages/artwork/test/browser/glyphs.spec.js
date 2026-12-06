@@ -1,0 +1,97 @@
+// Glyph stamps (ADR-0017): type in a font the app supplies is shaped and set glyph by glyph.
+// Checked against the browser drawing the same text with the same font, and against line stamps.
+import { expect, test } from "@playwright/test";
+import { sketch } from "./helpers.js";
+
+const FONTS = `[{ family: "Space Grotesk", url: "https://fonts.test/SpaceGrotesk-400.ttf" }, { family: "Noto Sans Arabic", url: "https://fonts.test/NotoSansArabic-400.ttf" }]`;
+
+/**
+ * Prints one line with the library and draws it with the browser's canvas at the same place;
+ * returns how much their ink overlaps (intersection over union) and the glyphs set.
+ * @param {string} font
+ * @param {string} text
+ */
+const compare = (font, text) => `p.resizeCanvas(500, 120);
+     const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const art = riso.artwork(press, { fonts: ${FONTS} });
+     const o = { type: "text", x: 0, y: 0, w: 500, h: 120, text: ${JSON.stringify(text)}, font: ${JSON.stringify(font)}, size: 48, inset: 10, wrap: false, inks: { 0: 1 } };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     return (async () => {
+       await art.type.fontsReady;
+       art.place({ schema: "riso-artwork", version: 1, units: "px", items: [o] });
+       for (let i = 0; i < 300 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+       art.draw();
+       const glyphs = art.type.stats.glyphs;
+       const fb = press.drum(0).framebuffer;
+       fb.loadPixels();
+       const W = fb.width * fb.density;
+       const H = fb.height * fb.density;
+       const c = document.createElement("canvas");
+       c.width = W;
+       c.height = H;
+       const g = c.getContext("2d");
+       g.scale(fb.density, fb.density);
+       g.font = '400 48px "' + o.font + '"';
+       const [l] = art.layoutText(o);
+       g.fillText(l.text, l.x, l.y);
+       const b = g.getImageData(0, 0, W, H).data;
+       let both = 0, either = 0;
+       for (let i = 0; i < W * H; i++) {
+         const a = fb.pixels[i * 4] > 127;
+         const n = b[i * 4 + 3] > 127;
+         if (a && n) both++;
+         if (a || n) either++;
+       }
+       return { iou: both / either, glyphs, ink: either };
+     })();`;
+
+test("type in a font the app supplies is set as glyphs, where the browser draws it", async ({ page }) => {
+  const r = await sketch(page, compare("Space Grotesk", "Hamburgefonstiv office"));
+  expect(r.glyphs).toBeGreaterThan(15);
+  expect(r.ink).toBeGreaterThan(1000);
+  expect(r.iou).toBeGreaterThan(0.85);
+});
+
+test("Arabic is shaped: joined, right to left, as the browser draws it", async ({ page }) => {
+  const r = await sketch(page, compare("Noto Sans Arabic", "مرحبا بكم في العالم"));
+  expect(r.glyphs).toBeGreaterThan(8);
+  expect(r.iou).toBeGreaterThan(0.85);
+});
+
+test("a character the font lacks keeps the text on line stamps, so the browser's fallback draws it", async ({
+  page,
+}) => {
+  const r = await sketch(page, compare("Space Grotesk", "growth 🌱"));
+  expect(r.glyphs).toBe(0);
+  expect(r.ink).toBeGreaterThan(300);
+});
+
+test("type in a font the app didn't supply keeps line stamps", async ({ page }) => {
+  const r = await sketch(page, compare("sans-serif", "Hamburgefonstiv"));
+  expect(r.glyphs).toBe(0);
+  expect(r.ink).toBeGreaterThan(1000);
+});
+
+test("glyph stamps are shared: many texts make few stamps", async ({ page }) => {
+  // 300 different words: line stamps make one per word and level; glyphs one per letter and level.
+  const run = (/** @type {string} */ font) =>
+    sketch(
+      page,
+      `p.resizeCanvas(600, 400);
+     const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const art = riso.artwork(press, { fonts: ${FONTS} });
+     const words = Array.from({ length: 300 }, (_, i) => "word" + i.toString(36) + "xyz".slice(i % 3));
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     return (async () => {
+       await art.type.fontsReady;
+       art.place({ schema: "riso-artwork", version: 1, units: "px", items: words.map((text, i) => ({ type: "text", x: (i % 12) * 50, y: Math.floor(i / 12) * 16, w: 50, h: 16, text, font: ${JSON.stringify(font)}, size: 16, inset: 0, inks: { 0: 1 } })) });
+       for (let i = 0; i < 300 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+       return { made: art.type.stats.fields.made + art.type.stats.fields.madeOff, glyphs: art.type.stats.glyphs };
+     })();`,
+    );
+  const glyphs = await run("Space Grotesk");
+  const lines = await run("sans-serif");
+  expect(glyphs.glyphs).toBeGreaterThan(500);
+  expect(lines.glyphs).toBe(0);
+  expect(glyphs.made).toBeLessThan(lines.made / 4);
+});
