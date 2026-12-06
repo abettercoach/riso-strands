@@ -1,23 +1,23 @@
-// Type (ADR-0011): set and drawn with the browser's 2D canvas, so any font the browser loads works
-// (WOFF2 included), uploaded as pieces of one atlas texture. Lines are laid out once per text and
-// font, in artwork units, so a card breaks the same at every size and moving it never lays it out
-// again. Pieces are drawn at a power-of-two resolution near the size on screen, cropped to the
-// view, a few per frame; text too small to read prints as gray bars ("greeking").
+// Type (ADR-0011, ADR-0016): set and drawn with the browser's 2D canvas, so any font the browser
+// loads works (WOFF2 included), and each line is drawn whole (shaping, joining and kerning are the
+// browser's). Lines are laid out once per text and font, in artwork units, so a card breaks the
+// same at every size and moving it never lays it out again. Each line is stamped into the atlas
+// (atlas.js) keyed by what it shows, at a resolution in half-octave steps of pixels per em near its
+// size on screen; type smaller on screen than `greekBelow` prints as gray bars ("greeking").
 
+import { createAtlas } from "./atlas.js";
 import { apply, KIND, solidStyle } from "./scene.js";
 import { DEFAULTS } from "./schema.js";
 
 const NATIVE_TRACKING =
   typeof CanvasRenderingContext2D !== "undefined" && "letterSpacing" in CanvasRenderingContext2D.prototype;
 const D2R = Math.PI / 180;
-/** New atlas pieces drawn per frame (all of them after a start-over); the rest wait. */
+/** New stamps drawn per frame when a stamp of the same text can stand in meanwhile; the rest wait. */
 const BUDGET = 16;
-// When one view's type doesn't fit the atlas: each step sets it 0.7× as sharp, down to a quarter.
-// A step back up once a view's type is all set and its pieces cover under 0.3 of the atlas (about
-// 0.6 a step sharper, leaving room for how they pack).
-const SQUEEZE_STEP = 0.7;
-const SQUEEZE_MIN = 0.25;
-const SQUEEZE_ROOM = 0.3;
+/** Stamps are at most this many device px per em; bigger type is enlarged. */
+const EM_MAX = 128;
+/** Type under this many device px per em on screen prints as gray bars, by default. */
+const GREEK_BELOW = 8;
 
 /**
  * @typedef {object} FontSpec
@@ -47,11 +47,12 @@ const SQUEEZE_ROOM = 0.3;
 
 /**
  * @param {any} p
- * @param {{fonts?: FontSpec[], defaultFont?: string, atlasSize?: number}} options
+ * @param {{fonts?: FontSpec[], defaultFont?: string, atlasSize?: number, greekBelow?: number}} options
  */
 export function createTypesetter(p, options) {
   const fallback = options.defaultFont ?? "sans-serif";
   const A = options.atlasSize ?? 2048;
+  const greekBelow = options.greekBelow ?? GREEK_BELOW;
   const measure = /** @type {CanvasRenderingContext2D} */ (document.createElement("canvas").getContext("2d"));
   /** @type {Map<string, Line[]>} */
   const layouts = new Map();
@@ -163,151 +164,55 @@ export function createTypesetter(p, options) {
     return { lines, style: st };
   }
 
-  // The atlas: one 2D canvas, packed in shelves, uploaded only when a piece is added.
-  const img = p.createImage(A, A);
-  const actx = /** @type {CanvasRenderingContext2D} */ (img.drawingContext ?? img.canvas.getContext("2d"));
-  actx.fillStyle = "#000";
-  actx.fillRect(0, 0, A, A);
-  img.setModified(true);
-  // `fullKey` is the view the atlas last filled up in; filling up again in the same view leaves it
-  // `saturated`: what didn't fit stays as bars until the view changes, instead of starting over
-  // every frame.
-  const atlas = {
-    map: new Map(),
-    x: 0,
-    y: 0,
-    row: 0,
-    full: false,
+  const atlas = createAtlas(p, A);
+  const state = {
     budget: BUDGET,
+    /** Type waiting for a stamp (or a sharper one): draw again. */
     pending: false,
-    fullKey: "",
-    saturated: false,
-    // Fonts changed: start over at the next frame.
+    /** Fonts changed: clear the atlas at the next frame. */
     reset: false,
-    // Sharpness of all type, 1 down to SQUEEZE_MIN, when the atlas can't hold it at full; the view
-    // that needed it.
-    squeeze: 1,
-    squeezeKey: "",
-    /** The view the last frame showed, and the area of the pieces it used. */
-    key: "",
-    used: 0,
-    usedKeys: new Set(),
-    // Starting over bumps the generation; the last piece of each text is kept while it's current.
-    gen: 0,
-    /** Texts drawn as gray bars this frame because their type wasn't set yet. */
+    /** Texts drawn as gray bars this frame for want of a stamp (none fit, nothing to stand in). */
     bars: 0,
-    /** @type {Map<string, {e: any, q: number[], gen: number}>} */
+    /** Stamps set smaller than their size this frame, because the atlas had no room for them. */
+    softer: 0,
+    /** The last stamp of each text, whatever its size: it stands in while a new one waits. */
+    /** @type {Map<string, {e: import("./atlas.js").Stamp, q: number[]}>} */
     last: new Map(),
   };
 
   /**
-   * A piece of the atlas for `key`, drawn by `draw` at `w`×`h` device pixels if it isn't there.
-   * Null when the frame's budget is spent or the atlas is full (it starts over next frame).
+   * The stamp for `key`, drawn by `drawFn` at `w` × `h` device pixels if it isn't there. Null when
+   * the frame's budget is spent (unless `must`: nothing can stand in) or no room can be made.
    * @param {string} key
    * @param {number} w
    * @param {number} h
    * @param {(c: CanvasRenderingContext2D) => void} drawFn
+   * @param {boolean} must
    */
-  function piece(key, w, h, drawFn) {
-    if (!atlas.usedKeys.has(key)) {
-      atlas.usedKeys.add(key);
-      atlas.used += (Math.ceil(w) + 2) * (Math.ceil(h) + 2);
-    }
-    const hit = atlas.map.get(key);
+  function stamp(key, w, h, drawFn, must) {
+    const hit = atlas.get(key);
     if (hit) return hit;
-    if (atlas.saturated) return null;
-    if (atlas.budget <= 0) {
-      atlas.pending = true;
+    if (state.budget <= 0 && !must) {
+      state.pending = true;
       return null;
     }
-    const pw = Math.min(A, Math.ceil(w) + 2);
-    const ph = Math.min(A, Math.ceil(h) + 2);
-    if (atlas.x + pw > A) {
-      atlas.x = 0;
-      atlas.y += atlas.row;
-      atlas.row = 0;
-    }
-    if (atlas.y + ph > A) {
-      atlas.full = true;
-      atlas.pending = true;
-      return null;
-    }
-    const x = atlas.x + 1;
-    const y = atlas.y + 1;
-    atlas.x += pw;
-    atlas.row = Math.max(atlas.row, ph);
-    actx.save();
-    actx.fillStyle = "#000";
-    actx.fillRect(x - 1, y - 1, pw, ph);
-    actx.beginPath();
-    actx.rect(x, y, pw - 2, ph - 2);
-    actx.clip();
-    actx.translate(x, y);
-    actx.fillStyle = "#fff";
-    actx.strokeStyle = "#fff";
-    drawFn(actx);
-    actx.restore();
-    img.setModified(true);
-    atlas.budget--;
-    const e = { u0: x / A, v0: y / A, u1: (x + Math.min(w, pw - 2)) / A, v1: (y + Math.min(h, ph - 2)) / A };
-    atlas.map.set(key, e);
+    const e = atlas.add(key, w, h, drawFn);
+    if (e) state.budget--;
     return e;
   }
 
-  /**
-   * Before each frame: a new budget; a full atlas starts over, once per view (`key`).
-   * @param {string} [key] What the frame shows: the view and the artwork's version.
-   */
-  function frame(key = "") {
-    // The last frame's view, all set, with room to set it sharper.
-    const sharpen = !atlas.pending && canSharpen();
-    atlas.key = key;
-    atlas.used = 0;
-    atlas.usedKeys.clear();
-    atlas.budget = BUDGET;
-    atlas.pending = false;
-    atlas.bars = 0;
-    if (key !== atlas.fullKey) atlas.saturated = false;
-    if (atlas.reset) {
-      atlas.reset = false;
-      atlas.fullKey = "";
-      startOver();
-    } else if (atlas.full) {
-      if (!key || key !== atlas.fullKey) {
-        // Another view (zooming sets the same type again at new sizes): start over for this one.
-        atlas.fullKey = key;
-        startOver();
-      } else if (atlas.squeeze > SQUEEZE_MIN) {
-        // Full again in the same view: more type on screen than the atlas holds at this sharpness.
-        // Set it all a step softer rather than leave some as bars.
-        atlas.squeeze = Math.max(SQUEEZE_MIN, atlas.squeeze * SQUEEZE_STEP);
-        atlas.squeezeKey = key;
-        startOver();
-      } else atlas.saturated = true;
-    } else if (sharpen) {
-      // Another view, all set with room to spare: a step sharper.
-      atlas.squeeze = Math.min(1, atlas.squeeze / SQUEEZE_STEP);
-      startOver();
+  /** Before each frame: a new budget; after fonts change, an empty atlas. */
+  function frame() {
+    if (state.reset) {
+      state.reset = false;
+      atlas.clear();
+      state.last.clear();
     }
-  }
-
-  /** Type set softer for another view, whose pieces have room to be set a step sharper. */
-  function canSharpen() {
-    return atlas.squeeze < 1 && atlas.key !== atlas.squeezeKey && atlas.used / (A * A) < SQUEEZE_ROOM;
-  }
-
-  /** Empties the atlas: every piece is set again. */
-  function startOver() {
-    // Nothing is left to stand in for type not set yet, so this frame sets all of it.
-    atlas.budget = Infinity;
-    atlas.saturated = false;
-    atlas.map.clear();
-    atlas.gen++;
-    atlas.x = atlas.y = atlas.row = 0;
-    atlas.full = false;
-    actx.fillStyle = "#000";
-    actx.fillRect(0, 0, A, A);
-    img.setModified(true);
+    atlas.frame();
+    state.budget = BUDGET;
+    state.pending = false;
+    state.bars = 0;
+    state.softer = 0;
   }
 
   /**
@@ -317,7 +222,7 @@ export function createTypesetter(p, options) {
   function fontsChanged() {
     layouts.clear();
     version++;
-    atlas.reset = true;
+    state.reset = true;
   }
   const onFonts = () => fontsChanged();
   document.fonts?.addEventListener?.("loadingdone", onFonts);
@@ -372,8 +277,8 @@ export function createTypesetter(p, options) {
     /** @param {any} part */
     const styleOf = (part) =>
       env.styleOf?.(part, [cx, cy, hw, hh], angle) ?? solidStyle([cx, cy, hw, hh], angle);
-    // Too small to read: gray bars.
-    if (st.size * dev < 6) {
+    // Too small to read: gray bars, by size on screen alone.
+    if (st.size * dev < greekBelow) {
       for (const part of fillParts.length ? fillParts : outlineParts) {
         emit.style = styleOf(part);
         emit.item(part.ink, box, () => {
@@ -394,57 +299,71 @@ export function createTypesetter(p, options) {
       }
       return;
     }
-    // The lines' area, not the whole box: a word in a big box would otherwise take the box's
-    // worth of atlas. If that piece would take more than half the atlas, only the part on screen,
-    // rounded out so small pans reuse it. (A piece keeps its key while the card moves or turns.)
-    // Resolution in half-octave steps at or above the screen's: at most 1.41× the pixels needed
-    // each way (whole octaves cost up to 4× the atlas).
-    const res = 2 ** (Math.ceil(2 * Math.log2(Math.max(dev, 1 / 64))) / 2) * atlas.squeeze;
-    let crop = area;
-    if (Math.max(crop[2] - crop[0], crop[3] - crop[1]) * res > A / 2) {
-      const vis = env.visible(rcx, rcy, rhw, rhh, angle);
-      if (!vis) return;
-      // From the area's top-left in drawing px to the box's, in artwork units.
-      const v = vis.map((x, i) => x / s + area[i % 2]);
-      crop = [
-        Math.max(crop[0], v[0]),
-        Math.max(crop[1], v[1]),
-        Math.min(crop[2], v[2]),
-        Math.min(crop[3], v[3]),
-      ];
-      if (crop[2] <= crop[0] || crop[3] <= crop[1]) return;
-    }
-    const [qx0, qy0, qx1, qy1] = crop; // artwork units within the box
-    // At most the atlas's width and half its height, so one big piece can't crowd out the rest.
-    const scale = Math.min(res, (A - 2) / Math.max(qx1 - qx0, 1e-6), (A / 2 - 2) / Math.max(qy1 - qy0, 1e-6));
-    const pw = (qx1 - qx0) * scale;
-    const ph = (qy1 - qy0) * scale;
+    // The lines' area, not the whole box: a word in a big box would otherwise take the box's worth
+    // of atlas. Stamped at a resolution in half-octave steps of device px per em at or above its size
+    // on screen (at most 1.41× the pixels needed each way), up to EM_MAX, and within the atlas (at
+    // most its width and half its height, so one stamp can't crowd out the rest).
+    const [qx0, qy0, qx1, qy1] = area;
+    /** @param {number} v */
+    const halfOctave = (v) => 2 ** (Math.ceil(2 * Math.log2(Math.max(v, 1 / 64))) / 2);
+    /** Device px per artwork unit for a stamp at `em` px per em, within the atlas. @param {number} em */
+    const scaleFor = (em) =>
+      Math.min(em / st.size, (A - 2) / Math.max(qx1 - qx0, 1e-6), (A / 2 - 2) / Math.max(qy1 - qy0, 1e-6));
+    const emFull = Math.min(halfOctave(st.size * dev), EM_MAX);
     const linesKey = lines.map((l) => l.text).join("\n");
-    /** @param {boolean} stroke */
-    const pieceFor = (stroke) =>
-      piece(
-        `${fontCSS(st, st.size)}|${st.tracking}|${st.sx}|${st.sy}|${stroke ? outline?.width : 0}|${o.w}|${o.h}|${o.align}|${o.verticalAlign}|${o.inset}|${scale}|${qx0},${qy0},${qx1},${qy1}|${linesKey}`,
-        pw,
-        ph,
-        (c) => {
-          c.scale(scale, scale);
-          c.translate(-qx0, -qy0);
-          c.font = fontCSS(st, st.size);
-          if (stroke && outline) {
-            c.lineJoin = "round";
-            c.lineWidth = outline.width / Math.sqrt(st.sx * st.sy);
-          }
-          for (const l of lines) {
-            c.save();
-            c.translate(l.x, l.y);
-            c.scale(st.sx, st.sy);
-            const tr = st.tracking / st.sx;
-            if (NATIVE_TRACKING) /** @type {any} */ (c).letterSpacing = `${tr}px`;
-            put(c, l.text, tr, stroke);
-            c.restore();
-          }
-        },
-      );
+    // A stamp's key is what it shows, in ems: the same text at another size and the same px per em
+    // shares it, and moving, turning or zooming within a step keeps it.
+    /** @param {number} v */
+    const ems = (v) => Math.round((v / st.size) * 1e4) / 1e4;
+    /** @param {boolean} stroke @param {number} sc */
+    const keyOf = (stroke, sc) =>
+      `${fontCSS(st, 100)}|${ems(st.tracking)}|${st.sx}|${st.sy}|${ems(stroke ? (outline?.width ?? 0) : 0)}|${ems(o.w)}|${ems(o.h)}|${o.align}|${o.verticalAlign}|${ems(o.inset ?? DEFAULTS.inset)}|${Math.round(sc * st.size * 1e3) / 1e3}|${ems(qx0)},${ems(qy0)},${ems(qx1)},${ems(qy1)}|${linesKey}`;
+    /** @param {boolean} stroke @param {number} sc */
+    const drawAt = (stroke, sc) => (/** @type {CanvasRenderingContext2D} */ c) => {
+      c.scale(sc, sc);
+      c.translate(-qx0, -qy0);
+      c.font = fontCSS(st, st.size);
+      if (stroke && outline) {
+        c.lineJoin = "round";
+        c.lineWidth = outline.width / Math.sqrt(st.sx * st.sy);
+      }
+      for (const l of lines) {
+        c.save();
+        c.translate(l.x, l.y);
+        c.scale(st.sx, st.sy);
+        const tr = st.tracking / st.sx;
+        if (NATIVE_TRACKING) /** @type {any} */ (c).letterSpacing = `${tr}px`;
+        put(c, l.text, tr, stroke);
+        c.restore();
+      }
+    };
+    /**
+     * The stamp at its size, or (no room in the atlas, even after emptying shelves) a step smaller,
+     * down to a quarter: only the stamps that don't fit are set softer, never all type.
+     * @param {boolean} stroke
+     * @param {boolean} must Nothing can stand in: set it now, whatever the frame's budget.
+     */
+    const stampFor = (stroke, must) => {
+      // Already stamped at one of these sizes: the sharpest there (a stamp set smaller for want of
+      // room stays so until its size on screen changes, instead of pushing others out every frame).
+      for (let k = 1; k >= 0.25; k /= 2) {
+        const hit = atlas.get(keyOf(stroke, scaleFor(emFull * k)));
+        if (hit) {
+          if (k < 1) state.softer++;
+          return hit;
+        }
+      }
+      for (let k = 1; k >= 0.25; k /= 2) {
+        const sc = scaleFor(emFull * k);
+        const e = stamp(keyOf(stroke, sc), (qx1 - qx0) * sc, (qy1 - qy0) * sc, drawAt(stroke, sc), must);
+        if (e) {
+          if (k < 1) state.softer++;
+          return e;
+        }
+        if (state.budget <= 0 && !must) return null; // waiting for the next frame, not for room
+      }
+      return null;
+    };
     // The piece's text, whatever its resolution or crop: what to show while a new piece waits.
     /** @param {boolean} stroke */
     const idFor = (stroke) =>
@@ -453,18 +372,19 @@ export function createTypesetter(p, options) {
     const emitParts = (parts, stroke) => {
       if (!parts.length) return;
       const id = idFor(stroke);
-      let e = pieceFor(stroke);
+      // The last stamp of this text, at whatever size, stands in while a new one waits.
+      const last = state.last.get(id);
+      const standIn = last && atlas.live(last.e) ? last : null;
+      /** @type {import("./atlas.js").Stamp | null} */
+      let e = stampFor(stroke, !standIn);
       let q = [qx0, qy0, qx1, qy1];
       if (e) {
-        if (atlas.last.size > 5000) atlas.last.clear();
-        atlas.last.set(id, { e, q, gen: atlas.gen });
-      } else {
-        // Not set yet (a zoom step, a new crop): the last piece of this text, stretched, rather
-        // than gray bars, while it's still in the atlas.
-        const last = atlas.last.get(id);
-        if (last && last.gen === atlas.gen) ({ e, q } = last);
-        else atlas.bars++;
-      }
+        if (state.last.size > 5000) state.last.clear();
+        state.last.set(id, { e, q });
+      } else if (standIn) {
+        atlas.touch(standIn.e);
+        ({ e, q } = standIn);
+      } else state.bars++;
       for (const part of parts) {
         emit.style = styleOf(part);
         emit.item(part.ink, box, () => {
@@ -513,19 +433,23 @@ export function createTypesetter(p, options) {
     get version() {
       return version;
     },
-    /** Type still to set, or to set sharper: draw again. */
+    /** Type waiting for its stamp: draw again. */
     get pending() {
-      return atlas.pending || canSharpen();
+      return state.pending;
     },
-    /** Texts drawn as gray bars in the last frame, waiting for their type. */
+    /** Texts drawn as gray bars in the last frame for want of a stamp (none fit, none to stand in). */
     get bars() {
-      return atlas.bars;
+      return state.bars;
     },
-    /** How sharp type is set: 1, or less while the atlas can't hold the view's type. */
-    get squeeze() {
-      return atlas.squeeze;
+    /** Shelves of the atlas emptied to make room, so far. */
+    get evictions() {
+      return atlas.stats.evictions;
     },
-    atlas: img,
+    /** Stamps set smaller than their size in the last frame: the atlas had no room for them. */
+    get softer() {
+      return state.softer;
+    },
+    atlas: atlas.img,
     fontsChanged,
     /** Stops listening for fonts. */
     remove() {

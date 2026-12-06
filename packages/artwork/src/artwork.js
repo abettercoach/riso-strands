@@ -97,6 +97,8 @@ export class Placed {
  *   italic and url (the package ships none).
  * @property {string} [defaultFont] For text without a font, and when one hasn't loaded.
  * @property {number} [atlasSize] The type atlas's size in pixels (default 2048).
+ * @property {number} [greekBelow] Type smaller than this many device pixels per em on screen prints
+ *   as gray bars ("greeking"), the same at every zoom (default 8).
  */
 
 export class Art {
@@ -266,19 +268,7 @@ export class Art {
       return;
     }
     const k = press.pxPerUnit() / press.density();
-    // What the type shows: the artwork and the view (not the drums, which this draw changes).
-    this.type.frame(
-      JSON.stringify([
-        this.version,
-        this.type.version,
-        v.x,
-        v.y,
-        v.zoom,
-        p.width,
-        p.height,
-        press.drumDensity(),
-      ]),
-    );
+    this.type.frame();
     const scene = buildScene(this.placed, {
       W: p.width,
       H: p.height,
