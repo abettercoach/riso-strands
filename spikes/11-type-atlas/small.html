@@ -11,7 +11,7 @@
   table { border-collapse: separate; border-spacing: 8px 10px; }
   th { text-align: left; font-weight: 600; vertical-align: top; }
   td { vertical-align: top; }
-  canvas.print { display: block; width: 260px; height: 64px; background: #fff; box-shadow: 0 1px 3px #0003; }
+  canvas.print { display: block; width: 260px; height: 88px; background: #fff; box-shadow: 0 1px 3px #0003; }
   canvas.detail { display: block; width: 260px; height: 128px; image-rendering: pixelated; margin-top: 4px; box-shadow: 0 1px 3px #0003; }
   #status { color: #a40; }
 </style>
@@ -20,11 +20,10 @@
 <header>
   <strong>Type atlas: small type</strong> <span id="status"></span>
   <label style="margin-left:12px">hard cut above <select id="hard"><option>16</option><option selected>24</option><option>32</option><option>48</option><option value="100000">never (keep the gray)</option></select> device px per em</label>
-  <p>Each script at 18, 13 and 9 CSS px (2× device px), and below it the start of the 13 and 9 px lines ×2 in device pixels. <b>browser</b>: the line as the browser draws it (what today's stamps start from). <b>today</b>: the library's stamps. <b>one distance field</b>: every line stamped once at 64 px per em, coverage worked out from the distance. <b>two distance fields</b>: the same, plus a 24 px per em stamp for type under 38 device px per em. The print's texture effects are off so the edges show.</p>
+  <p>Each script at 18, 13 and 9 CSS px (2× device px), and below it the start of the 13 and 9 px lines ×2 in device pixels. <b>browser</b>: the line as the browser draws it (what today's stamps start from). <b>today</b>: the library's stamps. <b>one distance field</b>: every line stamped once at 64 px per em, coverage worked out from the distance. <b>type cut</b>: the stencil cuts type instead of screening it: the tint is screened, the letter's edge is the type's own antialiased edge (the artwork marks type in the drum's blue). <b>screen off</b>: no screen at all, for reference. The last line is the word in 60% ink. The print's texture effects are off so the edges show.</p>
 </header>
 <main><table id="grid"></table></main>
 <script src="../../node_modules/p5/lib/p5.min.js"></script>
-<script src="../../packages/riso-strands/dist/riso-strands.js"></script>
 <script type="importmap">
 { "imports": { "/packages/artwork/src/text.js": "/spikes/11-type-atlas/text-next.js", "/packages/artwork/src/shader.js": "/spikes/11-type-atlas/shader-next.js" } }
 </script>
@@ -33,19 +32,50 @@ import { artwork } from "/packages/artwork/src/index.js";
 import { LANGS, loadFonts } from "./langs.js";
 
 const status = document.getElementById("status");
-const W = 260, H = 64, D = 2;
+const W = 260, H = 88, D = 2;
 const SIZES = [[18, 2], [13, 26], [9, 46]];
 const COLS = [
   { name: "browser" },
   { name: "today", x: {} },
   { name: "one distance field (64)", x: { sdfAll: true, sdf: 64, noSoften: true, evict: true } },
-  { name: "two distance fields (64 + 24)", x: { sdfAll: true, sdf: 64, sdfSmall: 24, noSoften: true, evict: true } },
-  { name: "today, screen off (solid)", x: {}, screen: "solid" },
+  { name: "one distance field, type cut", x: { sdfAll: true, sdf: 64, noSoften: true, evict: true, stencil: "cut" } },
+  { name: "today, type cut", x: { stencil: "cut" } },
   { name: "one distance field, screen off (solid)", x: { sdfAll: true, sdf: 64, noSoften: true, evict: true }, screen: "solid" },
 ];
+
+// The stencil, as strands code for drum i: blue on the drum is the cut type's coverage. Where it's
+// cut, the tint under it is screened (the drum's value over the coverage), then the edge is the
+// coverage, not the screen's dither.
+const STENCIL_V = (i) => `  const cutw${i} = dr${i}.b * in${i};
+  const isCut${i} = p.step(0.02, cutw${i});
+  v${i} = p.mix(v${i}, p.clamp(v${i} / p.max(cutw${i}, 0.02), 0.0, 1.0), isCut${i});
+`;
+const STENCIL_A = (i) => `  a${i} = p.mix(a${i}, a${i} * cutw${i}, isCut${i});
+`;
+async function loadPatched(url, patches) {
+  let src = await (await fetch(url, { cache: "no-store" })).text();
+  for (const [a, b] of patches) {
+    if (!src.includes(a)) throw new Error(`patch didn't apply: ${a.slice(0, 60)}`);
+    src = src.replace(a, b);
+  }
+  const el = document.createElement("script");
+  el.text = src;
+  document.head.append(el);
+}
+await loadPatched("../../packages/riso-strands/dist/riso-strands.js", [
+  ['  const raw${i} = p.getTexture(drum${i}, uv${i}).r;', '  const dr${i} = p.getTexture(drum${i}, uv${i});\n  const raw${i} = dr${i}.r;'],
+  ['  let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};\n', '  let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};\n${globalThis.__stencilV ? globalThis.__stencilV(i) : ""}'],
+  ['    s += screenSource(i, screen, fx);\n', '    s += screenSource(i, screen, fx);\n    if (globalThis.__stencilA) s += globalThis.__stencilA(i);\n'],
+  // Blue now carries the stencil: pinned drawing is read from green alone (spike only).
+  ['  pin = p.max(pin, pv${i}.g - pv${i}.b);', '  pin = p.max(pin, pv${i}.g${globalThis.__stencilV ? "" : " - pv" + i + ".b"});'],
+]);
 const doc = (l) => ({
   schema: "riso-artwork", version: 1, units: "px",
-  items: SIZES.map(([size, y], i) => ({ type: "text", x: 6, y, w: W - 12, h: size * 1.4, text: i === 0 ? l.word : l.line, font: l.font, weight: i === 0 ? 700 : 400, size, wrap: false, align: l.rtl ? "right" : "left", inset: 0, inks: { 0: 1 } })),
+  items: [
+    ...SIZES.map(([size, y], i) => ({ type: "text", x: 6, y, w: W - 12, h: size * 1.4, text: i === 0 ? l.word : l.line, font: l.font, weight: i === 0 ? 700 : 400, size, wrap: false, align: l.rtl ? "right" : "left", inset: 0, inks: { 0: 1 } })),
+    // A tint: 60% ink.
+    { type: "text", x: 6, y: 62, w: W - 12, h: 26, text: l.word, font: l.font, weight: 700, size: 18, wrap: false, align: l.rtl ? "right" : "left", inset: 0, inks: { 0: 0.6 } },
+  ],
 });
 
 const grid = document.getElementById("grid");
@@ -87,6 +117,10 @@ for (const l of LANGS) {
     g.textAlign = l.rtl ? "right" : "left";
     g.fillText(i === 0 ? l.word : l.line, l.rtl ? W - 6 : 6, y + size);
   });
+  g.globalAlpha = 0.6;
+  g.font = `700 18px "${l.font}"`;
+  g.fillText(l.word, l.rtl ? W - 6 : 6, 62 + 18);
+  g.globalAlpha = 1;
   detailOf(cell.print, cell, l.rtl);
 }
 
@@ -111,6 +145,8 @@ new p5((p) => {
       art?.remove();
       press?.remove();
       globalThis.__atlasExp = { ...job.c.x, hardEm: Number(document.getElementById("hard").value) };
+      globalThis.__stencilV = job.c.x.stencil ? STENCIL_V : undefined;
+      globalThis.__stencilA = job.c.x.stencil ? STENCIL_A : undefined;
       press = riso.createPress(p, { inks: ["black"], ...(job.c.screen ? { screens: [job.c.screen] } : {}), units: "px", seed: 3, effects: false, display: { quality: "full" } });
       art = artwork(press);
       art.place(doc(job.l), { pinned: true });

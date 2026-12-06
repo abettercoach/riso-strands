@@ -86,6 +86,23 @@ rate gives the type's size on screen. `small.html` compares small type with the 
   new stamps, 252 stamps made on load in 202 ms. So the small level is needed for room, and its
   fidelity is the open question (a 32 px/em level, or only for type under `hardEm`).
 
+### Why the browser reads cleaner: the screen, and a stencil
+With the screen off, today's stamps and distance fields both look close to the browser: the type's
+antialiased edge pixels are grays, and the print screens them like any tint (ink or paper per pixel
+against the dot pattern), so small type comes out ragged. (Earlier comparisons were also hurt by the
+pages asking for fonts before Google's stylesheet arrived; fixed.)
+
+`small.html` tries a stencil setting (owner's names: `cut`, `screened`): the artwork writes the
+drum's blue as "cut" for type and hairlines; the print screens the tint under cut type (the drum's
+value over its coverage) and takes the edge from the coverage instead of the screen's dither.
+
+- Solid small type, cut: as clean as with the screen off, with either atlas: the stencil, not the
+  distance field, is what fixes small type.
+- Tinted type (60%): still broken up at 18 px, cut or not: the default screen's dots are coarse
+  next to the strokes. Open.
+- In the spike the print reads pinned drawing from green alone (it was green minus blue); the
+  library would need its own place for the mark.
+
 The remaining bars are small type at whole-board zoom (still a picture per px/em step), not the
 distance fields: distance fields for all type would remove them, if small type looks right.
 

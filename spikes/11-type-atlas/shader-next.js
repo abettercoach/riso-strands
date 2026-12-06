@@ -22,6 +22,10 @@ export function buildObjectShader(p, st) {
   // type is cut hard, as on a master, while smaller type keeps the gray.
   st.sdfAll = /** @type {any} */ (globalThis).__atlasExp?.sdfAll ? 1 : 0;
   st.hardEm = /** @type {any} */ (globalThis).__atlasExp?.hardEm ?? 24;
+  // Stencil: blue marks what the master cuts (type and hairlines by default) rather than screens.
+  const stencil = /** @type {any} */ (globalThis).__atlasExp?.stencil;
+  st.stencilOn = stencil ? 1 : 0;
+  st.typeCut = stencil === "screened" ? 0 : 1;
   // Only free names (p, st) survive minifying, so constants travel on st.
   st.stride = STRIDE;
   st.maskFloats = MASK_FLOATS;
@@ -43,6 +47,8 @@ function objectShader() {
   const maskRows = p.uniformFloat(() => st.maskRows);
   const sdfAll = p.uniformFloat(() => st.sdfAll);
   const hardEm = p.uniformFloat(() => st.hardEm);
+  const stencilOn = p.uniformFloat(() => st.stencilOn);
+  const typeCut = p.uniformFloat(() => st.typeCut);
 
   let wp = p.sharedVec2(); // position in the shape's own, unturned frame
   let wq = p.sharedVec2(); // position in drawing coordinates
@@ -293,7 +299,9 @@ function objectShader() {
   // takes away as much as the object puts down.
   const ko = 1 - p.step(0.000001, amount);
   // Red: coverage. Green over blue: the pinned mark (blue 0, so the mark is green alone).
-  p.finalColor.set(p.vec4(amount * ramp, pin, 0.0, m * p.mix(1, ramp, ko)));
+  // Blue: cut (1) or screened (0). Blended like the rest, so on the drum it's the cut type's coverage.
+  const cutMark = stencilOn * p.clamp(sel(4) * typeCut + thin, 0, 1);
+  p.finalColor.set(p.vec4(amount * ramp, pin, cutMark, m * p.mix(1, ramp, ko)));
   p.finalColor.end();
 
   // Cut patterns, in the shape's own frame (they turn with it), wobbling a little as if cut by
