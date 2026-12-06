@@ -118,8 +118,8 @@ test("type off the canvas isn't set; type that doesn't fit at its size is set sm
      for (let i = 0; i < 3; i++) off.draw();
      const offSettled = !off.stats.pending;
      off.remove();
-     // 40 words on the canvas in a 1024-px atlas: it can't hold them all at their size.
-     const many = riso.artwork(press, { atlasSize: 1024 });
+     // 40 words on the canvas in a 512-px atlas: it can't hold them all at their size.
+     const many = riso.artwork(press, { atlasSize: 512 });
      many.place(doc(Array.from({ length: 40 }, (_, i) => word((i % 8) * 16 - 30, Math.floor(i / 8) * 12 - 30, i))));
      const tick = () => new Promise((r) => setTimeout(r, 0));
      return (async () => {
@@ -404,6 +404,27 @@ test("type rebuilt in a box of another size or padding keeps its stamp", async (
      })();`,
   );
   expect(r).toEqual({ again: 0, bars: 0, softer: 0 });
+});
+
+test("a screen full of big type fits in the atlas, every word at its level", async ({ page }) => {
+  // Ten different words at 150 device px per em fill a 2000 × 1200 px screen. Stamps no bigger than
+  // the type on screen take less than the screen's pixels, so they all fit.
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(1000, 600);
+     p.pixelDensity(2);
+     const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const art = riso.artwork(press);
+     ${PUMP}
+     const words = ["authenticity", "belonging", "equilibrium", "adventure", "achievement", "curiosity", "generosity", "integrity", "patience", "simplicity"];
+     art.place({ schema: "riso-artwork", version: 1, units: "px", items: words.map((text, i) => ({ type: "text", x: (i % 2) * 520 - 500, y: Math.floor(i / 2) * 120 - 300, w: 500, h: 110, text, size: 75, inset: 0, wrap: false, inks: { 0: 1 } })) });
+     return (async () => {
+       await drawUntil(() => !art.stats.pending, 600);
+       art.draw();
+       return { bars: art.type.stats.bars, softer: art.type.stats.softer, pending: art.stats.pending };
+     })();`,
+  );
+  expect(r).toEqual({ bars: 0, softer: 0, pending: false });
 });
 
 test("giant type keeps a straight edge (a level high enough that the field isn't stretched)", async ({

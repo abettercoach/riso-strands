@@ -86,7 +86,8 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   each line drawn whole, white on black, then turned into a signed distance field (`distance.js`,
   from tiny-sdf) in the atlas (`atlas.js`: a p5.Image in shelves, uploaded when a stamp is added).
   Stamps are keyed by what they show, in ems, at the level of 8 to 512 device px per em (powers
-  of two) matching their size on screen, within the atlas; the shader works coverage
+  of two) at or below their size on screen (a field enlarges cleanly up to twice), so the stamps
+  on a screen take no more pixels than the screen; the shader works coverage
   out from the distance, cut hard above 24 device px per em. The atlas distributes the shelf used
   longest ago to make room and clears only when fonts change. Fields are kept (`fields.js`, one
   byte a pixel, `keptMB`, least recently used first out) so a stamp comes back without being made
