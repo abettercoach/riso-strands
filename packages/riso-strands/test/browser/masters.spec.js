@@ -279,3 +279,47 @@ test("the region stays within what the GPU allows: the margin gives way, then th
   expect(Math.abs(r.margin.tone - r.free.tone)).toBeLessThanOrEqual(5);
   expect(Math.abs(r.fine.tone - r.free.tone)).toBeLessThanOrEqual(5);
 });
+
+test("a damaged rectangle remakes only that part of the masters, the same as making them in full", async ({
+  page,
+}) => {
+  const r = /** @type {any} */ (
+    await sketch(
+      page,
+      `const make = () => {
+         const press = riso.createPress(p, { inks: ["blue", "fluorescentPink"], units: "px", seed: 7, effects: { mottle: true } });
+         press.boil.rate = 0;
+         press._masters = true;
+         return press;
+       };
+       const scene = (press, x) => {
+         press.drum(0).draw(() => { p.fill(120); p.rect(-60, -30, 70, 60); p.fill(255); p.circle(x, 4, 16); });
+         press.drum(1).draw(() => { p.fill(200); p.rect(-10, -30, 60, 60); });
+       };
+       const masters = (press) => press.state.masters.map((fb) => { fb.loadPixels(); return Array.from(fb.pixels); });
+       // Partial: print, move the circle, report the rectangle it moved within, print again.
+       const a = make();
+       scene(a, 20);
+       a.print();
+       const from = JSON.stringify(a.drums.map((d) => d.version));
+       scene(a, 34);
+       const to = JSON.stringify(a.drums.map((d) => d.version));
+       const { Z, C } = a.drumSpace(false);
+       const box = [20 - 8, 4 - 8, 34 + 8, 4 + 8];
+       a.state.damage = { rect: [box[0] * Z + C[0], box[1] * Z + C[1], box[2] * Z + C[0], box[3] * Z + C[1]], from, to };
+       a.print();
+       const partial = masters(a);
+       const partials = a.state.partials;
+       // In full, from scratch.
+       const b = make();
+       scene(b, 34);
+       b.print();
+       const full = masters(b);
+       let diff = 0;
+       for (let i = 0; i < partial.length; i++) for (let j = 0; j < partial[i].length; j++) if (Math.abs(partial[i][j] - full[i][j]) > 1) diff++;
+       return { partials, diff };`,
+    )
+  );
+  expect(r.partials).toBe(1);
+  expect(r.diff).toBe(0);
+});

@@ -8,12 +8,19 @@
  * @param {any} shader
  * @param {any} [target] A p5.Framebuffer.
  * @param {any} [tex0] What the filter's own input texture is bound to.
+ * @param {number[] | null} [within] Only this rectangle of the target, in its pixels from the
+ *   top-left [x0, y0, x1, y1]; the rest keeps what it held.
  */
-export function drawFilter(p, shader, target, tex0) {
+export function drawFilter(p, shader, target, tex0, within = null) {
   const w = target ? target.width : p.width;
   const h = target ? target.height : p.height;
   const pd = target ? target.density : p.pixelDensity();
   if (target) target.begin();
+  const gl = p._renderer.GL;
+  if (within) {
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(within[0], within[1], within[2] - within[0], within[3] - within[1]);
+  }
   p.push();
   p.clear();
   p.noStroke();
@@ -25,6 +32,7 @@ export function drawFilter(p, shader, target, tex0) {
   shader.setUniform("texelSize", [1 / (w * pd), 1 / (h * pd)]);
   p.plane(w, h);
   p.pop();
+  if (within) gl.disable(gl.SCISSOR_TEST);
   if (target) target.end();
 }
 
