@@ -441,15 +441,17 @@ export function createTypesetter(p, options) {
       return;
     }
     // The lines' area, not the whole box: a word in a big box would otherwise take the box's worth
-    // of atlas. Stamped at the level matching its size on screen (at most twice the pixels needed
-    // each way; bigger than the top level, enlarged), and within the atlas (at most its width and
+    // of atlas. Stamped at the level at or below its size on screen (bigger than the top level,
+    // enlarged), and within the atlas (at most its width and
     // half its height, so one stamp can't crowd out the rest).
     const [qx0, qy0, qx1, qy1] = area;
     /** Device px per artwork unit for a stamp at `em` px per em, within the atlas. @param {number} em */
     const scaleFor = (em) =>
       Math.min(em / st.size, (A - 2) / Math.max(qx1 - qx0, 1e-6), (A / 2 - 2) / Math.max(qy1 - qy0, 1e-6));
     const devEm = st.size * dev;
-    const level = LEVELS.find((lv) => lv >= devEm) ?? LEVELS[LEVELS.length - 1];
+    // The level at or below its size on screen (a distance field enlarges cleanly up to twice), so
+    // the stamps on a screen never take more pixels than the screen.
+    const level = LEVELS.filter((lv) => lv <= devEm).pop() ?? LEVELS[0];
     // A stamp's key is what it shows, in ems: each line's text and where it sits in the stamp. The
     // same type at another size, in a box of another size or padding, or moved, turned or zoomed
     // within a step shares it.
