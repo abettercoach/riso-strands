@@ -83,6 +83,10 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   drawn white on black into an atlas (a p5.Image, uploaded only when a piece is added) at a
   power-of-two resolution near its size on screen, 16 new pieces a frame, cropped to the view only
   when large; gray bars below 6 device px. Overlap on type takes the max or min over a ring.
+- Being replaced (ADR-0016): type as distance fields keyed by text, levels of 8 to 64 px per em,
+  an atlas that evicts instead of starting over, gray bars by a size rule only, small levels made
+  on placing and large ones in a worker; drums as pure separations with a marks layer (pinned,
+  cut) and `stencil: "cut" | "screened"` on artwork objects.
 - Hit testing and bounds run on the CPU with the same geometry (`hit.js`).
 - 150 cards (900 instances, 420 batches) turning every frame: 4.6 ms draw + print on the M5 Pro.
 

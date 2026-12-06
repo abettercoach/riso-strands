@@ -1,6 +1,6 @@
-# ADR: Type as distance fields, cut by the stencil
+# ADR-0016: Type as distance fields, cut by the stencil
 
-- **Status:** Proposed (number assigned at merge)
+- **Status:** Accepted, 2026-12-06
 - **Deciders:** Owner
 - **Evidence:** `spikes/11-type-atlas/README.md` (stress page, scripts, small type, the slow frames),
   `spikes/10-line-photo/`, `docs/notes/known-gaps.md`
@@ -30,8 +30,10 @@ distance, so shapes and type share one idea: an edge is a distance.
 the whole atlas starts over only when fonts change. No global softening, no crop to the screen, no
 per-view start-overs.
 
-**3. Gray bars only by rule.** Type under a fixed size on screen (8 device px per em, to be set by
-eye) prints as bars; a size anyone can learn. When a stamp isn't ready, the nearest level already
+**3. Gray bars only by rule.** Type under a fixed size on screen prints as bars; a size anyone can
+learn. It's a setting, default 8 device px per em (set by eye). Name to settle with the first PR
+that has it: desktop publishing calls this greeking ("Greek type below"), so `greekBelow` on
+`riso.artwork(press, { ... })` is the candidate. When a stamp isn't ready, the nearest level already
 made stands in, enlarged or shrunk; never bars.
 
 **4. Made ahead, off the main thread.** The small levels are made for everything placed, when it's
@@ -39,7 +41,7 @@ placed ("on deck load": `place()` the deck, then the existing `await art.ready()
 when first needed. The main thread draws a line's coverage (it has the page's fonts); a worker runs
 the distance transform. Kept stamps live under a memory cap, least recently used dropped first.
 
-**5. A stencil setting: `stencil: "cut" | "screened"`** on any artwork object. Cut: the tint is
+**5. A stencil setting: `stencil: "cut" | "screened"`** on any artwork object (names: the owner's). Cut: the tint is
 screened, the edge is the object's own antialiased edge. Screened: the edge is screened too.
 Default: cut for type and hairlines, screened for everything else (a riso's Duo: line work cut,
 tints screened, decided by what the artwork knows instead of guessed from pixels as spike 10 did).
@@ -62,27 +64,26 @@ board; a 4096 atlas is the follow-up for unique-text boards.
   saturation, per-view start-over, crop and half-atlas-cap code goes: a net deletion.
 - **The type key no longer needs the view.** `type.frame()` stops taking the artwork's version and
   view; stamps are keyed by what they show.
-- **The drum format becomes an interface.** Cut needs, per drum pixel, the cut object's edge
-  coverage next to its tint. Today a drum's red is the ink and green-over-blue the pinned mark (gray
-  drawn straight reads unpinned), so blue isn't free (the spike borrowed it and read pinned from
-  green alone). See *To decide*.
+- **Drums become pure separations, with a marks layer beside each.** Cut needs, per drum pixel,
+  the cut object's edge coverage next to its tint, and blue isn't free today (green over blue is the
+  pinned mark, so gray drawn straight reads unpinned; the spike borrowed blue). Decided: each drum
+  keeps only its ink, and a marks layer beside it holds what the artwork knows about each pixel:
+  pinned and cut. Gray drawn straight into a drum needs no rule any more. Cost: one more
+  framebuffer and draw pass per drum.
 - **The print gains one rule, not a heuristic:** where a pixel is cut, screen the tint and take the
   edge from the coverage. Spike 10's neighbour sampling isn't needed.
 - **The worker ships inside the artwork package** (inlined for the single-file build, ADR-0004).
 - **Masters preview code** (`press._masters`, regions, `screenAnchor`, the printer's parts) touches
   the same print code; ADR-0015 left its removal for later. Removing it first makes this smaller.
 
-Suggested order, each a PR that ships on its own: (1) remove the masters preview code; (2) atlas:
-keys by text, eviction, bars by rule, no softening (a win with today's picture stamps); (3) distance
-fields, levels, shader; (4) worker and deck load; (5) stencil, with the drum format.
+Order, each a PR that ships on its own: (1) remove the masters preview code (decided: now); (2)
+atlas: keys by text, eviction, bars by rule, no softening (a win with today's picture stamps); (3)
+distance fields, levels, shader; (4) worker and deck load; (5) the marks layer and the stencil.
 
-## To decide (owner)
-- The drum format for cut and pinned: a marks layer beside each drum (drums become pure
-  separations, gray drawn straight needs no rule; one more framebuffer and draw pass), or packing
-  both marks into green and blue (cheaper, edge blending makes it fiddly).
-- `stencil` as the name (the owner chose `cut` and `screened` for the values).
-- The bar size (8 device px per em proposed) and whether it's a setting.
-- Removing the masters preview code now.
+## Options considered for the marks
+- **A marks layer beside each drum** (chosen): pure separations, no rule for gray drawn straight.
+- Packing pinned and cut into green and blue: no extra layer, but the marks blend at edges and
+  gray drawn straight has to stay readable as "no marks".
 
 ## Consequences
 - Type reads cleanly at every size and in every script tested (12); big type keeps its corners.
