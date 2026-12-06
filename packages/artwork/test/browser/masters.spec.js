@@ -15,6 +15,7 @@ test("artwork prints in the same place and tone with masters on the paper", asyn
      };
      const run = (masters) => {
        const press = riso.createPress(p, { inks: ["black", "blue"], units: "px", seed: 3, effects: false });
+       press.boil.rate = 0;
        for (const d of press.drums) { d.offset = [0, 0]; d.rotation = 0; }
        press._masters = masters;
        Object.assign(press.view, { zoom: 1.37, x: 4, y: 2 });
@@ -52,4 +53,61 @@ test("artwork prints in the same place and tone with masters on the paper", asyn
   expect(r.ink).toBeGreaterThan(1000);
   expect(r.mean).toBeLessThanOrEqual(3);
   expect(r.max).toBeLessThanOrEqual(25);
+});
+
+test("panning inside the region draws nothing again and makes no new masters; the print still pans", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     const read = () => {
+       const gl = p.drawingContext;
+       const a = new Uint8Array(128 * 64 * 4);
+       gl.readPixels(0, 0, 128, 64, gl.RGBA, gl.UNSIGNED_BYTE, a);
+       return a;
+     };
+     const press = riso.createPress(p, { inks: ["black", "blue"], units: "px", seed: 3, effects: false });
+     press.boil.rate = 0;
+     for (const d of press.drums) { d.offset = [0, 0]; d.rotation = 0; }
+     press._masters = true;
+     const art = riso.artwork(press);
+     art.place(doc([
+       { type: "rect", x: 0, y: 0, w: 60, h: 40, inks: { 1: 0.5 } },
+       { type: "ellipse", x: 20, y: 6, w: 30, h: 30, inks: { 0: 1 } },
+       { type: "text", x: 2, y: 2, w: 60, h: 20, text: "Wg", size: 14, inks: { 0: 1 } },
+     ]));
+     const frame = (x) => {
+       press.view.x = x;
+       let drawn = false;
+       for (let i = 0; i < 6; i++) {
+         art.draw();
+         drawn ||= art.stats.drawn;
+       }
+       press.print();
+       return { drawn, renders: press.state.renders, px: read() };
+     };
+     const a = frame(0);
+     const b = frame(3);
+     // The print moved 3 px left: compare a's pixel at x + 3 with b's at x.
+     let off = 0;
+     for (let y = 0; y < 64; y++) for (let x = 0; x < 125; x++) {
+       let m = 0;
+       for (let c = 0; c < 3; c++) m = Math.max(m, Math.abs(a.px[(y * 128 + x + 3) * 4 + c] - b.px[(y * 128 + x) * 4 + c]));
+       if (m > 2) off++;
+     }
+     // Far away: a new region, drawn again.
+     const c = frame(400);
+     // A pinned placement sits where the screen is: a pan draws again.
+     art.place(doc([{ type: "rect", x: 90, y: 30, w: 20, h: 20, inks: { 0: 1 } }]), { pinned: true });
+     frame(400);
+     const d = frame(402);
+     return { drawnAfterPan: b.drawn, sameMasters: b.renders === a.renders, off, farDrawn: c.drawn, newMasters: c.renders > b.renders, pinnedDrawn: d.drawn };`,
+  );
+  expect(r.drawnAfterPan).toBe(false);
+  expect(r.sameMasters).toBe(true);
+  expect(r.off).toBe(0);
+  expect(r.farDrawn).toBe(true);
+  expect(r.newMasters).toBe(true);
+  expect(r.pinnedDrawn).toBe(true);
 });

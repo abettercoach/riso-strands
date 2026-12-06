@@ -966,6 +966,7 @@ export class Drum {
     u.cell = (this.press.display.ppi * pd) / this.screen.lpi;
     u.visible = this.visible ? 1 : 0;
     u.invert = this.invert ? 1 : 0;
+    u.version = this.version;
   }
 }
 
