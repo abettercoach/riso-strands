@@ -236,3 +236,27 @@ test("place() and set() parse the same way: parsed artwork as it is, else with t
   expect(r.placeParsed).toBe("");
   expect(r.setBad).toContain("riso.artwork");
 });
+
+test("moving to the same place or keeping the same order changes nothing: the draw is skipped", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     const a = art.place(doc([{ type: "rect", x: 0, y: 0, w: 10, h: 10, inks: { 0: 1 } }]), { x: 5, y: 5 });
+     const b = art.place(doc([{ type: "rect", x: 0, y: 0, w: 10, h: 10, inks: { 0: 1 } }]), { x: 30, y: 5 });
+     art.draw();
+     const v = art.version;
+     a.move({ x: 5, y: 5, scale: 1, rotate: 0 });
+     art.order([a, b]);
+     art.draw();
+     const skipped = !art.stats.drawn && art.version === v;
+     a.move({ x: 6 });
+     art.draw();
+     const moved = art.stats.drawn;
+     art.order([b, a]);
+     const reordered = art.version > v + 1;
+     return { skipped, moved, reordered };`,
+  );
+  expect(r).toEqual({ skipped: true, moved: true, reordered: true });
+});

@@ -4,6 +4,9 @@
 
 ### Artwork
 
+- `placed.move()` to where it already is, and `art.order()` with the same order, change nothing,
+  so the next `art.draw()` is skipped. An app calling them every frame used to rebuild everything
+  every frame, and its type never settled.
 - Fonts the page loads itself (a stylesheet, `FontFace` from a file) are noticed as they finish
   loading: type is measured and set again instead of keeping the fallback font. `art.fontsChanged()`
   does it by hand; `art.remove()` stops listening (#84).

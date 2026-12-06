@@ -63,10 +63,15 @@ export class Placed {
    * @param {PlaceOptions} options
    */
   move(options) {
+    let moved = false;
     for (const k of /** @type {const} */ (["x", "y", "scale", "rotate", "pinned", "frame"])) {
-      if (options[k] !== undefined) /** @type {any} */ (this)[k] = options[k];
+      if (options[k] !== undefined && /** @type {any} */ (this)[k] !== options[k]) {
+        /** @type {any} */ (this)[k] = options[k];
+        moved = true;
+      }
     }
-    this.art.changed();
+    // Moving to where it is changes nothing, so the next draw can be skipped.
+    if (moved) this.art.changed();
   }
 
   /**
@@ -208,7 +213,10 @@ export class Art {
    */
   order(list) {
     const rest = this.placed.filter((p) => !list.includes(p));
-    this.placed = [...list.filter((p) => this.placed.includes(p)), ...rest];
+    const next = [...list.filter((p) => this.placed.includes(p)), ...rest];
+    // The same order changes nothing, so the next draw can be skipped.
+    if (next.every((p, i) => p === this.placed[i])) return;
+    this.placed = next;
     this.changed();
   }
 
