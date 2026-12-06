@@ -1,6 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.2.0-beta.4 (2026-12-06)
+
+### Masters on the paper (preview, ADR-0014)
+
+Off by default; turn on with `press._masters = true` (a preview switch: it becomes the default,
+and the underscore goes, once it has held up in an app).
+
+- The print splits into a master pass per ink, made when the drawing or the screen changes, and a
+  print pass every frame that inks the masters (misregistration, ink film, paper, overprints).
+- The drums and masters hold a region of the paper around the view, twice as fine as the screen.
+  Solid type gets clean cut edges instead of being screened at its edge, and edges stop dancing as
+  the view zooms within a step or pans inside the region. Panning inside the region draws nothing
+  again (the artwork package skips its draw) and makes no new masters.
+- `display.screenAnchor: "paper" | "canvas"`: with the masters on, `"canvas"` screens tints with
+  dots fixed to the canvas while the artwork moves and scales; type and solid edges stay on the
+  paper. A screen-only look (amplitude screens; grain and solid stay on the paper).
+- With the masters on, drawing straight into `drum.framebuffer` uses the region's pixels:
+  `press.drumSpace(pinned)` gives the mapping. Swatches, `drum.draw()` and the artwork package
+  already use it.
 
 ### Artwork
 

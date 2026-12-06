@@ -5,7 +5,7 @@ risograph look on the GPU: measured ink color with print order and trapping, mis
 halftone screens, paper and ink texture, physical units, and riso parameters you can animate
 every frame.
 
-**Status: 0.2.0-beta.3.** Usable and measured (60 fps on an iPhone 15 in the examples), but
+**Status: 0.2.0-beta.4.** Usable and measured (60 fps on an iPhone 15 in the examples), but
 names can still change before 1.0. New in the beta: a pannable, zoomable view with drawing pinned
 to the screen, gradients, `press.color()`, and the artwork package (`packages/artwork`). Not yet:
 600 dpi export, image separation.
