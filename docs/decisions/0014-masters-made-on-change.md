@@ -1,6 +1,6 @@
 # ADR-0014: Masters made on change, printed every frame
 
-- **Status:** Accepted, 2026-12-06
+- **Status:** Superseded by ADR-0015 (set aside: too expensive), 2026-12-06
 - **Deciders:** Owner
 - **Amends:** ADR-0003 (the print pass), ADR-0013 (where masters exist; `masterDensity`).
 - **Spike:** `spikes/09-stencil/` (#108, PR #109)
