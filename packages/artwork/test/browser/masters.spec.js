@@ -112,7 +112,9 @@ test("panning inside the region draws nothing again and makes no new masters; th
   expect(r.pinnedDrawn).toBe(true);
 });
 
-test("moving one card draws only where it was and is; the print matches drawing everything", async ({ page }) => {
+test("moving one card draws only where it was and is; the print matches drawing everything", async ({
+  page,
+}) => {
   const r = await sketch(
     page,
     `const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
