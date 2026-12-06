@@ -37,8 +37,23 @@ RGBA8, one texture per ink, for the view plus a margin.
 | iPhone 15, `full` (3×) | 1179 × 2556 | 6.8 MP | 27 MB | 108 MB |
 | Laptop 1200 × 657 CSS, 2× | 2400 × 1314 | 7.1 MP | 28 MB | 114 MB |
 
-Finer than the screen multiplies these by the square of the factor. Open: what iPhone Safari
-allows before it drops the WebGL context.
+Finer than the screen multiplies these by the square of the factor.
+
+**Measured on the owner's iPhone** (iOS 18.7, Safari, 393 × 695 CSS at 3×; `memory.html`, masters
+drawn into and kept in use every frame, 2026-12-06):
+
+| Inks | Margin | Fineness | Density | Per ink | Total | Frame rate | Context |
+|---|---|---|---|---|---|---|---|
+| 4 | 25% each side | 1× | 2 | 9.8 MB | 39 MB | 61 fps | ok |
+| 4 | 25% each side | 2× | 2 | 39 MB | 158 MB | 60 fps | ok |
+| 4 | 25% each side | 2× | 3 (device) | 89 MB | 354 MB | 59 fps | ok |
+
+- **The limit:** 24 masters at 2× and density 2 (945 MB) held with the context intact; the page
+  stops there, so the real limit is higher. Memory isn't what limits step 2 on this phone.
+- **The master pass**, at screen resolution with every drum redrawn every frame: 34 fps both ways
+  (14.5 ms CPU single pass, 15.3 ms split). The split costs about nothing; drawing the drums is
+  what takes the time.
+- Not measured: an older phone, or Safari under memory pressure from other tabs.
 
 ## 3. The look
 

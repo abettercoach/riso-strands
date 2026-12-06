@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Masters on a phone</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #f3efe4; font: 14px/1.4 -apple-system, system-ui, sans-serif; color: #222; }
+  #ui { position: fixed; left: 0; right: 0; bottom: 0; background: #fffbf2ee; border-top: 1px solid #ccc; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); max-height: 60vh; overflow: auto; }
+  label { margin-right: 10px; white-space: nowrap; }
+  button { font: inherit; padding: 8px 12px; margin: 6px 6px 0 0; border-radius: 8px; border: 1px solid #999; background: #fff; }
+  pre { white-space: pre-wrap; margin: 8px 0 0; font: 12px/1.35 ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <strong>Masters on a phone</strong> · ADR-0014 step 2 memory check<br>
+  <label>inks <select id="inks"><option>1</option><option>2</option><option>3</option><option selected>4</option><option>6</option></select></label>
+  <label>margin <select id="margin"><option value="1">none (view)</option><option value="1.5" selected>25% each side</option><option value="2">50% each side</option></select></label>
+  <label>fineness <select id="fine"><option value="1">1× screen</option><option value="1.5">1.5×</option><option value="2" selected>2×</option></select></label>
+  <label>density <select id="dens"><option value="2" selected>2 (normal)</option><option value="device">device (full)</option></select></label><br>
+  <button id="alloc">Allocate masters</button>
+  <button id="stress">Find the limit</button>
+  <button id="pass">Time the master pass</button>
+  <button id="free">Free</button>
+  <pre id="out"></pre>
+</div>
+<script src="../../node_modules/p5/lib/p5.min.js"></script>
+<script src="../../packages/riso-strands/dist/riso-strands.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const out = $("out");
+const log = (s) => { out.textContent = s + "\n" + out.textContent; };
+const dpr = window.devicePixelRatio || 1;
+log(`${navigator.userAgent}\nscreen ${innerWidth}×${innerHeight} CSS, devicePixelRatio ${dpr}`);
+
+new p5((p) => {
+  let fbs = [], show = null, press = null, timing = null;
+  const gl = () => p.drawingContext;
+  const lost = () => gl().isContextLost();
+  const settings = () => {
+    const d = $("dens").value === "device" ? dpr : Math.min(2, dpr);
+    return { inks: Number($("inks").value), m: Number($("margin").value), fine: Number($("fine").value), d };
+  };
+  const mb = (w, h, d) => (w * d * h * d * 4) / 1e6;
+  // Each master: the view plus a margin, at the density times the fineness.
+  const allocate = (s) => {
+    const w = Math.ceil(p.width * s.m), h = Math.ceil(p.height * s.m), d = s.d * s.fine;
+    const t0 = performance.now();
+    const made = [];
+    for (let i = 0; i < s.inks; i++) {
+      const fb = p.createFramebuffer({ width: w, height: h, density: d, antialias: false, depth: false });
+      fb.draw(() => { p.background(0); p.fill(255); p.noStroke(); for (let k = 0; k < 40; k++) p.rect(p.random(-w / 2, w / 2), p.random(-h / 2, h / 2), 40, 20); });
+      made.push(fb);
+    }
+    gl().finish();
+    return { made, ms: performance.now() - t0, w, h, d, perInk: mb(w, h, d) };
+  };
+  const fps = (ms) => new Promise((res) => { let n = 0; const t0 = performance.now(); const tick = () => { n++; if (performance.now() - t0 < ms) requestAnimationFrame(tick); else res((n * 1000) / (performance.now() - t0)); }; requestAnimationFrame(tick); });
+  const free = () => { for (const f of fbs) f.remove(); fbs = []; show = null; };
+
+  p.setup = () => {
+    p.createCanvas(innerWidth, innerHeight, p.WEBGL);
+    p.pixelDensity(Math.min(2, dpr));
+    $("alloc").onclick = async () => {
+      free();
+      const s = settings();
+      try {
+        const r = allocate(s);
+        fbs = r.made;
+        show = true;
+        const f = await fps(2000);
+        log(`ALLOCATE ${s.inks} inks, margin ×${s.m}, fineness ${s.fine}, density ${s.d}: each ${r.w}×${r.h} @${r.d} = ${r.perInk.toFixed(1)} MB, total ${(r.perInk * s.inks).toFixed(0)} MB; made in ${r.ms.toFixed(0)} ms; ${f.toFixed(0)} fps while in use; context ${lost() ? "LOST" : "ok"}`);
+      } catch (e) { log(`ALLOCATE failed: ${e}; context ${lost() ? "LOST" : "ok"}`); }
+    };
+    $("stress").onclick = async () => {
+      free();
+      const s = settings();
+      let total = 0;
+      for (let k = 1; k <= 24; k++) {
+        try {
+          const r = allocate({ ...s, inks: 1 });
+          fbs.push(...r.made);
+          total += r.perInk;
+          show = true;
+          await fps(300);
+          if (lost()) { log(`LIMIT: context lost after ${k} masters (${total.toFixed(0)} MB)`); return; }
+        } catch (e) { log(`LIMIT: allocation failed at ${k} masters (${total.toFixed(0)} MB): ${e}`); return; }
+      }
+      log(`LIMIT: 24 masters held (${total.toFixed(0)} MB), context ok; stopped there`);
+    };
+    $("pass").onclick = async () => {
+      free();
+      const s = settings();
+      press?.remove();
+      press = riso.createPress(p, { inks: ["black", "blue", "fluorescentPink", "yellow", "green", "orange"].slice(0, s.inks), units: "px", seed: 3, display: { pixelDensity: s.d } });
+      const result = {};
+      for (const split of [false, true]) {
+        press._masters = split;
+        timing = { n: 0, ms: 0 };
+        // Draw into every drum every frame, so each frame makes new masters (or prints anew).
+        timing.on = true;
+        const f = await fps(3000);
+        timing.on = false;
+        result[split ? "split" : "single"] = { fps: f, cpu: timing.ms / Math.max(1, timing.n) };
+      }
+      log(`MASTER PASS at screen resolution, ${s.inks} inks, density ${s.d}, redrawn every frame: single pass ${result.single.fps.toFixed(0)} fps (${result.single.cpu.toFixed(1)} ms CPU), split ${result.split.fps.toFixed(0)} fps (${result.split.cpu.toFixed(1)} ms CPU); context ${lost() ? "LOST" : "ok"}`);
+      press.remove(); press = null;
+    };
+    $("free").onclick = () => { free(); log("freed"); };
+  };
+  p.draw = () => {
+    if (timing?.on && press) {
+      const t0 = performance.now();
+      press.clear();
+      press.drums.forEach((d, i) => d.draw(() => { p.fill(255); p.circle(80 + i * 30 + (p.frameCount % 40), 120, 90); p.fill(128); p.rect(20, 220 + i * 10, 260, 80); }));
+      press.print();
+      timing.ms += performance.now() - t0; timing.n++;
+      return;
+    }
+    p.background(243, 239, 228);
+    if (!show) return;
+    // Keep every master in use: draw each, small, every frame.
+    p.imageMode(p.CORNER);
+    fbs.forEach((fb, i) => p.image(fb, -p.width / 2 + (i % 6) * 50, -p.height / 2 + Math.floor(i / 6) * 50, 46, 46));
+  };
+});
+</script>
+</body>
+</html>
