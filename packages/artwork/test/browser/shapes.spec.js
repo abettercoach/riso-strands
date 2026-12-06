@@ -117,6 +117,22 @@ test("knockout, paper, overlap and holdback", async ({ page }) => {
   expect(r.heldIn).toEqual([255, 128]);
 });
 
+test("a knockout fades with the object's gradient", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP('["black", "blue"]')}
+     art.place(doc([
+       { type: "rect", x: 0, y: 0, w: 128, h: 64, inks: { 0: 1 } },
+       { type: "rect", x: 0, y: 0, w: 128, h: 64, inks: { 1: { from: 1, to: 0 } }, knockout: true },
+     ]));
+     art.draw();
+     return { full: drumAt(0, 2, 32), half: drumAt(0, 64, 32), none: drumAt(0, 125, 32) };`,
+  );
+  expect(r.full).toBeLessThanOrEqual(8);
+  expect(Math.abs(r.half - 128)).toBeLessThanOrEqual(8);
+  expect(r.none).toBeGreaterThanOrEqual(247);
+});
+
 test("gradients change the amount across the shape's box", async ({ page }) => {
   const r = await sketch(
     page,

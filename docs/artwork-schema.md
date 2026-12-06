@@ -72,7 +72,7 @@ Every object has `type`. Positions are from the parent's top-left (the frame's o
 | `swatch` | none | a swatch id | `sw` |
 | `inks` | none | amounts on this object, instead of a swatch | `ink` |
 | `mode` | `"cover"` | `cover`, `add` or `invert` (press swatch modes) | `mode` (`normal` → `cover`) |
-| `knockout` | false | clear the drums this object doesn't ink, under it | `ko` |
+| `knockout` | false | clear the drums this object doesn't ink, under it; with a gradient, the clearing fades with it | `ko` |
 | `overlap` | 0 | where the object takes ink away, the hole shrinks by this much so inks overlap; negative grows it into a paper gap ("trap", "choke") | `trap` (mm) |
 | `holdback` | none | rich black: inks other than the darkest are held back this far from the edge | `hold` (mm; the prototype applied 0.6 mm by default on a rich black) |
 | `pattern` | none | a cut pattern instead of a solid fill (below) | `fill.style` |
