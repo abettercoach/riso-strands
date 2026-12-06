@@ -177,6 +177,25 @@ test("zooming through sizes that fill the atlas doesn't leave type set softer", 
   expect(r.bars).toBe(0);
 });
 
+test("after the atlas starts over, all type on screen is set at once: no frame of bars", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     const art = riso.artwork(press, { atlasSize: 192 });
+     // More words than a frame's budget, all on screen at every zoom here; the zoom steps fill the atlas.
+     art.place(doc(Array.from({ length: 30 }, (_, i) => ({ type: "text", x: (i % 6) * 21, y: Math.floor(i / 6) * 12, w: 21, h: 12, text: "Wg" + i, size: 10, inks: { 0: 1 } }))));
+     for (let i = 0; i < 10 && (i === 0 || art.stats.pending); i++) art.draw();
+     let bars = 0;
+     for (const z of [0.9, 0.75, 0.6, 0.75, 0.9, 1, 0.9, 0.75, 0.6]) {
+       press.view.zoom = z;
+       for (let k = 0; k < 2; k++) { art.draw(); bars = Math.max(bars, art.type.bars); }
+     }
+     return { bars };`,
+  );
+  expect(r.bars).toBe(0);
+});
+
 test("zooming, type not set yet shows its last piece stretched, not bars", async ({ page }) => {
   const r = await sketch(
     page,
