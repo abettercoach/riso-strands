@@ -249,25 +249,18 @@ export class Art {
     const p = this.p;
     const v = press.view;
     const darkest = this.darkest();
-    // With masters on the paper (ADR-0014) the drums hold a region of the paper: drawing it again
-    // is needed when the region changes, or (pinned drawing sits where the screen is) the view.
-    const region = press._masters ? (press.drumSpace(false, true), press._region) : null;
-    const where =
-      region && !this.placed.some((/** @type {any} */ pl) => pl.pinned)
-        ? [region.at, region.scale, region.w, region.h]
-        : [v.x, v.y, v.zoom, region && [region.at, region.scale]];
-    const keyNow = () =>
-      JSON.stringify([
-        this.version,
-        this.type.version,
-        where,
-        p.width,
-        p.height,
-        press.drumDensity(),
-        darkest,
-        press.drums.map((/** @type {any} */ d) => d.version),
-      ]);
-    const key = keyNow();
+    const key = JSON.stringify([
+      this.version,
+      this.type.version,
+      v.x,
+      v.y,
+      v.zoom,
+      p.width,
+      p.height,
+      press.drumDensity(),
+      darkest,
+      press.drums.map((/** @type {any} */ d) => d.version),
+    ]);
     if (key === this.lastKey) {
       this.stats.drawn = false;
       return;
@@ -275,7 +268,16 @@ export class Art {
     const k = press.pxPerUnit() / press.density();
     // What the type shows: the artwork and the view (not the drums, which this draw changes).
     this.type.frame(
-      JSON.stringify([this.version, this.type.version, where, p.width, p.height, press.drumDensity()]),
+      JSON.stringify([
+        this.version,
+        this.type.version,
+        v.x,
+        v.y,
+        v.zoom,
+        p.width,
+        p.height,
+        press.drumDensity(),
+      ]),
     );
     const scene = buildScene(this.placed, {
       W: p.width,
@@ -288,22 +290,6 @@ export class Art {
       drumOf: (/** @type {string} */ name) =>
         press.drums.find((/** @type {any} */ d) => d.inkName === name)?.index ?? -1,
       drumDensity: press.drumDensity(),
-      // Drum pixels per drawing unit, for setting type sharp enough for the drums.
-      // The region in drawing px: sheet pixels at zoom 1, from the canvas's center.
-      area: region
-        ? [
-            region.at[0] - p.width / 2,
-            region.at[1] - p.height / 2,
-            region.at[0] - p.width / 2 + region.w / region.scale,
-            region.at[1] - p.height / 2 + region.h / region.scale,
-          ]
-        : undefined,
-      devicePx: region
-        ? (/** @type {boolean} */ pinned) => {
-            const sp = press.drumSpace(pinned);
-            return sp.Z * sp.d;
-          }
-        : undefined,
       text: (o, t, emit, env) => this.type.emitText(o, t, emit, env),
     });
     const r = this.renderer.draw(scene, { darkest, atlas: this.type.atlas });
@@ -311,7 +297,20 @@ export class Art {
     this.settled = !pending;
     this.stats = { ...r, drawn: true, pending };
     // Type still waiting for the atlas: draw again next frame.
-    this.lastKey = pending ? "" : keyNow();
+    this.lastKey = pending
+      ? ""
+      : JSON.stringify([
+          this.version,
+          this.type.version,
+          v.x,
+          v.y,
+          v.zoom,
+          p.width,
+          p.height,
+          press.drumDensity(),
+          darkest,
+          press.drums.map((/** @type {any} */ d) => d.version),
+        ]);
     if (!pending && this.waiting.length) {
       this.type.fontsReady.then(() => {
         for (const w of this.waiting.splice(0)) w();

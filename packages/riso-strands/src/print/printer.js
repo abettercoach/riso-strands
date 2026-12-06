@@ -17,7 +17,6 @@ import { bakeSources, printSource } from "./source.js";
  * @property {number} cell Screen cell size.
  * @property {number} visible 1 or 0.
  * @property {number} invert 1 or 0.
- * @property {number} [version] Bumped whenever what's drawn in the drum changes.
  * @property {number[]} [misregister] Set by the printer: [cos − 1, sin] of the rotation, and the
  *   offset.
  * @property {number[]} [phase] Set by the printer: where the screen's cells fall at the canvas corner.
@@ -37,8 +36,6 @@ import { bakeSources, printSource } from "./source.js";
  *   screen (ADR-0013). Default "fade".
  * @property {number} [pxPerMm] Canvas pixels per millimeter of paper at this zoom: how big the
  *   paper looks, which sets how much of the edges' wander shows.
- * @property {number} [screenZoom] When drawing somewhere other than the screen (a master on the
- *   paper, ADR-0014): the screen's zoom, which decides what's too small to show.
  */
 
 /**
@@ -62,15 +59,6 @@ import { bakeSources, printSource } from "./source.js";
  *   the share of pinholes that move each pull.
  * @property {number[]} [bakeShift] Where the baked fields sit in noise space (from the seed).
  * @property {any[]} [bake] The baked fields (set by the printer).
- * @property {any[]} [masters] Each drum's master, when the print is split (set by the printer).
- * @property {{at: number[], scale: number, step: number, w: number, h: number}} [region] The region
- *   of the paper the drums hold when the print is split (ADR-0014): its top-left in sheet pixels,
- *   drum pixels per sheet pixel, the zoom step it was made for, and its size in drum pixels.
- * @property {number[]} [masterAt] Set by the printer: local print pixels to master pixels,
- *   [scale, x, y].
- * @property {number[]} [masterSize] Set by the printer: the masters' size in pixels.
- * @property {number} [regionDensity] Device pixels per sheet pixel of the region's `at`.
- * @property {number} [renders] Set by the printer: how many times the masters were made.
  * @property {any} [at] Set by the printer: the view folded into texture offsets.
  * @property {any} [atPin] Set by the printer: the same for pinned drawing (the canvas at zoom 1).
  * @property {any} [bakeAt] Set by the printer: where the baked fields sit.
@@ -122,70 +110,27 @@ export function screenPhase(screen, angle, cell, at) {
  * @param {number[]} size The target's size in device pixels.
  */
 export function place(state, config, size) {
-  const view = state.view ?? { at: [0, 0], zoom: 1 };
-  // Pinned drawing is at zoom 1: nothing is too small, and the paper is its size at zoom 1.
-  const pinView = {
-    at: [0, 0],
-    zoom: 1,
-    zoomedOut: view.zoomedOut,
-    pxPerMm: (view.pxPerMm ?? PX_PER_MM) / view.zoom,
-  };
-  placeIn(state, config, size, view, pinView, true, size);
-}
-
-/**
- * The masters' uniforms (ADR-0014): the region of the paper the drums hold, drawn at its own
- * scale, with no misregistration (the print applies it). What's too small still follows the screen.
- * @param {PrintState} state
- * @param {import("./source.js").PrintConfig} config
- * @param {number[]} printSize The print's size in device pixels.
- */
-export function placeMasters(state, config, printSize) {
-  const view = state.view ?? { at: [0, 0], zoom: 1 };
-  const r = /** @type {NonNullable<PrintState["region"]>} */ (state.region);
-  const pd = state.regionDensity ?? 1;
-  const at = [r.at[0] * pd, r.at[1] * pd];
-  const zr = r.scale / pd;
-  // The wander shown follows the zoom step, so the master stays the same within a step.
-  const pxPerMm = ((view.pxPerMm ?? PX_PER_MM * view.zoom) / view.zoom) * r.step;
-  const sheetView = { at, zoom: zr, screenZoom: view.zoom, zoomedOut: view.zoomedOut, pxPerMm };
-  // Pinned drawing sits where it is on the screen: canvas pixels (R − V)·zoom + m·zoom / zr.
-  const pinView = {
-    at: [(at[0] - view.at[0]) * view.zoom, (at[1] - view.at[1]) * view.zoom],
-    zoom: zr / view.zoom,
-    screenZoom: 1,
-    zoomedOut: view.zoomedOut,
-    pxPerMm: (view.pxPerMm ?? PX_PER_MM) / view.zoom,
-  };
-  placeIn(state, config, [r.w, r.h], sheetView, pinView, false, printSize);
-}
-
-/**
- * @param {PrintState} state
- * @param {import("./source.js").PrintConfig} config
- * @param {number[]} size The target's size in device pixels.
- * @param {View} view The sheet through the target.
- * @param {View} pinView The canvas through the target.
- * @param {boolean} misregister Apply each drum's misregistration (else none).
- * @param {number[]} pinSheet The canvas's size in device pixels.
- */
-function placeIn(state, config, size, view, pinView, misregister, pinSheet) {
   for (const d of state.drums) {
     // cos − 1 without cancellation, for small rotations.
-    d.misregister = misregister
-      ? [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]]
-      : [0, 0, 0, 0];
+    d.misregister = [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]];
   }
-  const sheet = anchor(state, config, size, view, state.sheet ?? size);
+  const sheet = anchor(state, config, size, state.view ?? { at: [0, 0], zoom: 1 }, state.sheet ?? size);
   state.at = sheet.at;
   state.drums.forEach((d, i) => {
     d.cellShown = sheet.cells[i];
     d.phase = sheet.phases[i];
     d.screenShown = sheet.screens[i];
   });
-  // The canvas's screen: for pinned drawing, and for tint dots fixed to the canvas (ADR-0014).
-  if (!config.pinned && config.screenAnchor !== "canvas") return;
-  const pin = anchor(state, config, size, pinView, pinSheet);
+  if (!config.pinned) return;
+  // Pinned drawing is at zoom 1: nothing is too small, and the paper is its size at zoom 1.
+  const zoom = state.view?.zoom ?? 1;
+  const pinView = {
+    at: [0, 0],
+    zoom: 1,
+    zoomedOut: state.view?.zoomedOut,
+    pxPerMm: (state.view?.pxPerMm ?? PX_PER_MM) / zoom,
+  };
+  const pin = anchor(state, config, size, pinView, size);
   state.atPin = pin.at;
   state.drums.forEach((d, i) => {
     d.cellPin = pin.cells[i];
@@ -205,8 +150,6 @@ function placeIn(state, config, size, view, pinView, misregister, pinSheet) {
  */
 function anchor(state, config, size, view, sheet) {
   const z = view.zoom;
-  // What's too small to show is the screen's call, wherever this is drawn.
-  const zs = view.screenZoom ?? z;
   const V = view.at;
   const C = [sheet[0] / 2, sheet[1] / 2];
   const tuS = state.tu ?? 1;
@@ -224,19 +167,19 @@ function anchor(state, config, size, view, sheet) {
     let cell = d.cell;
     // Too small for the screen: "coarsen" doubles the ruling (each step's cells nest in the
     // next); "fade" keeps it and fades the screen into its tone, as a print seen from afar.
-    if (mode === "coarsen" && cell * zs < MIN_CELL) cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * zs)));
+    if (mode === "coarsen" && cell * z < MIN_CELL) cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * z)));
     screens.push(
       mode === "fade" && config.screens[i] !== "grain"
-        ? smooth(MIN_CELL * 0.55, MIN_CELL * 1.1, cell * zs)
+        ? smooth(MIN_CELL * 0.55, MIN_CELL * 1.1, cell * z)
         : 1,
     );
     cells.push(cell * z);
     phases.push(screenPhase(config.screens[i], d.angle, cell, V));
   });
-  const fade = exact ? 1 : smooth(0.2, 0.6, tuS * zs);
+  const fade = exact ? 1 : smooth(0.2, 0.6, tuD);
   const fxIn = state.fx ?? {};
   // The edges' wander on the paper, scaled by how much of it this view shows.
-  const wobble = (fxIn.edges ?? 0) * WOBBLE_FULL * (exact ? 1 : wobbleShown(view.pxPerMm ?? PX_PER_MM * zs));
+  const wobble = (fxIn.edges ?? 0) * WOBBLE_FULL * (exact ? 1 : wobbleShown(view.pxPerMm ?? PX_PER_MM * z));
   const fx = state.fx ?? {};
   const f = state.fields ?? {};
   const N = NOISE_TILE;
@@ -283,27 +226,6 @@ function anchor(state, config, size, view, sheet) {
   };
 }
 
-/**
- * What a master pass reads of an anchor's uniforms (ADR-0014): where it sits, the screen's grain
- * offsets, and the cut edge's effects (ragged edges and wobble, and mottle's reach for its solid
- * mask). The ink film's and the paper's fields boil every pull and belong to the print.
- * @param {any} at
- * @param {import("./source.js").PrintConfig} config
- */
-function masterInputs(at, config) {
-  if (!at) return null;
-  const fx = new Set(config.effects ?? []);
-  return [
-    at.zoom,
-    at.sheetQ,
-    at.sheetH,
-    at.tu,
-    at.grain,
-    fx.has("edges") ? [at.fx.edges, at.fx.wobble, at.edges, at.wobble] : null,
-    fx.has("mottle") ? at.reach : null,
-  ];
-}
-
 /** Canvas pixels per millimeter of paper at zoom 1 and the web's 96 per inch. */
 const PX_PER_MM = 96 / 25.4;
 /** The edges' wander at full strength, as a share of the shader's amplitude (about 0.065 mm). */
@@ -329,22 +251,12 @@ function smooth(a, b, x) {
 
 /**
  * @param {any} p The p5 instance (WEBGL canvas).
- * @param {import("./source.js").PrintConfig & {masters?: boolean}} config `masters`: make each
- *   drum's master in its own pass, then ink them (ADR-0014); else one pass.
+ * @param {import("./source.js").PrintConfig} config
  * @param {PrintState} state Read live by the shader's uniforms.
  */
 export function createPrinter(p, config, state) {
-  const split = !!config.masters;
-  const source = printSource({ ...config, part: split ? "print" : "all" });
+  const source = printSource(config);
   const shader = p.buildFilterShader(source, { p, state });
-  const masterShaders = split
-    ? Array.from({ length: config.drums }, (_, i) =>
-        p.buildFilterShader(printSource({ ...config, part: i }), { p, state }),
-      )
-    : [];
-  const masters = masterShaders.map(() =>
-    p.createFramebuffer({ width: 1, height: 1, density: 1, antialias: false, depth: false }),
-  );
   const bakeShaders = bakeSources(config).map((src) => p.buildFilterShader(src, { p, state }));
   // Still fields are baked in sheet space, at a power-of-two scale at or below the zoom, over the
   // view plus a margin; panning within the margin or zooming within a step reads the same bake.
@@ -353,8 +265,6 @@ export function createPrinter(p, config, state) {
   );
   /** @type {{key: string, zb: number, from: number[], w: number, h: number} | null} */
   let baked = null;
-  /** What the masters were last made from: made again only when it changes (ADR-0014). */
-  let mastersKey = "";
 
   /**
    * Draws the print into a framebuffer at its density, or onto the canvas.
@@ -364,77 +274,19 @@ export function createPrinter(p, config, state) {
     if (state.noise) repeat(p, state.noise);
     const pd = target ? target.density : p.pixelDensity();
     const size = [(target ? target.width : p.width) * pd, (target ? target.height : p.height) * pd];
-    if (split) {
-      // The masters (ADR-0014): the region of the paper the drums hold, at its own scale.
-      const r = /** @type {NonNullable<PrintState["region"]>} */ (state.region);
-      placeMasters(state, config, size);
-      const regionView = {
-        at: [r.at[0] * (state.regionDensity ?? 1), r.at[1] * (state.regionDensity ?? 1)],
-        zoom: r.scale / (state.regionDensity ?? 1),
-      };
-      // Everything a master is made from: the region, the drawing, the screen as placed there,
-      // and the cut edge's effects and fields (pinned drawing's place follows the view, so it's in
-      // atPin). Not the ink film's or the paper's fields, which boil every pull in the print.
-      const key = JSON.stringify([
-        r,
-        masterInputs(state.at, config),
-        config.pinned ? masterInputs(state.atPin, config) : null,
-        state.drums.map((d) => [
-          d.version,
-          d.framebuffer.width,
-          d.cellShown,
-          d.phase,
-          d.screenShown,
-          d.cellPin,
-          d.phasePin,
-          d.screenPin,
-          d.visible,
-          d.invert,
-        ]),
-        state.spread,
-        state.bakeShift,
-      ]);
-      if (key !== mastersKey) {
-        mastersKey = key;
-        if (bakes.length > 0) bake([r.w, r.h], regionView);
-        masters.forEach((m, i) => {
-          if (m.width !== r.w || m.height !== r.h || m.density !== 1) {
-            m.resize(r.w, r.h);
-            m.pixelDensity(1);
-          }
-          drawFilter(p, masterShaders[i], m, state.drums[0].framebuffer);
-        });
-        state.renders = (state.renders ?? 0) + 1;
-      }
-      state.masters = masters;
-      // Local print pixels to master pixels: (V + px / zoom − R) · zr.
-      const view = state.view ?? { at: [0, 0], zoom: 1 };
-      state.masterAt = [
-        regionView.zoom / view.zoom,
-        (view.at[0] - regionView.at[0]) * regionView.zoom,
-        (view.at[1] - regionView.at[1]) * regionView.zoom,
-      ];
-      state.masterSize = [r.w, r.h];
-    }
     place(state, config, size);
-    if (bakes.length > 0) bake(size, state.view ?? { at: [0, 0], zoom: 1 });
+    if (bakes.length > 0) bake(size);
     // A filter shader expects tex0; ours reads only the drums.
     drawFilter(p, shader, target, state.drums[0].framebuffer);
   }
 
-  /**
-   * Bakes the still fields again when what's drawn leaves the baked area or the view crosses a
-   * zoom step, and points `state.bakeAt` at the baked area from `drawn`'s pixels. The bake's scale
-   * follows the screen's zoom, so the print and the masters (ADR-0014) share one bake.
-   * @param {number[]} size What's drawn, in its pixels.
-   * @param {{at: number[], zoom: number}} drawn Where it sits on the sheet.
-   */
-  function bake(size, drawn) {
-    const screen = state.view ?? { at: [0, 0], zoom: 1 };
-    const z = drawn.zoom;
-    const V = drawn.at;
+  /** Bakes the still fields again when the view leaves the baked area or crosses a zoom step. */
+  function bake(/** @type {number[]} */ size) {
+    const view = state.view ?? { at: [0, 0], zoom: 1 };
+    const z = view.zoom;
+    const V = view.at;
     const tuS = state.tu ?? 1;
-    const zb = 2 ** Math.floor(Math.log2(screen.zoom) + 1e-9);
+    const zb = 2 ** Math.floor(Math.log2(z) + 1e-9);
     const span = [size[0] / z, size[1] / z];
     const key = JSON.stringify([zb, tuS, state.bakeShift]);
     const inside =
@@ -471,10 +323,9 @@ export function createPrinter(p, config, state) {
     };
   }
 
-  /** Frees the bake and master framebuffers. */
+  /** Frees the bake framebuffers. */
   function remove() {
     for (const b of bakes) b.remove();
-    for (const m of masters) m.remove();
   }
 
   return { shader, source, draw, remove };
