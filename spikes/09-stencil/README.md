@@ -96,3 +96,57 @@ kept, in steps: the split at screen resolution with identical output, then the s
 paper, then the option. Measure memory on the iPhone before the second step. Decision: the stencil ADR.
 
 Not measured yet: memory and rebuild time on the iPhone; overprints of several inks in D.
+
+## Outcome: built, tried in an app, set aside (ADR-0015)
+
+Built behind `press._masters` (off by default; PRs #112, #114–#116, #118–#120; released as a preview
+in 0.2.0-beta.4) and tried in an app with board cards on the paper. **Verdict (owner, 2026-12-06):
+too expensive, not worth it.** The look was right ("gorgeous text"); the app felt "heavy as heck".
+
+### The cost, measured on the owner's laptop
+1504 × 809 at 2×, 5 inks, Chrome; a measuring overlay through a proxy (frame times, redraws and
+their causes, masters made, atlas use, per fineness and margin setting).
+
+| | Frames that redraw |
+|---|---|
+| beta.4 (fineness 2, margin 1.5) | 43–50 ms; 79 ms when setting type |
+| after keying masters to their real inputs, capping the region, redrawing only what changed | 15 ms while dragging; still 40–70 ms for any full redraw |
+| fineness 1, margin 1 | 10–16 ms |
+
+- **The region is the cost.** Up to 14× the screen's pixels per ink (margin 1.5 × fineness 2 × the
+  zoom step's rounding), for every ink; drawing the drums and making the masters both scale with it.
+- **Full redraws stay frequent in an interactive app:** pinned UI changing (tooltips) redraws
+  everything, since pinned drawing shares the drums; so does every zoom step and every pan past the
+  region's edge. Redrawing only what changed helps dragging only.
+- **Type set twice as fine overloads the atlas:** 4× the area per piece, over a region 2.25× the
+  screen. Atlas start-overs, gray bars and type softened to a quarter of its sharpness; zoomed in,
+  frames that set type took 69 ms.
+- **Margin 1 isn't cheaper:** the region changes on most pans (re-cropping all type, resizing every
+  framebuffer).
+
+### Things learned on the way (true beyond this spike)
+- **p5 caps a framebuffer** at the GPU's largest texture over the canvas's pixel density (8192 px on
+  a 16384 GPU at 2×), silently: larger drums misalign, and the print comes out blank.
+- **`gl.finish()` doesn't wait for the GPU in Chrome;** reading back one pixel does. Use that to time
+  GPU work.
+- **Uploading the whole 2048² type atlas costs 0.2–0.4 ms** on the laptop: not a cost worth chasing.
+- **The `riso` global is a read-only module namespace:** assigning `riso.createPress` fails
+  silently. Wrap by replacing the global (`riso = { ...riso, ... }`).
+- **The app's tiny boil** (`press.boil = { edges: 1e-6, tooth: 1e-6, paperTexture: 1e-6 }`, a
+  prototype-era trick to read fields in board coordinates) makes those effects "boil". With masters
+  that remade every master every pull; without them it still moves the edge and paper fields from
+  the bake to the noise texture, about 3× the print shader's time (ADR-0003). Texture has been
+  anchored to the sheet since ADR-0009, so the app can drop it.
+- **On an iPhone 15, memory was not the limit:** 24 masters (945 MB) held.
+
+### The look the owner wants for the app (an app concern; for reference)
+- The cut on the card: type and solid edges clean, not screened at their edge.
+- Screen dots fixed on the screen while panning and dragging, their size following the zoom.
+- The ink's texture (pinholes, mottle, streaks, drift) fixed on the screen at a fixed size: the
+  pinned look.
+- The paper's grain with the paper. The ragged edge: undecided.
+
+### Next
+Sharper type inside the single print pass: the riso's own line/photo idea (a riso's "Duo" original
+type), cutting solids and their edges at a threshold and screening only real tints. The first
+version of that rule is in `../08-type-look/prints.html` ("new").
