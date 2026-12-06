@@ -40,6 +40,7 @@ const INCHES = { px: 1 / 96, mm: 1 / 25.4, in: 1 };
  * @property {number} start First instance.
  * @property {number} count
  * @property {[number, number, number, number]} box On the canvas, CSS px: x0, y0, x1, y1.
+ * @property {number} pl Which placement (its index in the list) it belongs to.
  */
 
 /**
@@ -151,6 +152,9 @@ export function buildScene(placements, ctx) {
     n++;
   }
 
+  /** Which placement the items being emitted belong to. */
+  let plIndex = -1;
+
   /**
    * @param {Ink} ink
    * @param {number[]} b Drawing-coordinate box x0, y0, x1, y1 (unrotated is fine: it's padded).
@@ -174,7 +178,7 @@ export function buildScene(placements, ctx) {
     const [x0, y0] = toCanvas(cx - rx, cy - ry);
     const [x1, y1] = toCanvas(cx + rx, cy + ry);
     const key = `${ink.amounts.join()}|${ink.mode}|${ink.knockout ? 1 : 0}|${ink.overlap}|${ink.holdback}|${ink.pinned ? 1 : 0}`;
-    items.push({ ink: { ...ink, pinned }, key, start, count: n - start, box: [x0, y0, x1, y1] });
+    items.push({ ink: { ...ink, pinned }, key, start, count: n - start, box: [x0, y0, x1, y1], pl: plIndex });
   }
 
   /** @type {Emit} */
@@ -239,6 +243,7 @@ export function buildScene(placements, ctx) {
   }
 
   for (const pl of placements) {
+    plIndex++;
     const art = pl.artwork;
     pinned = pl.pinned;
     const { W, H, k, view } = ctx;

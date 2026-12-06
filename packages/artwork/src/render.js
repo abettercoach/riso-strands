@@ -140,9 +140,10 @@ export function createRenderer(p, press) {
   }
 
   /**
-   * Draws the scene into every drum (clearing them first).
+   * Draws the scene into every drum (clearing them first), or only within a rectangle of them.
    * @param {{data: Float32Array, count: number, items: import("./scene.js").Item[], masks: Float32Array}} scene
-   * @param {{darkest: number, atlas?: any}} opts
+   * @param {{darkest: number, atlas?: any, within?: number[] | null}} opts `within`: the drums'
+   *   pixels from the top-left [x0, y0, x1, y1]; outside it they keep what they held.
    */
   function draw(scene, opts) {
     const W = p.width;
@@ -177,6 +178,12 @@ export function createRenderer(p, press) {
     for (const drum of press.drums) {
       const fb = drum.framebuffer;
       fb.begin();
+      const gl = p._renderer.GL;
+      const w = opts.within;
+      if (w) {
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(w[0], w[1], Math.max(0, w[2] - w[0]), Math.max(0, w[3] - w[1]));
+      }
       p.push();
       p.background(0);
       p.noStroke();
@@ -213,6 +220,7 @@ export function createRenderer(p, press) {
         p.model(quad, ranges[bi].count);
       });
       p.pop();
+      if (w) gl.disable(gl.SCISSOR_TEST);
       fb.end();
       drum.touch();
     }
