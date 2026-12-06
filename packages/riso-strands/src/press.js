@@ -261,6 +261,8 @@ export class Press {
      */
     this._masterMargin = 1.5;
     this._masterFine = 2;
+    /** Overrides drumLimit() (tests). */
+    this._drumLimit = 0;
     /**
      * The region of the paper the drums hold, with `_masters`: its top-left in sheet pixels at
      * zoom 1 (canvas pixels, at the press's density 1), drum pixels per sheet pixel, and its size
@@ -436,10 +438,17 @@ export class Press {
     const v = this.view;
     const k = this.pxPerUnit() / this.density();
     const step = 2 ** (Math.ceil(2 * Math.log2(v.zoom) - 1e-9) / 2);
-    const scale = step * this.drumDensity() * this._masterFine;
     const at = [v.x * k, v.y * k];
     const span = [p.width / v.zoom, p.height / v.zoom];
-    const key = JSON.stringify([scale, p.width, p.height, this._masterMargin]);
+    // The drums can't be larger than the GPU allows (p5 caps a framebuffer at the largest texture
+    // over the canvas's density): first the margin gives way, then the fineness.
+    const limit = this.drumLimit();
+    let m = this._masterMargin;
+    let scale = step * this.drumDensity() * this._masterFine;
+    const widest = () => Math.max(span[0], span[1]) * m * scale;
+    if (widest() > limit) m = Math.max(1, limit / (Math.max(span[0], span[1]) * scale));
+    if (widest() > limit) scale = limit / (Math.max(span[0], span[1]) * m);
+    const key = JSON.stringify([scale, p.width, p.height, m]);
     const r = this._region;
     const inside =
       r &&
@@ -449,17 +458,26 @@ export class Press {
       (at[0] + span[0] - r.at[0]) * scale <= r.w &&
       (at[1] + span[1] - r.at[1]) * scale <= r.h;
     if (inside) return r;
-    const m = this._masterMargin;
     const from = [0, 1].map((i) => Math.floor((at[i] - (span[i] * (m - 1)) / 2) * scale) / scale);
     this._region = {
       at: from,
       scale,
       step,
-      w: Math.ceil(span[0] * m * scale),
-      h: Math.ceil(span[1] * m * scale),
+      w: Math.min(limit, Math.ceil(span[0] * m * scale)),
+      h: Math.min(limit, Math.ceil(span[1] * m * scale)),
       key,
     };
     return this._region;
+  }
+
+  /**
+   * The largest drum, in pixels, that p5 will make: the GPU's largest texture over the canvas's
+   * pixel density (p5 caps framebuffers so). `_drumLimit` overrides it (tests).
+   */
+  drumLimit() {
+    if (this._drumLimit) return this._drumLimit;
+    const gl = this.p.drawingContext;
+    return Math.floor(gl.getParameter(gl.MAX_TEXTURE_SIZE) / this.p.pixelDensity());
   }
 
   /** Print pixels (at the press's density) per unit of `units`. */
