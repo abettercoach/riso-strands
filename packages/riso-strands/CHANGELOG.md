@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Artwork type under cards (ADR-0017): what hides type is a coverage map of the paper of later
+  placements, so a word hidden by several cards together isn't set either (#146 needed one card
+  covering it whole). It's cautious within 8 px of a card's edge and in rounded corners.
 - Artwork type as shaped glyphs (ADR-0017): type in a font the app supplies (`fonts: [{ url }]`)
   is shaped by HarfBuzz (ligatures, joined forms, conjuncts, kerning, right-to-left and mixed
   lines) and set glyph by glyph, each glyph stamped once per font and level and shared by every

@@ -440,7 +440,9 @@ test("type covered by a card on top isn't set; moved out from under it, it is", 
      const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
      // A word at 40 px per em (its level, 32, isn't made ahead), and a card of paper placed after it.
      const word = art.place(doc([{ type: "text", x: 20, y: 20, w: 300, h: 60, text: "covered", size: 40, inks: { 0: 1 } }]));
-     art.place(doc([{ type: "rect", x: 0, y: 0, w: 360, h: 120, corner: 8, swatch: "paper" }]));
+     // The card reaches past the word's box by more than the coverage map's cell (it's cautious
+     // within a cell of a paper's edge).
+     art.place(doc([{ type: "rect", x: -20, y: -20, w: 400, h: 160, corner: 8, swatch: "paper" }]));
      const made = () => art.type.stats.fields.made + art.type.stats.fields.madeOff;
      return (async () => {
        let done = false;

@@ -125,3 +125,28 @@ test("type in a font the app didn't supply warns once, naming it; generic famili
   expect(warnings.filter((w) => w.includes("serif") && !w.includes("Fraunces"))).toHaveLength(0);
   expect(warnings).toHaveLength(1);
 });
+
+test("a word hidden by two cards together isn't set; with one moved away, it is", async ({ page }) => {
+  const run = (/** @type {number} */ away) =>
+    sketch(
+      page,
+      `p.resizeCanvas(400, 200);
+     const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const art = riso.artwork(press, { fonts: ${FONTS} });
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     const card = { type: "rect", x: 0, y: 0, w: 150, h: 150, corner: 8, swatch: "paper" };
+     return (async () => {
+       await art.type.fontsReady;
+       // A word under the seam of two cards placed after it, overlapping by 24 px: each hides half.
+       art.place(doc([{ type: "text", x: 110, y: 70, w: 200, h: 40, text: "Belonging", font: "Space Grotesk", size: 28, inset: 0, inks: { 0: 1 } }]));
+       art.place(doc([card]), { x: 50, y: 30 });
+       art.place(doc([card]), { x: 176 + ${away}, y: 30 });
+       const tick = () => new Promise((r) => setTimeout(r, 0));
+       for (let i = 0; i < 200 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+       art.draw();
+       return art.type.stats.glyphs;
+     })();`,
+    );
+  expect(await run(0)).toBe(0);
+  expect(await run(150)).toBeGreaterThan(0);
+});

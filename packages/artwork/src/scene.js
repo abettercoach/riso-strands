@@ -2,6 +2,7 @@
 // coordinates a sketch draws in, before the press's view), plus the ink each run of instances
 // prints with. Drawing order is the order of the placements, then of each artwork's tree.
 
+import { createCoverage } from "./coverage.js";
 import { DEFAULTS, PATTERNS } from "./schema.js";
 
 /** Numbers per instance (12 groups of 3; each number packed into one 8-bit texel, pack.js). */
@@ -266,12 +267,11 @@ export function buildScene(placements, ctx) {
     return t;
   }
 
-  // What hides type: solid rects that clear every drum under them (paper, or knocked out), by the
-  // placement they print in, so type a later placement covers isn't set. Only those on the canvas,
-  // in a grid of cells for looking up.
-  const CELL = 128;
-  /** @type {Map<number, {pi: number, q: number[]}[]>} */
-  const covers = new Map();
+  // What hides type (ADR-0017): solid rects that clear every drum under them (paper, or knocked
+  // out), in a coverage map of the canvas (8-px cells): per cell, the topmost placement whose paper
+  // covers all of it. Type a later placement's paper hides, alone or with others, isn't set.
+  const cov = createCoverage(ctx.W, ctx.H, 8);
+  let papers = 0;
   /** @param {any[]} list @param {Xf} t @param {number} pi @param {Record<string, any>} swatches */
   function findCovers(list, t, pi, swatches) {
     for (const o of list) {
@@ -288,36 +288,48 @@ export function buildScene(placements, ctx) {
         const vs = Object.values(inks);
         if (!vs.every((v) => typeof v === "number")) continue; // a gradient fades: it may not hide
         if (!(o.knockout || vs.every((v) => !(v > 0)))) continue; // leaves some drums as they are
-        // Inside its rounded corners and any overlap that shrinks the hole it makes.
-        const inset = (o.corner ?? 0) + Math.max(0, o.overlap ?? 0);
-        const hw = (o.w / 2 - inset) * t.s;
-        const hh = (o.h / 2 - inset) * t.s;
-        if (!(hw > 0 && hh > 0)) continue;
+        // Any overlap shrinks the hole it makes; a rounded rect is two plain ones, cross-wise, so
+        // only its corners are left out (as browsers' compositors do).
+        const grow = -Math.max(0, o.overlap ?? 0);
+        const r = Math.min(o.corner ?? 0, o.w / 2, o.h / 2);
         const [cx, cy] = apply(t, o.x + o.w / 2, o.y + o.h / 2);
         const a = t.angle + (o.rotate ?? 0) * D2R;
         const c = Math.cos(a);
         const sn = Math.sin(a);
-        const q = [];
-        for (const [x, y] of [
-          [-hw, -hh],
-          [hw, -hh],
-          [hw, hh],
-          [-hw, hh],
-        ])
-          q.push(...toCanvas(cx + c * x - sn * y, cy + sn * x + c * y));
-        const xs = [q[0], q[2], q[4], q[6]];
-        const ys = [q[1], q[3], q[5], q[7]];
-        const x0 = Math.max(0, Math.floor(Math.min(...xs) / CELL));
-        const x1 = Math.min(Math.floor(ctx.W / CELL), Math.floor(Math.max(...xs) / CELL));
-        const y0 = Math.max(0, Math.floor(Math.min(...ys) / CELL));
-        const y1 = Math.min(Math.floor(ctx.H / CELL), Math.floor(Math.max(...ys) / CELL));
-        for (let gy = y0; gy <= y1; gy++)
-          for (let gx = x0; gx <= x1; gx++) {
-            const key = gy * 65536 + gx;
-            const list = covers.get(key) ?? [];
-            if (!list.length) covers.set(key, list);
-            list.push({ pi, q });
+        for (const [iw, ih] of r > 0
+          ? [
+              [r, 0],
+              [0, r],
+            ]
+          : [[0, 0]]) {
+          const hw = (o.w / 2 - iw + grow) * t.s;
+          const hh = (o.h / 2 - ih + grow) * t.s;
+          if (!(hw > 0 && hh > 0)) continue;
+          const q = [];
+          for (const [x, y] of [
+            [-hw, -hh],
+            [hw, -hh],
+            [hw, hh],
+            [-hw, hh],
+          ])
+            q.push(...toCanvas(cx + c * x - sn * y, cy + sn * x + c * y));
+          // 1 px inside its edge (antialiasing).
+          const inner = [];
+          for (let i = 0; i < 4; i++) {
+            let nx = q[2 * i];
+            let ny = q[2 * i + 1];
+            for (const j of [(i + 1) % 4, (i + 3) % 4]) {
+              const dx = q[2 * j] - q[2 * i];
+              const dy = q[2 * j + 1] - q[2 * i + 1];
+              const d = Math.hypot(dx, dy) || 1;
+              nx += dx / d;
+              ny += dy / d;
+            }
+            inner.push(nx, ny);
           }
+          cov.cover(pi, inner);
+          papers++;
+        }
       }
     }
   }
@@ -327,32 +339,15 @@ export function buildScene(placements, ctx) {
   });
   let placing = 0;
   /**
-   * Whether a later placement covers all of these points (drawing coords), in every drum.
+   * Whether the paper of later placements hides the box around these points (drawing coords), in
+   * every drum.
    * @param {number[]} pts x, y, x, y…
    */
   function covered(pts) {
-    if (!covers.size) return false;
+    if (!papers) return false;
     const P = [];
     for (let i = 0; i < pts.length; i += 2) P.push(...toCanvas(pts[i], pts[i + 1]));
-    const list = covers.get(Math.floor(P[1] / CELL) * 65536 + Math.floor(P[0] / CELL));
-    if (!list) return false;
-    for (const { pi, q } of list) {
-      if (pi <= placing) continue;
-      let all = true;
-      for (let i = 0; i < P.length && all; i += 2)
-        for (let e = 0; e < 4; e++) {
-          const ax = q[2 * e];
-          const ay = q[2 * e + 1];
-          const bx = q[(2 * e + 2) % 8];
-          const by = q[(2 * e + 3) % 8];
-          if ((bx - ax) * (P[i + 1] - ay) - (by - ay) * (P[i] - ax) < 0) {
-            all = false;
-            break;
-          }
-        }
-      if (all) return true;
-    }
-    return false;
+    return cov.hidden(placing, P);
   }
 
   placements.forEach((pl, pi) => {
