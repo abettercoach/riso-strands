@@ -14,15 +14,27 @@ importers:
       '@playwright/test':
         specifier: 1.65.1
         version: 1.65.1
+      bidi-js:
+        specifier: 1.1.0
+        version: 1.1.0
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
+      harfbuzzjs:
+        specifier: 1.6.4
+        version: 1.6.4
       p5:
         specifier: 2.4.0
         version: 2.4.0
       typescript:
         specifier: 7.0.2
         version: 7.0.2
+
+  packages/artwork:
+    dependencies:
+      p5:
+        specifier: '>=2.4.0 <3'
+        version: 2.4.0
 
   packages/riso-strands:
     dependencies:
@@ -400,6 +412,9 @@ packages:
     engines: {node: '>=0.4.0'}
     hasBin: true
 
+  bidi-js@1.1.0:
+    resolution: {integrity: sha512-fX1Onk0tdVPC7obPWB5EbJ1z7NVhLq4m2xZLq2YXBkxzMXIGRpNMU88n0EPgWseKl12J7zXs7qrDxPK4sRs2fg==}
+
   colorjs.io@0.6.1:
     resolution: {integrity: sha512-8lyR2wHzuIykCpqHKgluGsqQi5iDm3/a2IgP2GBZrasn2sBRkE4NOGsglZxWLs/jZQoNkmA/KM/8NV16rLUdBg==}
 
@@ -429,6 +444,9 @@ packages:
   gifenc@1.0.3:
     resolution: {integrity: sha512-xdr6AdrfGBcfzncONUOlXMBuc5wJDtOueE3c5rdG0oNgtINLD+f2iFZltrBRZYzACRbKr+mSVU/x98zv2u3jmw==}
 
+  harfbuzzjs@1.6.4:
+    resolution: {integrity: sha512-T/PyfhVt1gGR2Tkf5KJUj1DQFkVBXHw552lS1iLEEDhV1Lukb3eq1pk2ov85kgbT2YUiZtJBTak9w+M7YgzUEQ==}
+
   libtess@1.2.2:
     resolution: {integrity: sha512-Nps8HPeVVcsmJxUvFLKVJcCgcz+1ajPTXDVAVPs6+giOQP4AHV31uZFFkh+CKow/bkB7GbZWKmwmit7myaqDSw==}
 
@@ -450,6 +468,10 @@ packages:
     resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
     engines: {node: '>=20'}
     hasBin: true
+
+  require-from-string@2.0.2:
+    resolution: {integrity: sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==}
+    engines: {node: '>=0.10.0'}
 
   source-map@0.6.1:
     resolution: {integrity: sha512-UjgapumWlbMhkBgzT7Ykc5YXUT46F0iKu8SGXq0bcwP5dz/h0Plj6enJqjz1Zbq2l5WaqYnrVbwWOWMyF3F47g==}
@@ -665,6 +687,10 @@ snapshots:
 
   acorn@8.19.0: {}
 
+  bidi-js@1.1.0:
+    dependencies:
+      require-from-string: 2.0.2
+
   colorjs.io@0.6.1: {}
 
   esbuild@0.28.2:
@@ -712,6 +738,8 @@ snapshots:
 
   gifenc@1.0.3: {}
 
+  harfbuzzjs@1.6.4: {}
+
   libtess@1.2.2: {}
 
   omggif@1.0.10: {}
@@ -739,6 +767,8 @@ snapshots:
   playwright@1.65.1:
     dependencies:
       playwright-core: 1.65.1
+
+  require-from-string@2.0.2: {}
 
   source-map@0.6.1:
     optional: true
