@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <title>Type atlas stress</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:wght@400;700&family=Space+Grotesk:wght@400;700&family=Syne:wght@700&display=swap">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #f3efe4; font: 12px/1.4 ui-monospace, Menlo, monospace; color: #222; }
   #panel { position: fixed; right: 8px; top: 8px; z-index: 2; width: min(720px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; background: #fffbf2f2; border: 1px solid #999; border-radius: 8px; padding: 8px; }
@@ -26,6 +25,7 @@
   <p>Path steps: 1 whole board → a card, 2 zoom in to 3×, 3 pan at 3×, 4 zoom in to 6×, 5 to the end card, 6 pan, 7 whole board.</p>
   <p>Cards pinned to the screen and moved every frame, room objects rebuilt every frame with their text sized by the zoom, other players' cursors: what an app's room does. A scripted camera path, the same for every run. Times are CPU only (draw + print, not the GPU).</p>
   <label>cards <select id="cards"><option>11</option><option selected>100</option></select></label>
+  <label>card text <select id="lang"><option value="en">English</option><option value="mixed">mixed scripts</option></select></label>
   <label>players <select id="players"><option>1</option><option selected>4</option><option>8</option></select></label>
   <label>room objects <select id="runs"><option value="app" selected>rebuilt with text × zoom (as the app)</option><option value="scale">placed once, moved with scale</option></select></label>
   <br>
@@ -42,6 +42,9 @@
 <script src="../../packages/riso-strands/dist/riso-strands.js"></script>
 <script type="module">
 import { artwork } from "/packages/artwork/src/index.js";
+import { FONTS_CSS, LANGS, loadFonts } from "./langs.js";
+
+document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: FONTS_CSS }));
 
 const VARIANTS = [
   { name: "today", x: {} },
@@ -49,6 +52,7 @@ const VARIANTS = [
   { name: "+ no softening of all type", x: { emMax: 128, noSoften: true } },
   { name: "+ sizes in px/em steps", x: { emMax: 128, noSoften: true, steps: true } },
   { name: "+ eviction", x: { emMax: 128, noSoften: true, steps: true, evict: true } },
+  { name: "steps + eviction + distance fields over 64 px/em", x: { noSoften: true, steps: true, evict: true, sdf: 64 } },
 ];
 const sel = document.getElementById("variant");
 VARIANTS.forEach((v, i) => sel.append(new Option(v.name, String(i))));
@@ -58,13 +62,15 @@ const SENT = "What matters to you when things get hard, and when they go well?";
 
 /** A card: a frame with a tint, a giant letter on every fourth card (as on the achievement card), a title and a line. */
 function card(i) {
-  const word = WORDS[i % WORDS.length].replace(/-/g, " ");
+  const mixed = document.getElementById("lang").value === "mixed";
+  const L = mixed ? LANGS[i % LANGS.length] : null;
+  const word = L ? L.word : WORDS[i % WORDS.length].replace(/-/g, " ");
   const items = [{ type: "rect", x: 0, y: 0, w: 360, h: 360, inks: { 1: 0.18 } }];
   if (i % 4 === 0)
-    items.push({ type: "text", x: -166.6, y: -334.2, w: 693.2, h: 820.1, text: word[0].toUpperCase(), font: "Syne", weight: 700, size: 630.5, align: "center", rotate: -0.3, inset: 16, inks: { 0: 1 } });
+    items.push({ type: "text", x: -166.6, y: -334.2, w: 693.2, h: 820.1, text: [...word][0].toUpperCase(), font: "Syne", weight: 700, size: 630.5, align: "center", rotate: -0.3, inset: 16, inks: { 0: 1 } });
   else items.push({ type: "ellipse", x: 60, y: 30, w: 240, h: 200, inks: { 2: 0.6 } });
-  items.push({ type: "text", x: 20, y: 248, w: 320, h: 60, text: word, font: "Fraunces", weight: 700, size: 44, inks: { 0: 1 } });
-  items.push({ type: "text", x: 20, y: 306, w: 320, h: 44, text: SENT, font: "Space Grotesk", size: 13, inks: { 0: 1 } });
+  items.push({ type: "text", x: 20, y: 248, w: 320, h: 60, text: word, font: L ? L.font : "Fraunces", weight: 700, size: 44, align: L?.rtl ? "right" : "left", inks: { 0: 1 } });
+  items.push({ type: "text", x: 20, y: 306, w: 320, h: 44, text: L ? L.line : SENT, font: L ? L.font : "Space Grotesk", size: 13, align: L?.rtl ? "right" : "left", inks: { 0: 1 } });
   return { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 360, h: 360, corner: 8, clip: true, items }] };
 }
 
@@ -147,6 +153,7 @@ new p5((p) => {
     p.pixelDensity(window.devicePixelRatio || 1);
     p.createCanvas(window.innerWidth, window.innerHeight, p.WEBGL);
     for (const f of ['700 44px "Fraunces"', '400 18px "Fraunces"', '400 13px "Space Grotesk"', '700 100px "Syne"']) await document.fonts.load(f);
+    await loadFonts();
     press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue"], units: "px", seed: 3 });
     build();
     let drag = null;
@@ -166,7 +173,7 @@ new p5((p) => {
   function start(i) {
     globalThis.__atlasExp = { ...VARIANTS[i].x };
     build();
-    run = { variant: i, frame: -30, times: [], bars: 0, softest: 1, at: {}, so: 0, label: `${VARIANTS[i].name} · ${cards.length} cards, ${cursors.length + 1} players, room ${document.getElementById("runs").value}` };
+    run = { variant: i, frame: -30, times: [], bars: 0, softest: 1, at: {}, so: 0, label: `${VARIANTS[i].name} · ${document.getElementById("lang").value}, ${cards.length} cards, ${cursors.length + 1} players, room ${document.getElementById("runs").value}` };
   }
   document.getElementById("one").onclick = () => { document.getElementById("manual").checked = false; start(Number(sel.value)); };
   document.getElementById("all").onclick = () => { document.getElementById("manual").checked = false; queue.push(...VARIANTS.map((_, i) => i)); start(queue.shift()); };

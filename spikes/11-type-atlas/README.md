@@ -38,4 +38,23 @@ Plus "no softening of all type".
   the raster time (37 vs 111 ms over the run) and fewer bars (32 vs 47).
 - CPU time per frame stayed about 2.5 ms in every run; GPU time isn't measured here.
 
+## Distance fields and scripts
+`sdf.js` adapts tiny-sdf 2.3.0's distance transform (BSD-2-Clause, Mapbox; notice kept) to turn a
+whole-line stamp into a distance field, edge at 0.5, so the print shader's cut at 50% needs no
+change. Type over 64 px per em is stamped at 64 that way and enlarged. `languages.html` prints
+twelve scripts four ways next to the browser's own setting.
+
+- **Shaping holds in every variant**: Arabic joins, Devanagari conjuncts, Thai stacking, Hebrew,
+  Vietnamese diacritics, CJK, Korean, Cyrillic, Greek. The browser still draws each line whole.
+- **Enlarged 5×**: the cap alone (a picture at 64 px/em) rounds inner corners (the gaps in 帰 turn to
+  pills); the distance field keeps them close to today's full-size stamp.
+- **Not about the atlas, found on the way**: lines break only at spaces, so Japanese and Chinese
+  prompts don't wrap (Thai fits by luck); color emoji print as a faint silhouette (the atlas keeps
+  one channel).
+- **Stress, 100 cards (English)**: steps + eviction + distance fields: 6 start-overs, 1,614 new
+  stamps, 34 frames with bars, against 20 / 2,052 / 47 with the 128 px/em picture cap. The cost:
+  turning stamps into distance fields on the main thread, 573 ms over the run, 95th-percentile
+  frame 9.6 ms (vs 4.0). It could run in a worker.
+- The mixed-scripts board has only three different giant letters, so it's lighter than English.
+
 Not decided: any library change goes through an ADR.

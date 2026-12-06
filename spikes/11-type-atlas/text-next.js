@@ -1,5 +1,6 @@
 // Spike 11's copy of packages/artwork/src/text.js, with the atlas experiments behind switches
-// (globalThis.__atlasExp: emMax, noSoften, steps, evict). All off: the library as it is. Counters
+// (globalThis.__atlasExp: emMax, noSoften, steps, evict, sdf: type bigger than that many px per em
+// is stamped at it as a distance field and enlarged). All off: the library as it is. Counters
 // in globalThis.__ta. Not part of the library.
 //
 // Type (ADR-0011): set and drawn with the browser's 2D canvas, so any font the browser loads works
@@ -10,8 +11,9 @@
 
 import { apply, KIND, solidStyle } from "../../packages/artwork/src/scene.js";
 import { DEFAULTS } from "../../packages/artwork/src/schema.js";
+import { toDistanceField } from "./sdf.js";
 
-/** @returns {{emMax?: number, noSoften?: boolean, steps?: boolean, evict?: boolean}} */
+/** @returns {{emMax?: number, noSoften?: boolean, steps?: boolean, evict?: boolean, sdf?: number}} */
 const X = () => /** @type {any} */ (globalThis).__atlasExp ?? {};
 const TA = () =>
   (/** @type {any} */ (globalThis).__ta ??= { startOvers: 0, newStamps: 0, rasterMs: 0, evictions: 0, full: 0 });
@@ -249,7 +251,7 @@ export function createTypesetter(p, options) {
    * @param {number} h
    * @param {(c: CanvasRenderingContext2D) => void} drawFn
    */
-  function piece(key, w, h, drawFn) {
+  function piece(key, w, h, drawFn, sdf = false) {
     if (!atlas.usedKeys.has(key)) {
       atlas.usedKeys.add(key);
       atlas.used += (Math.ceil(w) + 2) * (Math.ceil(h) + 2);
@@ -310,6 +312,7 @@ export function createTypesetter(p, options) {
     actx.strokeStyle = "#fff";
     drawFn(actx);
     actx.restore();
+    if (sdf) toDistanceField(actx, x, y, pw - 2, ph - 2);
     TA().rasterMs += performance.now() - t0;
     TA().newStamps++;
     img.setModified(true);
@@ -478,8 +481,10 @@ export function createTypesetter(p, options) {
     /** Half-octave steps. @param {number} v */
     const step = (v) => 2 ** (Math.ceil(2 * Math.log2(Math.max(v, 1 / 64))) / 2);
     // Steps: in px per em, so type of any size at the same px per em shares its stamps.
+    // Distance fields: type bigger than x.sdf px per em is stamped at x.sdf and enlarged.
+    const sdf = !!x.sdf && step(st.size * dev) > x.sdf;
     let res = x.steps
-      ? (x.emMax ? Math.min(step(st.size * dev), x.emMax) : step(st.size * dev)) / st.size
+      ? (sdf ? x.sdf : x.emMax ? Math.min(step(st.size * dev), x.emMax) : step(st.size * dev)) / st.size
       : step(dev);
     if (!x.steps && x.emMax) res = Math.min(res, x.emMax / st.size);
     res *= squeeze;
@@ -508,7 +513,7 @@ export function createTypesetter(p, options) {
     const em = (v) => Math.round((v / st.size) * 1e4) / 1e4;
     const keyOf = (/** @type {boolean} */ stroke) =>
       x.steps
-        ? `${fontCSS(st, 100)}|${em(st.tracking)}|${st.sx}|${st.sy}|${em(stroke ? (outline?.width ?? 0) : 0)}|${em(o.w)}|${em(o.h)}|${o.align}|${o.verticalAlign}|${em(o.inset ?? DEFAULTS.inset)}|${Math.round(scale * st.size * 1e3) / 1e3}|${em(qx0)},${em(qy0)},${em(qx1)},${em(qy1)}|${linesKey}`
+        ? `${fontCSS(st, 100)}|${em(st.tracking)}|${st.sx}|${st.sy}|${em(stroke ? (outline?.width ?? 0) : 0)}|${em(o.w)}|${em(o.h)}|${o.align}|${o.verticalAlign}|${em(o.inset ?? DEFAULTS.inset)}|${Math.round(scale * st.size * 1e3) / 1e3}|${em(qx0)},${em(qy0)},${em(qx1)},${em(qy1)}|${sdf ? "sdf" : ""}|${linesKey}`
         : `${fontCSS(st, st.size)}|${st.tracking}|${st.sx}|${st.sy}|${stroke ? outline?.width : 0}|${o.w}|${o.h}|${o.align}|${o.verticalAlign}|${o.inset}|${scale}|${qx0},${qy0},${qx1},${qy1}|${linesKey}`;
     const pieceFor = (stroke) =>
       piece(
@@ -533,6 +538,7 @@ export function createTypesetter(p, options) {
             c.restore();
           }
         },
+        sdf,
       );
     // The piece's text, whatever its resolution or crop: what to show while a new piece waits.
     /** @param {boolean} stroke */
