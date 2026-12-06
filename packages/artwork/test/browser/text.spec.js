@@ -375,6 +375,37 @@ test("stamps distributed from the atlas come back from the fields kept, not made
   expect(r.again).toBe(0);
 });
 
+test("type rebuilt in a box of another size or padding keeps its stamp", async ({ page }) => {
+  // An app that rebuilds a text each frame with its padding fixed while the rest scales: the box
+  // changes, the letters don't, so no new stamp is made.
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const art = riso.artwork(press);
+     ${PUMP}
+     const doc = (pad) => ({ schema: "riso-artwork", version: 1, units: "px", items: [
+       { type: "text", x: 20 - pad, y: 20 - pad, w: 300 + 2 * pad, h: 40 + 2 * pad, inset: pad, text: "That’s all the cards.\\nor start over.", size: 30, inks: { 0: 1 } }] });
+     const pl = art.place(doc(4));
+     return (async () => {
+       let done = false;
+       art.ready().then(() => { done = true; });
+       await drawUntil(() => done);
+       await drawUntil(() => !art.stats.pending);
+       const made = art.type.stats.fields.made + art.type.stats.fields.madeOff;
+       let bars = 0, softer = 0;
+       for (let f = 0; f < 60; f++) {
+         pl.set(doc(4 + f * 0.37));
+         art.draw();
+         bars += art.type.stats.bars;
+         softer += art.type.stats.softer;
+         await tick();
+       }
+       return { again: art.type.stats.fields.made + art.type.stats.fields.madeOff - made, bars, softer };
+     })();`,
+  );
+  expect(r).toEqual({ again: 0, bars: 0, softer: 0 });
+});
+
 test("giant type keeps a straight edge (a level high enough that the field isn't stretched)", async ({
   page,
 }) => {

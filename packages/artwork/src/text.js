@@ -224,7 +224,7 @@ export function createTypesetter(p, options) {
     /** Stamps that found no room at their level: set a level below until fonts change or they leave. */
     noRoom: new Set(),
     /** The last stamp of each text, whatever its size: it stands in while a new one waits. */
-    /** @type {Map<string, {e: import("./atlas.js").Stamp, q: number[]}>} */
+    /** @type {Map<string, import("./atlas.js").Stamp>} */
     last: new Map(),
   };
 
@@ -450,14 +450,16 @@ export function createTypesetter(p, options) {
       Math.min(em / st.size, (A - 2) / Math.max(qx1 - qx0, 1e-6), (A / 2 - 2) / Math.max(qy1 - qy0, 1e-6));
     const devEm = st.size * dev;
     const level = LEVELS.find((lv) => lv >= devEm) ?? LEVELS[LEVELS.length - 1];
-    const linesKey = lines.map((l) => l.text).join("\n");
-    // A stamp's key is what it shows, in ems: the same text at another size and the same px per em
-    // shares it, and moving, turning or zooming within a step keeps it.
+    // A stamp's key is what it shows, in ems: each line's text and where it sits in the stamp. The
+    // same type at another size, in a box of another size or padding, or moved, turned or zoomed
+    // within a step shares it.
     /** @param {number} v */
     const ems = (v) => Math.round((v / st.size) * 1e4) / 1e4;
+    const linesKey = lines.map((l) => `${ems(l.x - qx0)},${ems(l.y - qy0)},${l.text}`).join("\n");
+    const look = `${fontCSS(st, 100)}|${ems(st.tracking)}|${st.sx}|${st.sy}|${ems(qx1 - qx0)},${ems(qy1 - qy0)}`;
     /** @param {boolean} stroke @param {number} sc */
     const keyOf = (stroke, sc) =>
-      `${fontCSS(st, 100)}|${ems(st.tracking)}|${st.sx}|${st.sy}|${ems(stroke ? (outline?.width ?? 0) : 0)}|${ems(o.w)}|${ems(o.h)}|${o.align}|${o.verticalAlign}|${ems(o.inset ?? DEFAULTS.inset)}|${Math.round(sc * st.size * 1e3) / 1e3}|${ems(qx0)},${ems(qy0)},${ems(qx1)},${ems(qy1)}|${linesKey}`;
+      `${look}|${ems(stroke ? (outline?.width ?? 0) : 0)}|${Math.round(sc * st.size * 1e3) / 1e3}|${linesKey}`;
     /** @param {boolean} stroke @param {number} sc */
     const drawAt = (stroke, sc) => (/** @type {CanvasRenderingContext2D} */ c) => {
       c.scale(sc, sc);
@@ -550,26 +552,25 @@ export function createTypesetter(p, options) {
       }
       return null;
     };
-    // The piece's text, whatever its resolution or crop: what to show while a new piece waits.
+    // The text at any resolution: what to show while a new stamp waits.
     /** @param {boolean} stroke */
-    const idFor = (stroke) =>
-      `${fontCSS(st, st.size)}|${st.tracking}|${st.sx}|${st.sy}|${stroke ? outline?.width : 0}|${o.w}|${o.h}|${o.align}|${o.verticalAlign}|${o.inset}|${linesKey}`;
+    const idFor = (stroke) => `${look}|${ems(stroke ? (outline?.width ?? 0) : 0)}|${linesKey}`;
     /** @param {{ink: any}[]} parts @param {boolean} stroke */
     const emitParts = (parts, stroke) => {
       if (!parts.length) return;
       const id = idFor(stroke);
       // The last stamp of this text, at whatever size, stands in while a new one waits.
       const last = state.last.get(id);
-      const standIn = last && atlas.live(last.e) ? last : null;
+      const standIn = last && atlas.live(last) ? last : null;
       /** @type {import("./atlas.js").Stamp | null} */
       let e = stampFor(stroke, !standIn);
-      let q = [qx0, qy0, qx1, qy1];
+      const q = [qx0, qy0, qx1, qy1];
       if (e) {
         if (state.last.size > 5000) state.last.clear();
-        state.last.set(id, { e, q });
+        state.last.set(id, e);
       } else if (standIn) {
-        atlas.touch(standIn.e);
-        ({ e, q } = standIn);
+        atlas.touch(standIn);
+        e = standIn;
       } else state.bars++;
       for (const part of parts) {
         emit.style = styleOf(part);
