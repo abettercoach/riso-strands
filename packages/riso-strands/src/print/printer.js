@@ -71,10 +71,6 @@ import { bakeSources, printSource } from "./source.js";
  * @property {number[]} [masterSize] Set by the printer: the masters' size in pixels.
  * @property {number} [regionDensity] Device pixels per sheet pixel of the region's `at`.
  * @property {number} [renders] Set by the printer: how many times the masters were made.
- * @property {number} [partials] Set by the printer: how many of those were only a rectangle.
- * @property {{rect: number[], from: string, to: string} | null} [damage] Drawing that changed only
- *   a rectangle of the drums (in their pixels from the top-left), and the drums' versions before
- *   and after it: the masters are then made again only there. Taken by the next print.
  * @property {any} [at] Set by the printer: the view folded into texture offsets.
  * @property {any} [atPin] Set by the printer: the same for pinned drawing (the canvas at zoom 1).
  * @property {any} [bakeAt] Set by the printer: where the baked fields sit.
@@ -359,7 +355,6 @@ export function createPrinter(p, config, state) {
   let baked = null;
   /** What the masters were last made from: made again only when it changes (ADR-0014). */
   let mastersKey = "";
-  let mastersVersions = "";
 
   /**
    * Draws the print into a framebuffer at its density, or onto the canvas.
@@ -380,12 +375,12 @@ export function createPrinter(p, config, state) {
       // Everything a master is made from: the region, the drawing, the screen as placed there,
       // and the cut edge's effects and fields (pinned drawing's place follows the view, so it's in
       // atPin). Not the ink film's or the paper's fields, which boil every pull in the print.
-      const versions = JSON.stringify(state.drums.map((d) => d.version));
       const key = JSON.stringify([
         r,
         masterInputs(state.at, config),
         config.pinned ? masterInputs(state.atPin, config) : null,
         state.drums.map((d) => [
+          d.version,
           d.framebuffer.width,
           d.cellShown,
           d.phase,
@@ -399,38 +394,17 @@ export function createPrinter(p, config, state) {
         state.spread,
         state.bakeShift,
       ]);
-      const damage = state.damage;
-      state.damage = null;
-      if (key !== mastersKey || versions !== mastersVersions) {
-        // Only a rectangle changed, by drawing that said so: make the masters again there, widened
-        // by how far the cut reads around a pixel (the wobble; mottle's reach for its solid mask).
-        const partial =
-          key === mastersKey && damage && damage.from === mastersVersions && damage.to === versions;
-        let within = null;
-        if (partial) {
-          const fx = new Set(config.effects ?? []);
-          const tu = state.at?.tu ?? 1;
-          const grow = Math.ceil(((fx.has("edges") ? 1.5 : 0) + (fx.has("mottle") ? 12 : 0)) * tu) + 2;
-          const d = /** @type {NonNullable<typeof damage>} */ (damage).rect;
-          within = [
-            Math.max(0, Math.floor(d[0]) - grow),
-            Math.max(0, Math.floor(d[1]) - grow),
-            Math.min(r.w, Math.ceil(d[2]) + grow),
-            Math.min(r.h, Math.ceil(d[3]) + grow),
-          ];
-        }
+      if (key !== mastersKey) {
         mastersKey = key;
-        mastersVersions = versions;
         if (bakes.length > 0) bake([r.w, r.h], regionView);
         masters.forEach((m, i) => {
           if (m.width !== r.w || m.height !== r.h || m.density !== 1) {
             m.resize(r.w, r.h);
             m.pixelDensity(1);
           }
-          drawFilter(p, masterShaders[i], m, state.drums[0].framebuffer, within);
+          drawFilter(p, masterShaders[i], m, state.drums[0].framebuffer);
         });
         state.renders = (state.renders ?? 0) + 1;
-        if (within) state.partials = (state.partials ?? 0) + 1;
       }
       state.masters = masters;
       // Local print pixels to master pixels: (V + px / zoom − R) · zr.
