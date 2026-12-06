@@ -191,8 +191,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   if (cut)
     // Cut by the stencil: the marks' red is the cut drawing's coverage, so the drum's value over it
     // is the tint, screened below; the edge is then the coverage itself (mixed in after the screen).
-    s += `  const mk${i} = p.uniformTexture(() => ${d}.marks);
-  const cutw${i} = p.getTexture(mk${i}, uv${i}).r * in${i};
+    s += `  const cutw${i} = p.getTexture(mk${i}, uv${i}).r * in${i};
   const isCut${i} = p.step(0.02, cutw${i});
   v${i} = p.mix(v${i}, p.clamp(v${i} / p.max(cutw${i}, 0.02), 0.0, 1.0), isCut${i});
 `;
@@ -412,14 +411,15 @@ export function printSource(config) {
   // Pixel centers, local to the canvas.
   const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
+  // Each drum's marks layer, one sampler for both of its marks: a GPU has 16 texture units, and
+  // five drums with their marks and the print's own textures come close.
+  if (pinned || config.cut)
+    for (let i = 0; i < drums; i++)
+      s += `  const mk${i} = p.uniformTexture(() => state.drums[${i}].marks);\n`;
   if (pinned) {
     // Pinned where any drum's last drawing at this pixel was pinned: its marks layer's green.
     s += "  let pin = 0.0;\n";
-    for (let i = 0; i < drums; i++) {
-      s += `  const pd${i} = p.uniformTexture(() => state.drums[${i}].marks);
-  pin = p.max(pin, p.getTexture(pd${i}, px / size).g);
-`;
-    }
+    for (let i = 0; i < drums; i++) s += `  pin = p.max(pin, p.getTexture(mk${i}, px / size).g);\n`;
     s += "  pin = p.step(0.5, pin);\n";
   }
   // Where the print is anchored: the sheet through the view, or (pinned) the canvas.
