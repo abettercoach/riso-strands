@@ -235,7 +235,12 @@ export function buildScene(placements, ctx) {
     return [x0 - (cx - hw), y0 - (cy - hh), x1 - (cx - hw), y1 - (cy - hh)];
   }
 
-  for (const pl of placements) {
+  /**
+   * Sets up drawing a placement: whether it's pinned, its mapping to the canvas, no clip or mask.
+   * @param {Placement} pl
+   * @returns {Xf} Its artwork → drawing transform.
+   */
+  function begin(pl) {
     const art = pl.artwork;
     pinned = pl.pinned;
     const { W, H, k, view } = ctx;
@@ -258,9 +263,104 @@ export function buildScene(placements, ctx) {
     const t = xf(s, a, ox + s * (cx - (ca * cx - sa * cy)), oy + s * (cy - (sa * cx + ca * cy)));
     clip = [0, 0, NO_CLIP, NO_CLIP, 0, 0];
     mask = [0, 0];
-    const swatches = { paper: { inks: {} }, ...art.swatches };
-    walk(art.items, t, { swatches, frame: pl.frame, root: true, stencil: -1 });
+    return t;
   }
+
+  // What hides type: solid rects that clear every drum under them (paper, or knocked out), by the
+  // placement they print in, so type a later placement covers isn't set. Only those on the canvas,
+  // in a grid of cells for looking up.
+  const CELL = 128;
+  /** @type {Map<number, {pi: number, q: number[]}[]>} */
+  const covers = new Map();
+  /** @param {any[]} list @param {Xf} t @param {number} pi @param {Record<string, any>} swatches */
+  function findCovers(list, t, pi, swatches) {
+    for (const o of list) {
+      if (o.type === "group" && !o.mask?.length) findCovers(o.items ?? [], t, pi, swatches);
+      else if (o.type === "frame" && !(o.clip ?? DEFAULTS.clip))
+        findCovers(
+          o.items ?? [],
+          child(t, o.x ?? 0, o.y ?? 0, (o.rotate ?? 0) * D2R, o.w / 2, o.h / 2),
+          pi,
+          swatches,
+        );
+      else if (o.type === "rect" && !o.stroke && !o.pattern && (o.mode ?? "cover") === "cover") {
+        const inks = o.inks ?? swatches[o.swatch ?? ""]?.inks ?? {};
+        const vs = Object.values(inks);
+        if (!vs.every((v) => typeof v === "number")) continue; // a gradient fades: it may not hide
+        if (!(o.knockout || vs.every((v) => !(v > 0)))) continue; // leaves some drums as they are
+        // Inside its rounded corners and any overlap that shrinks the hole it makes.
+        const inset = (o.corner ?? 0) + Math.max(0, o.overlap ?? 0);
+        const hw = (o.w / 2 - inset) * t.s;
+        const hh = (o.h / 2 - inset) * t.s;
+        if (!(hw > 0 && hh > 0)) continue;
+        const [cx, cy] = apply(t, o.x + o.w / 2, o.y + o.h / 2);
+        const a = t.angle + (o.rotate ?? 0) * D2R;
+        const c = Math.cos(a);
+        const sn = Math.sin(a);
+        const q = [];
+        for (const [x, y] of [
+          [-hw, -hh],
+          [hw, -hh],
+          [hw, hh],
+          [-hw, hh],
+        ])
+          q.push(...toCanvas(cx + c * x - sn * y, cy + sn * x + c * y));
+        const xs = [q[0], q[2], q[4], q[6]];
+        const ys = [q[1], q[3], q[5], q[7]];
+        const x0 = Math.max(0, Math.floor(Math.min(...xs) / CELL));
+        const x1 = Math.min(Math.floor(ctx.W / CELL), Math.floor(Math.max(...xs) / CELL));
+        const y0 = Math.max(0, Math.floor(Math.min(...ys) / CELL));
+        const y1 = Math.min(Math.floor(ctx.H / CELL), Math.floor(Math.max(...ys) / CELL));
+        for (let gy = y0; gy <= y1; gy++)
+          for (let gx = x0; gx <= x1; gx++) {
+            const key = gy * 65536 + gx;
+            const list = covers.get(key) ?? [];
+            if (!list.length) covers.set(key, list);
+            list.push({ pi, q });
+          }
+      }
+    }
+  }
+  placements.forEach((pl, pi) => {
+    const t = begin(pl);
+    findCovers(pl.artwork.items, t, pi, { paper: { inks: {} }, ...pl.artwork.swatches });
+  });
+  let placing = 0;
+  /**
+   * Whether a later placement covers all of these points (drawing coords), in every drum.
+   * @param {number[]} pts x, y, x, y…
+   */
+  function covered(pts) {
+    if (!covers.size) return false;
+    const P = [];
+    for (let i = 0; i < pts.length; i += 2) P.push(...toCanvas(pts[i], pts[i + 1]));
+    const list = covers.get(Math.floor(P[1] / CELL) * 65536 + Math.floor(P[0] / CELL));
+    if (!list) return false;
+    for (const { pi, q } of list) {
+      if (pi <= placing) continue;
+      let all = true;
+      for (let i = 0; i < P.length && all; i += 2)
+        for (let e = 0; e < 4; e++) {
+          const ax = q[2 * e];
+          const ay = q[2 * e + 1];
+          const bx = q[(2 * e + 2) % 8];
+          const by = q[(2 * e + 3) % 8];
+          if ((bx - ax) * (P[i + 1] - ay) - (by - ay) * (P[i] - ax) < 0) {
+            all = false;
+            break;
+          }
+        }
+      if (all) return true;
+    }
+    return false;
+  }
+
+  placements.forEach((pl, pi) => {
+    placing = pi;
+    const t = begin(pl);
+    const swatches = { paper: { inks: {} }, ...pl.artwork.swatches };
+    walk(pl.artwork.items, t, { swatches, frame: pl.frame, root: true, stencil: -1 });
+  });
 
   /**
    * @param {any[]} list
@@ -291,6 +391,7 @@ export function buildScene(placements, ctx) {
             inkOf({ ...o, inks: undefined, swatch: id }, env.swatches, t),
           devicePx: (pinned ? 1 : ctx.view.zoom) * ctx.drumDensity,
           visible,
+          covered,
           // A part's fill (pattern or gradient) across the text box, as for shapes.
           styleOf: (/** @type {any} */ part, /** @type {number[]} */ box, /** @type {number} */ angle) =>
             styleFor(o, part, box, angle, t.s),
