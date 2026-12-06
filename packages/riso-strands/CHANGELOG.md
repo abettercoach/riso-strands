@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Artwork type (ADR-0016): the atlas keeps what's on screen. Stamps are keyed by what they show,
+  not the view, and the shelf used longest ago is emptied to make room; no more starting over
+  while zooming or when the artwork changes, and no more setting all type softer at once (a stamp
+  with no room is set a step smaller, alone). Gray bars only below a size on screen:
+  `riso.artwork(press, { greekBelow })`, default 8 device px per em (was 6). `art.type.squeeze` is
+  gone; `art.type.softer` and `art.type.evictions` count what happened. (#127)
 - Removed the masters preview (`press._masters`, `display.screenAnchor`, `press.drumSpace()`),
   set aside by ADR-0015: the print is one pass again, as in 0.2.0-beta.3. (#126)
 

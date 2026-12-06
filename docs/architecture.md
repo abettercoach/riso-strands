@@ -80,9 +80,12 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   amount; the 14 cut patterns set the coverage; frames clip (turned, round corners); a group's
   masks (rect, ellipse, triangle) clip to their union from a second packed texture.
 - Type: laid out once per text and font with the 2D canvas (`measureText`), in artwork units;
-  drawn white on black into an atlas (a p5.Image, uploaded only when a piece is added) at a
-  power-of-two resolution near its size on screen, 16 new pieces a frame, cropped to the view only
-  when large; gray bars below 6 device px. Overlap on type takes the max or min over a ring.
+  each line drawn whole, white on black, into an atlas (`atlas.js`: a p5.Image in shelves, uploaded
+  when a stamp is added). Stamps are keyed by what they show, in ems, at half-octave steps of
+  device px per em near their size on screen (at most 128); the atlas empties the shelf used
+  longest ago to make room and clears only when fonts change. 16 new stamps a frame when the
+  text's last stamp can stand in; a stamp with no room is set a step smaller, alone. Gray bars
+  only below `greekBelow` (8 device px per em). Overlap on type takes the max or min over a ring.
 - Being replaced (ADR-0016): type as distance fields keyed by text, levels of 8 to 64 px per em,
   an atlas that evicts instead of starting over, gray bars by a size rule only, small levels made
   on placing and large ones in a worker; drums as pure separations with a marks layer (pinned,
