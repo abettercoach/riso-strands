@@ -40,7 +40,6 @@ const INCHES = { px: 1 / 96, mm: 1 / 25.4, in: 1 };
  * @property {number} start First instance.
  * @property {number} count
  * @property {[number, number, number, number]} box On the canvas, CSS px: x0, y0, x1, y1.
- * @property {number} pl Which placement (its index in the list) it belongs to.
  */
 
 /**
@@ -100,10 +99,6 @@ function child(
  * @property {(name: string) => number} drumOf Drum index for an ink name.
  * @property {(o: any, t: Xf, emit: Emit, env: any) => void} [text] Emits a text object's pieces.
  * @property {number} drumDensity
- * @property {number[]} [area] What the drums hold of the sheet, in drawing px [x0, y0, x1, y1],
- *   when it isn't the screen (masters on the paper, ADR-0014).
- * @property {(pinned: boolean) => number} [devicePx] Drum pixels per drawing unit (ADR-0014);
- *   else the zoom (or 1, pinned) times drumDensity.
  */
 
 /**
@@ -152,9 +147,6 @@ export function buildScene(placements, ctx) {
     n++;
   }
 
-  /** Which placement the items being emitted belong to. */
-  let plIndex = -1;
-
   /**
    * @param {Ink} ink
    * @param {number[]} b Drawing-coordinate box x0, y0, x1, y1 (unrotated is fine: it's padded).
@@ -178,7 +170,7 @@ export function buildScene(placements, ctx) {
     const [x0, y0] = toCanvas(cx - rx, cy - ry);
     const [x1, y1] = toCanvas(cx + rx, cy + ry);
     const key = `${ink.amounts.join()}|${ink.mode}|${ink.knockout ? 1 : 0}|${ink.overlap}|${ink.holdback}|${ink.pinned ? 1 : 0}`;
-    items.push({ ink: { ...ink, pinned }, key, start, count: n - start, box: [x0, y0, x1, y1], pl: plIndex });
+    items.push({ ink: { ...ink, pinned }, key, start, count: n - start, box: [x0, y0, x1, y1] });
   }
 
   /** @type {Emit} */
@@ -219,12 +211,10 @@ export function buildScene(placements, ctx) {
     // Quarter screens, rounded up to a power of two so the crop stays put while the zoom changes
     // within an octave (each new crop is a new piece of type to set).
     const q = 2 ** Math.ceil(Math.log2(Math.max(W, H) / z / 4));
-    // With masters on the paper (ADR-0014), what's drawn on the sheet is the drums' region.
-    const A = !pinned && ctx.area ? ctx.area : [vx, vy, vx + W / z, vy + H / z];
-    const ax0 = Math.floor(A[0] / q) * q;
-    const ay0 = Math.floor(A[1] / q) * q;
-    const ax1 = Math.ceil(A[2] / q) * q;
-    const ay1 = Math.ceil(A[3] / q) * q;
+    const ax0 = Math.floor(vx / q) * q;
+    const ay0 = Math.floor(vy / q) * q;
+    const ax1 = Math.ceil((vx + W / z) / q) * q;
+    const ay1 = Math.ceil((vy + H / z) / q) * q;
     // The view seen from the box's unturned frame.
     const c = Math.cos(-angle);
     const sn = Math.sin(-angle);
@@ -243,7 +233,6 @@ export function buildScene(placements, ctx) {
   }
 
   for (const pl of placements) {
-    plIndex++;
     const art = pl.artwork;
     pinned = pl.pinned;
     const { W, H, k, view } = ctx;
@@ -293,7 +282,7 @@ export function buildScene(placements, ctx) {
           inkOf: (/** @type {any} */ obj) => inkOf(obj, env.swatches, t),
           swatchInk: (/** @type {string} */ id) =>
             inkOf({ ...o, inks: undefined, swatch: id }, env.swatches, t),
-          devicePx: ctx.devicePx ? ctx.devicePx(pinned) : (pinned ? 1 : ctx.view.zoom) * ctx.drumDensity,
+          devicePx: (pinned ? 1 : ctx.view.zoom) * ctx.drumDensity,
           visible,
           // A part's fill (pattern or gradient) across the text box, as for shapes.
           styleOf: (/** @type {any} */ part, /** @type {number[]} */ box, /** @type {number} */ angle) =>

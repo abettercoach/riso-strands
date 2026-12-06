@@ -190,3 +190,6 @@ The remaining bars are small type at whole-board zoom (still a picture per px/em
 distance fields: distance fields for all type would remove them, if small type looks right.
 
 Not decided: any library change goes through an ADR.
+
+Note: `small.html`'s stencil patch targets the print source before #126 removed the masters
+preview; run it against a build of `4ae2f37`.

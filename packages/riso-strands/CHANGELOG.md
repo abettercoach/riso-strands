@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Removed the masters preview (`press._masters`, `display.screenAnchor`, `press.drumSpace()`),
+  set aside by ADR-0015: the print is one pass again, as in 0.2.0-beta.3. (#126)
+
 ## 0.2.0-beta.4 (2026-12-06)
 
 ### Masters on the paper (preview, ADR-0014)

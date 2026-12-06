@@ -140,10 +140,9 @@ export function createRenderer(p, press) {
   }
 
   /**
-   * Draws the scene into every drum (clearing them first), or only within a rectangle of them.
+   * Draws the scene into every drum (clearing them first).
    * @param {{data: Float32Array, count: number, items: import("./scene.js").Item[], masks: Float32Array}} scene
-   * @param {{darkest: number, atlas?: any, within?: number[] | null}} opts `within`: the drums'
-   *   pixels from the top-left [x0, y0, x1, y1]; outside it they keep what they held.
+   * @param {{darkest: number, atlas?: any}} opts
    */
   function draw(scene, opts) {
     const W = p.width;
@@ -170,20 +169,11 @@ export function createRenderer(p, press) {
     if (n > 0) dataFb.updatePixels();
     st.atlas = opts.atlas ?? blank;
     uploadMasks(scene.masks);
-    if (press._masters) {
-      // Drawing starts: the drums' region of the paper (ADR-0014) follows the view.
-      press.drumSpace(false, true);
-      for (const d of press.drums) d.fit();
-    }
+    const zoom = press.view.zoom;
+    const dd = press.drumDensity();
     for (const drum of press.drums) {
       const fb = drum.framebuffer;
       fb.begin();
-      const gl = p._renderer.GL;
-      const w = opts.within;
-      if (w) {
-        gl.enable(gl.SCISSOR_TEST);
-        gl.scissor(w[0], w[1], Math.max(0, w[2] - w[0]), Math.max(0, w[3] - w[1]));
-      }
       p.push();
       p.background(0);
       p.noStroke();
@@ -202,17 +192,14 @@ export function createRenderer(p, press) {
         if (b.ink.pinned !== pinnedNow) {
           pinnedNow = b.ink.pinned;
           p.resetMatrix();
-          if (press._masters) press.applyDrawing(pinnedNow);
-          else if (!pinnedNow) press.applyView();
+          if (!pinnedNow) press.applyView();
         }
         st.amount = a;
         // Where it takes ink away, overlap shrinks the hole (or, below 0, grows it into a paper
         // gap); a rich black's other inks are held back from its edge.
         const held = b.ink.holdback > 0 && a > 0 && drum.index !== opts.darkest ? b.ink.holdback : 0;
         st.grow = a === 0 && b.ink.overlap ? -b.ink.overlap : -held;
-        // Drawing units per drum pixel.
-        const space = press.drumSpace(!!pinnedNow);
-        st.px = 1 / (space.Z * space.d);
+        st.px = 1 / ((pinnedNow ? 1 : zoom) * dd);
         st.pin = pinnedNow ? 1 : 0;
         st.first = ranges[bi].start;
         // p5 reads the uniforms' values when the shader is set, so set it again per batch.
@@ -220,7 +207,6 @@ export function createRenderer(p, press) {
         p.model(quad, ranges[bi].count);
       });
       p.pop();
-      if (w) gl.disable(gl.SCISSOR_TEST);
       fb.end();
       drum.touch();
     }

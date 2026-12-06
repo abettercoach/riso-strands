@@ -144,9 +144,6 @@ function makeView(display, start = {}) {
  *   (not the screen's physical ppi).
  * @property {number} antialias MSAA samples for shapes drawn into the drums. Default 4.
  * @property {ViewShow} show The print (default), or one drum's master, by index or ink name.
- * @property {"paper" | "canvas"} [screenAnchor] Where tint dots sit: on the paper (default, as on a
- *   press), or fixed to the canvas while the artwork moves and scales (a screen-only look; solids
- *   and their edges stay on the paper). Takes effect with the masters on the paper (ADR-0014).
  * @typedef {import("./print/source.js").Effect} Effect
  * @typedef {Partial<Record<Effect, number | boolean>>} Effects
  * @typedef {Partial<Record<Effect, number | boolean>> & {rate?: number, registration?: number}} Boil
@@ -239,7 +236,6 @@ export class Press {
       ppi: options.dpi ?? 96,
       antialias: options.antialias ?? 4,
       show: "print",
-      screenAnchor: "paper",
       ...options.display,
     };
     /** @type {PressView} */
@@ -250,26 +246,6 @@ export class Press {
     this.maxDensity = options.maxDensity;
     /** Set once anything is drawn pinned; the print shader then reads the pinned mark. */
     this.pinnedUsed = false;
-    /**
-     * Internal, while ADR-0014 is built: make each drum's master in its own pass, then ink them,
-     * instead of one pass. Off by default; not part of the public API.
-     */
-    this._masters = !!(/** @type {any} */ (options)._masters);
-    /**
-     * Internal, with `_masters`: the drums cover the view plus this margin (1.5 = a quarter of the
-     * view on each side), at this many times the screen's resolution, on the paper (ADR-0014).
-     */
-    this._masterMargin = 1.5;
-    this._masterFine = 2;
-    /** Overrides drumLimit() (tests). */
-    this._drumLimit = 0;
-    /**
-     * The region of the paper the drums hold, with `_masters`: its top-left in sheet pixels at
-     * zoom 1 (canvas pixels, at the press's density 1), drum pixels per sheet pixel, and its size
-     * in drum pixels. Chosen when drums are drawn from scratch.
-     * @type {{at: number[], scale: number, step: number, w: number, h: number, key: string} | null}
-     */
-    this._region = null;
     /**
      * Effect strengths (0–1), live. `false` leaves an effect out of the shader, so switching it
      * on or off rebuilds the shader.
@@ -365,10 +341,6 @@ export class Press {
    * default view.
    */
   applyView() {
-    if (this._masters) {
-      this.applyDrawing(false);
-      return;
-    }
     const v = this.view;
     if (v.x === 0 && v.y === 0 && v.zoom === 1) return;
     const p = this.p;
@@ -376,108 +348,6 @@ export class Press {
     p.translate(-p.width / 2, -p.height / 2);
     p.scale(v.zoom);
     p.translate(p.width / 2 - v.x * k, p.height / 2 - v.y * k);
-  }
-
-  /**
-   * Maps drawing coordinates P (WEBGL: origin at the canvas center, in canvas pixels at zoom 1) to
-   * a drum's pixels s from its top-left: s = P·Z + C, for drawing on the sheet or pinned. W × H
-   * is the drum's size (p5 framebuffer units) and d its density.
-   * @param {boolean} pinned
-   * @param {boolean} [choose] Drawing is starting: choose the region again if the view left it.
-   * @returns {{W: number, H: number, Z: number, C: number[], d: number}}
-   */
-  drumSpace(pinned, choose = false) {
-    const p = this.p;
-    const W = p.width;
-    const H = p.height;
-    const v = this.view;
-    const k = this.pxPerUnit() / this.density();
-    if (!this._masters) {
-      const d = this.drumDensity();
-      if (pinned) return { W, H, Z: 1, C: [W / 2, H / 2], d };
-      return { W, H, Z: v.zoom, C: [(W / 2 - v.x * k) * v.zoom, (H / 2 - v.y * k) * v.zoom], d };
-    }
-    const r = this.region(choose);
-    const Zr = r.scale;
-    if (pinned) {
-      // Pinned: canvas pixels σ = P + (W, H)/2, at sheet pixels q = V + σ/zoom.
-      const Z = Zr / v.zoom;
-      return {
-        W: r.w,
-        H: r.h,
-        Z,
-        C: [(W / 2 / v.zoom + v.x * k - r.at[0]) * Zr, (H / 2 / v.zoom + v.y * k - r.at[1]) * Zr],
-        d: 1,
-      };
-    }
-    return { W: r.w, H: r.h, Z: Zr, C: [(W / 2 - r.at[0]) * Zr, (H / 2 - r.at[1]) * Zr], d: 1 };
-  }
-
-  /**
-   * Applies drumSpace(pinned) to drawing into a drum: p5's WEBGL origin is the drum's center.
-   * @param {boolean} pinned
-   */
-  applyDrawing(pinned) {
-    const p = this.p;
-    const { W, H, Z, C } = this.drumSpace(pinned, true);
-    p.translate(-W / 2 + C[0], -H / 2 + C[1]);
-    p.scale(Z);
-  }
-
-  /**
-   * With `_masters`, the region of the paper the drums hold (ADR-0014): the view plus a margin, at
-   * the screen's resolution times the fineness, in half-octave steps of the zoom, snapped to its
-   * pixel grid on the paper so a region drawn again lands on the same pixels. Kept while the view
-   * stays inside it at the same step; else chosen again, but only when drawing starts (`choose`):
-   * the print reads the drums in the region they were drawn in.
-   * @param {boolean} [choose]
-   */
-  region(choose = false) {
-    if (!choose && this._region) return this._region;
-    const p = this.p;
-    const v = this.view;
-    const k = this.pxPerUnit() / this.density();
-    const step = 2 ** (Math.ceil(2 * Math.log2(v.zoom) - 1e-9) / 2);
-    const at = [v.x * k, v.y * k];
-    const span = [p.width / v.zoom, p.height / v.zoom];
-    // The drums can't be larger than the GPU allows (p5 caps a framebuffer at the largest texture
-    // over the canvas's density): first the margin gives way, then the fineness.
-    const limit = this.drumLimit();
-    let m = this._masterMargin;
-    let scale = step * this.drumDensity() * this._masterFine;
-    const widest = () => Math.max(span[0], span[1]) * m * scale;
-    if (widest() > limit) m = Math.max(1, limit / (Math.max(span[0], span[1]) * scale));
-    if (widest() > limit) scale = limit / (Math.max(span[0], span[1]) * m);
-    const key = JSON.stringify([scale, p.width, p.height, m]);
-    const r = this._region;
-    const inside =
-      r &&
-      r.key === key &&
-      at[0] >= r.at[0] &&
-      at[1] >= r.at[1] &&
-      (at[0] + span[0] - r.at[0]) * scale <= r.w &&
-      (at[1] + span[1] - r.at[1]) * scale <= r.h;
-    if (inside) return r;
-    const from = [0, 1].map((i) => Math.floor((at[i] - (span[i] * (m - 1)) / 2) * scale) / scale);
-    this._region = {
-      at: from,
-      scale,
-      step,
-      w: Math.min(limit, Math.ceil(span[0] * m * scale)),
-      h: Math.min(limit, Math.ceil(span[1] * m * scale)),
-      key,
-    };
-    return this._region;
-  }
-
-  /**
-   * The largest drum, in pixels, that p5 will make: the GPU's largest texture over the canvas's
-   * pixel density (p5 caps framebuffers so). `_drumLimit` overrides it (tests).
-   */
-  drumLimit() {
-    if (this._drumLimit) return this._drumLimit;
-    const gl = this.p.drawingContext;
-    return Math.floor(gl.getParameter(gl.MAX_TEXTURE_SIZE) / this.p.pixelDensity());
   }
 
   /** Print pixels (at the press's density) per unit of `units`. */
@@ -515,24 +385,13 @@ export class Press {
    */
   ensurePrinter(fx, boiling) {
     const effects = EFFECTS.filter((e) => fx[e] !== false);
-    const anchor = this.display.screenAnchor ?? "paper";
-    if (anchor !== "paper" && anchor !== "canvas")
-      throw new Error(`riso: display.screenAnchor is "paper" or "canvas", got "${anchor}"`);
-    const key = `${effects}|${boiling}|${this.pinnedUsed}|${this._masters}|${anchor}`;
+    const key = `${effects}|${boiling}|${this.pinnedUsed}`;
     if (this.printer && key === this.printerKey) return;
     if (effects.length > 0) this.state.noise = noiseTexture(this.p);
     this.printer?.remove();
     this.printer = createPrinter(
       this.p,
-      {
-        drums: this.drums.length,
-        screens: this.screens,
-        effects,
-        boiling,
-        pinned: this.pinnedUsed,
-        masters: this._masters,
-        screenAnchor: this._masters ? anchor : "paper",
-      },
+      { drums: this.drums.length, screens: this.screens, effects, boiling, pinned: this.pinnedUsed },
       this.state,
     );
     this.printerKey = key;
@@ -748,14 +607,8 @@ export class Press {
     } else {
       this.masterView(this.drum(/** @type {number | string} */ (show)).index);
     }
-    if (this._masters) {
-      // The region the drums were drawn in (ADR-0014).
-      this.state.region = this.region();
-      this.state.regionDensity = pd;
-    }
     const key = JSON.stringify([
       this.printerKey,
-      this._masters ? this.state.region : null,
       [p.width, p.height, pd],
       this.state.view,
       this.state.sheet,
@@ -942,19 +795,9 @@ export class Drum {
     this.version++;
   }
 
-  /** Keeps both buffers at the canvas's size and the press's density (or the region's, ADR-0014). */
+  /** Keeps both buffers at the canvas's size and the press's density. */
   fit() {
     const p = this.press.p;
-    if (this.press._masters) {
-      const { W, H } = this.press.drumSpace(false);
-      for (const fb of [this.current, this.other]) {
-        if (fb.width !== W || fb.height !== H || fb.density !== 1) {
-          fb.resize(W, H);
-          fb.pixelDensity(1);
-        }
-      }
-      return;
-    }
     const d = this.press.drumDensity();
     fit(p, this.current, d);
     fit(p, this.other, d);
@@ -992,7 +835,6 @@ export class Drum {
     u.cell = (this.press.display.ppi * pd) / this.screen.lpi;
     u.visible = this.visible ? 1 : 0;
     u.invert = this.invert ? 1 : 0;
-    u.version = this.version;
   }
 }
 

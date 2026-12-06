@@ -56,11 +56,6 @@ export const EFFECTS = /** @type {const} */ ([
  *   is the paper's surface (tooth and paper texture).
  * @property {boolean} [pinned] Some drawing is pinned to the canvas (ADR-0009): read the drums'
  *   pinned mark and anchor those pixels' screen and texture to the canvas.
- * @property {"all" | "print" | number} [part] One pass (the default); the print pass, inking the
- *   masters in `state.masters`; or, for drum i, its master pass (ADR-0014).
- * @property {"paper" | "canvas"} [screenAnchor] With the masters: where tint dots sit (ADR-0014).
- *   "canvas": the print screens the tone with dots fixed to the canvas; solids and their edges
- *   still come from the master on the paper. Amplitude screens only (not grain or solid).
  */
 
 /** @param {number} x */
@@ -161,14 +156,9 @@ const wobble = (i) => `  const wq${i} = sp${i} / tu * 0.15 + oWobble${i};
  * @param {(typeof SCREENS)[number]} screen
  * @param {Set<Effect>} fx
  * @param {Map<string, string>} baked Baked field name → where to read it.
- * @param {boolean} [pinned]
- * @param {"all" | "master" | "print"} [part] All of it (one pass); the master only: the cut edge
- *   and the screen (ADR-0014); or the inking only, reading the master from `state.masters`.
  */
-function drumSource(i, screen, fx, baked, pinned = false, part = "all", anchor = "paper") {
+function drumSource(i, screen, fx, baked, pinned = false) {
   const d = `state.drums[${i}]`;
-  // Tint dots fixed to the canvas, screened in the print pass (ADR-0014).
-  const onCanvas = anchor === "canvas" && screen !== "grain" && screen !== "solid";
   const tu = fx.size > 0 || screen === "grain";
   const solid = fx.has("mottle");
   let s = `
@@ -177,21 +167,13 @@ function drumSource(i, screen, fx, baked, pinned = false, part = "all", anchor =
   const inv${i} = p.uniformFloat(() => ${d}.invert);
   const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
 `;
-  if (part === "print" && onCanvas) {
-    // The canvas's screen: as pinned drawing's, at the ruling's own size, never faded.
-    s += `  const scr${i} = p.uniformFloat(() => ${d}.screenPin);\n`;
+  if (screen !== "solid") s += anchored(pinned, `scr${i}`, "Float", `${d}.screenShown`, `${d}.screenPin`);
+  if (screen !== "grain" && screen !== "solid") {
     if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);\n`;
-    s += `  const cell${i} = p.uniformFloat(() => ${d}.cellPin);\n`;
-    s += `  const ph${i} = p.uniformVector4(() => ${d}.phasePin);\n`;
-  } else {
-    if (screen !== "solid") s += anchored(pinned, `scr${i}`, "Float", `${d}.screenShown`, `${d}.screenPin`);
-    if (screen !== "grain" && screen !== "solid") {
-      if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);\n`;
-      // The cell on screen, and where the screen's cells fall at this canvas's corner: fractional
-      // phase (and for bayer, the whole cell index mod 8). Pinned pixels use the canvas's.
-      s += anchored(pinned, `cell${i}`, "Float", `${d}.cellShown`, `${d}.cellPin`);
-      s += anchored(pinned, `ph${i}`, "Vector4", `${d}.phase`, `${d}.phasePin`);
-    }
+    // The cell on screen, and where the screen's cells fall at this canvas's corner: fractional
+    // phase (and for bayer, the whole cell index mod 8). Pinned pixels use the canvas's.
+    s += anchored(pinned, `cell${i}`, "Float", `${d}.cellShown`, `${d}.cellPin`);
+    s += anchored(pinned, `ph${i}`, "Vector4", `${d}.phase`, `${d}.phasePin`);
   }
   // Misregistration: this pass's sheet sits rotated about the sheet's center and shifted. A rotation
   // is a shift that grows with the distance from the center, (R − I)(S − C): outside the sheet it
@@ -199,38 +181,13 @@ function drumSource(i, screen, fx, baked, pinned = false, part = "all", anchor =
   s += `  const mq${i} = p.clamp(sheetQ + px / zoom, sheetH * -1.0, sheetH);
   const sp${i} = px + ([mr${i}.x * mq${i}.x - mr${i}.y * mq${i}.y, mr${i}.y * mq${i}.x + mr${i}.x * mq${i}.y] - [mr${i}.z, mr${i}.w]) * zoom;
   const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, size.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, size.y);
-`;
-  if (part !== "print")
-    s += `${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i} + wob${i})` : `sp${i}`} / size;
+${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i} + wob${i})` : `sp${i}`} / size;
   const raw${i} = p.getTexture(drum${i}, uv${i}).r;
   // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
 `;
   // Texture position: local, plus where the canvas sits on the sheet (folded into each field's offset).
   if (tu) s += `  const su${i} = sp${i} / tu;\n`;
-  if (part === "print") {
-    // The master pass made the master (R) and, for mottle, the solid mask (B), on the paper; the
-    // print reads it where this drum's pass lands, misregistered (ADR-0014).
-    s += `  const muv${i} = (sp${i} * mAt.x + [mAt.y, mAt.z]) / mSize;
-  const mt${i} = p.getTexture(master${i}, muv${i});
-`;
-    if (!onCanvas) {
-      s += `  let a${i} = mt${i}.r;\n`;
-      if (solid) s += `  const solid${i} = mt${i}.b;\n`;
-      return s + inkSource(i, fx);
-    }
-    // On the canvas: the tone (B) screened with dots fixed to the canvas; near full ink (full on
-    // the master's tone within a pixel and a half), the master's cut edge from the paper instead.
-    const tap = (/** @type {string} */ o) => `p.getTexture(master${i}, muv${i} + ${o} / mSize).b`;
-    s += `  let v${i} = mt${i}.b;
-  const full${i} = p.max(p.max(${tap("[1.5, 0.0]")}, ${tap("[-1.5, 0.0]")}), p.max(${tap("[0.0, 1.5]")}, ${tap("[0.0, -1.5]")}));
-  const onPaper${i} = p.smoothstep(0.9, 0.98, p.max(full${i}, v${i}));
-`;
-    s += screenSource(i, screen, fx, { edges: false, pos: "px" });
-    s += `  a${i} = p.mix(a${i}, mt${i}.r, onPaper${i});\n`;
-    if (solid) s += `  const solid${i} = p.smoothstep(0.72, 0.98, v${i});\n`;
-    return s + inkSource(i, fx);
-  }
   if (solid) {
     // Is this inside a big solid? Eight reads around the pixel, at a reach that wanders, so the
     // edge of the starved area is ragged rather than a straight inset line at print resolution.
@@ -246,30 +203,12 @@ function drumSource(i, screen, fx, baked, pinned = false, part = "all", anchor =
   }
   s += `  v${i} = p.clamp(v${i} + spread * 4.0 * v${i} * (1.0 - v${i}), 0.0, 1.0);\n`;
   // Fiber-scale raggedness on every edge.
+  const rag = (/** @type {number} */ k) => (fx.has("edges") ? ` + rag${i} * ${lit(k)}` : "");
   if (fx.has("edges")) {
     const n = baked.get(`rag${i}`) ?? nz(`su${i} * 0.45 + oEdges${i}`, "r");
     s += `  const rag${i} = (${n} - 0.5) * fxEdges;\n`;
   }
 
-  s += screenSource(i, screen, fx);
-  return part === "master" ? s : s + inkSource(i, fx);
-}
-
-/**
- * One drum's screen: strands statements that turn its tone `v<i>` into coverage `a<i>`, then fade
- * to tone where the screen is too small (`scr<i>`). Uses `cell<i>`, `ph<i>`, `ang<i>` and, with
- * edges, `rag<i>`.
- * @param {number} i
- * @param {(typeof SCREENS)[number]} screen
- * @param {Set<Effect>} fx
- * @param {{edges?: boolean, pos?: string}} [opts] Ragged edges (default: with the edges effect);
- *   the pixel position the screen is read at (default `sp<i>`).
- */
-function screenSource(i, screen, fx, opts = {}) {
-  const edges = opts.edges ?? fx.has("edges");
-  const pos = opts.pos ?? `sp${i}`;
-  const rag = (/** @type {number} */ k) => (edges ? ` + rag${i} * ${lit(k)}` : "");
-  let s = "";
   const rot = (/** @type {string} */ v) =>
     `[p.cos(ang${i}) * ${v}.x - p.sin(ang${i}) * ${v}.y, p.sin(ang${i}) * ${v}.x + p.cos(ang${i}) * ${v}.y] / cell${i} + [ph${i}.x, ph${i}.y]`;
   if (screen === "dot") {
@@ -278,7 +217,7 @@ function screenSource(i, screen, fx, opts = {}) {
     // tone, so the inked area equals the tone. (Thresholding the distance instead gives a 25%
     // tone 39% ink and flattens the midtones.) Per quarter cell, a dot of squared radius s covers
     // πs/4, less the part past the cell's diagonal once s > 1/2.
-    s += `  const r${i} = ${rot(`${pos}`)};
+    s += `  const r${i} = ${rot(`sp${i}`)};
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const fa${i} = p.abs(f${i}.x);
   const fb${i} = p.abs(f${i}.y);
@@ -291,14 +230,14 @@ function screenSource(i, screen, fx, opts = {}) {
   // edges keep the width they had in distance.
   const k${i} = p.max(0.7853982 - cut${i}, 0.02);
   const aa${i} = k${i} * 2.5 / cell${i};
-  let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - rank${i}${edges ? ` + rag${i} * 0.2 * k${i}` : ""}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
+  let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - rank${i}${fx.has("edges") ? ` + rag${i} * 0.2 * k${i}` : ""}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
 `;
   } else if (screen === "square" || screen === "elliptical") {
     // Like the round dot, ink covers exactly the tone's area. Here the spot value has no jumps,
     // and the edge is antialiased by how fast it changes per pixel. Square: diamonds in the cell
     // grid (|x| + |y|), corners meeting at 50% in a checkerboard, then square holes; the
     // threshold is exact. Elliptical: chain dots; the threshold comes from a table (screens.js).
-    s += `  const r${i} = ${rot(`${pos}`)};
+    s += `  const r${i} = ${rot(`sp${i}`)};
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const fa${i} = p.abs(f${i}.x);
   const fb${i} = p.abs(f${i}.y);
@@ -330,19 +269,19 @@ function screenSource(i, screen, fx, opts = {}) {
 `;
     }
     s += `  const w${i} = slope${i} * 0.7;
-  let a${i} = p.max(p.smoothstep(0.0 - w${i}, w${i}, th${i} - spot${i}${edges ? ` + rag${i} * 0.05 * cell${i} * slope${i}` : ""}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
+  let a${i} = p.max(p.smoothstep(0.0 - w${i}, w${i}, th${i} - spot${i}${fx.has("edges") ? ` + rag${i} * 0.05 * cell${i} * slope${i}` : ""}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
 `;
   } else if (screen === "bayer") {
     // Ordered dither: an 8×8 Bayer threshold matrix, one square dither dot per screen cell, so
     // lpi sets how coarse the pattern is. Square to the sheet, as a 1-bit master is: the screen
     // angle doesn't apply, nor ragged edges (dither dots are pixels). Each drum's matrix is
     // offset so overprints don't line up dot for dot.
-    s += `  const bc${i} = p.mod(p.floor(${pos} / cell${i} + [ph${i}.x, ph${i}.y]) + [ph${i}.z, ph${i}.w] + ${vec(3 * i, 5 * i)}, 8.0);
+    s += `  const bc${i} = p.mod(p.floor(sp${i} / cell${i} + [ph${i}.x, ph${i}.y]) + [ph${i}.z, ph${i}.w] + ${vec(3 * i, 5 * i)}, 8.0);
   const th${i} = p.getTexture(bayer, (bc${i} + 0.5) / 8.0).r;
   let a${i} = p.step(th${i}, v${i}) * p.step(0.004, v${i});
 `;
   } else if (screen === "line") {
-    s += `  const r${i} = (p.sin(ang${i}) * ${pos}.x + p.cos(ang${i}) * ${pos}.y) / cell${i} + ph${i}.x;
+    s += `  const r${i} = (p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y) / cell${i} + ph${i}.x;
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const aa${i} = 2.0 / cell${i};
   let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - p.abs(f${i})${rag(0.12)}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
@@ -358,16 +297,6 @@ function screenSource(i, screen, fx, opts = {}) {
   }
   // Zoomed far out (view.far "fade"), the screen gives way to the tone it averages to.
   if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});\n`;
-  return s;
-}
-
-/**
- * One drum's ink film and paper on its master `a<i>`: strands statements.
- * @param {number} i
- * @param {Set<Effect>} fx
- */
-function inkSource(i, fx) {
-  let s = "";
 
   // The ink film varies; the stencil doesn't. So these multiply the screened coverage, and a
   // solid stays solid. Roller streaks run along the feed; density drifts slowly across the sheet.
@@ -472,20 +401,7 @@ export function printSource(config) {
   // Pixel centers, local to the canvas.
   const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
-  const printPart = config.part === "print";
-  if (printPart) {
-    s +=
-      "  const mAt = p.uniformVector3(() => state.masterAt);\n  const mSize = p.uniformVector2(() => state.masterSize);\n";
-    for (let i = 0; i < drums; i++)
-      s += `  const master${i} = p.uniformTexture(() => state.masters[${i}]);\n`;
-  }
-  if (pinned && printPart) {
-    // Pinned where any drum's master carries the pinned mark (G) at this pixel.
-    s += "  let pin = 0.0;\n";
-    for (let i = 0; i < drums; i++)
-      s += `  pin = p.max(pin, p.getTexture(master${i}, (px * mAt.x + [mAt.y, mAt.z]) / mSize).g);\n`;
-    s += "  pin = p.step(0.5, pin);\n";
-  } else if (pinned) {
+  if (pinned) {
     // Pinned where any drum's last drawing at this pixel was pinned: its green channel above its
     // blue (the pinned mark). Gray written straight into a drum has them equal, so it isn't.
     s += "  let pin = 0.0;\n";
@@ -527,23 +443,7 @@ export function printSource(config) {
   } else if (sheet) {
     s += `  const fine = ${baked.get("fine")};\n`;
   }
-  const part = config.part ?? "all";
-  if (typeof part === "number") {
-    // The master pass for one drum: its master (R) and, for mottle, its solid mask (B).
-    const i = part;
-    s += drumSource(i, screens[i], fx, baked, pinned, "master");
-    // The pinned mark (green above blue) goes along in G for the print; B is the solid mask, or
-    // with tint dots on the canvas the tone for the print to screen.
-    const onCanvas = config.screenAnchor === "canvas" && screens[i] !== "grain" && screens[i] !== "solid";
-    const b = onCanvas ? `v${i}` : fx.has("mottle") ? `solid${i}` : "0.0";
-    s += `  const pmk${i} = p.getTexture(drum${i}, px / size);
-  p.filterColor.set([a${i}, p.clamp(pmk${i}.g - pmk${i}.b, 0.0, 1.0), ${b}, 1.0]);
-  p.filterColor.end();
-}`;
-    return s;
-  }
-  for (let i = 0; i < drums; i++)
-    s += drumSource(i, screens[i], fx, baked, pinned, part, config.screenAnchor);
+  for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked, pinned);
   for (let i = 0; i < drums; i++) s += `  const b${i} = 1.0 - a${i};\n`;
   // Yule–Nielsen modified Neugebauer: Demichel weights over the 2^N overlap colors.
   s += "  const e = [invN, invN, invN];\n  let acc = [0.0, 0.0, 0.0];\n";

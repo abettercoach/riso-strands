@@ -56,8 +56,6 @@ export class Placed {
     this.rotate = options.rotate ?? 0;
     this.pinned = options.pinned ?? false;
     this.frame = options.frame ?? true;
-    /** Where it was on the canvas at the last draw (CSS px), for drawing only what changed. @type {number[] | null} */
-    this.box = null;
   }
 
   /**
@@ -73,7 +71,7 @@ export class Placed {
       }
     }
     // Moving to where it is changes nothing, so the next draw can be skipped.
-    if (moved) this.art.changed(this);
+    if (moved) this.art.changed();
   }
 
   /**
@@ -84,7 +82,7 @@ export class Placed {
    */
   set(artwork, options = {}) {
     this.artwork = ready(artwork, options);
-    this.art.changed(this);
+    this.art.changed();
   }
 
   /** Takes it off the press. */
@@ -113,16 +111,7 @@ export class Art {
     this.placed = [];
     this.version = 0;
     this.lastKey = "";
-    // What changed since the last draw, so with masters on the paper only that is drawn again
-    // (ADR-0014): placements moved, replaced or placed; boxes of removed ones; or everything.
-    /** @type {Set<Placed>} */
-    this.touched = new Set();
-    /** @type {number[][]} */
-    this.gone = [];
-    this.full = true;
-    this.lastBase = "";
     /** Stats from the last draw. */
-    /** @type {{batches: number, instances: number, drawn: boolean, pending: boolean, within?: number[] | null}} */
     this.stats = { batches: 0, instances: 0, drawn: false, pending: false };
     this.renderer = createRenderer(this.p, press);
     this.type = createTypesetter(this.p, options);
@@ -206,7 +195,7 @@ export class Art {
   place(artwork, options = {}) {
     const pl = new Placed(this, ready(artwork, options), options);
     this.placed.push(pl);
-    this.changed(pl);
+    this.changed();
     return pl;
   }
 
@@ -214,9 +203,7 @@ export class Art {
   unplace(pl) {
     const i = this.placed.indexOf(pl);
     if (i >= 0) this.placed.splice(i, 1);
-    // What it covered is drawn again, without it.
-    if (pl.box) this.gone.push(pl.box);
-    this.changed(pl.box ? null : undefined);
+    this.changed();
   }
 
   /**
@@ -230,18 +217,12 @@ export class Art {
     // The same order changes nothing, so the next draw can be skipped.
     if (next.every((p, i) => p === this.placed[i])) return;
     this.placed = next;
-    this.changed(undefined);
+    this.changed();
   }
 
-  /**
-   * @param {Placed | null} [pl] What changed: a placement (moved, replaced, placed), nothing more
-   *   (null: a removal, its box noted), or anything (undefined: the next draw is a full one).
-   */
-  changed(pl) {
+  changed() {
     this.version++;
     this.settled = false;
-    if (pl) this.touched.add(pl);
-    else if (pl === undefined) this.full = true;
   }
 
   /** The drum that prints darkest (rich blacks hold the other inks back from it). */
@@ -268,25 +249,18 @@ export class Art {
     const p = this.p;
     const v = press.view;
     const darkest = this.darkest();
-    // With masters on the paper (ADR-0014) the drums hold a region of the paper: drawing it again
-    // is needed when the region changes, or (pinned drawing sits where the screen is) the view.
-    const region = press._masters ? (press.drumSpace(false, true), press._region) : null;
-    const where =
-      region && !this.placed.some((/** @type {any} */ pl) => pl.pinned)
-        ? [region.at, region.scale, region.w, region.h]
-        : [v.x, v.y, v.zoom, region && [region.at, region.scale]];
-    const keyNow = () =>
-      JSON.stringify([
-        this.version,
-        this.type.version,
-        where,
-        p.width,
-        p.height,
-        press.drumDensity(),
-        darkest,
-        press.drums.map((/** @type {any} */ d) => d.version),
-      ]);
-    const key = keyNow();
+    const key = JSON.stringify([
+      this.version,
+      this.type.version,
+      v.x,
+      v.y,
+      v.zoom,
+      p.width,
+      p.height,
+      press.drumDensity(),
+      darkest,
+      press.drums.map((/** @type {any} */ d) => d.version),
+    ]);
     if (key === this.lastKey) {
       this.stats.drawn = false;
       return;
@@ -294,7 +268,16 @@ export class Art {
     const k = press.pxPerUnit() / press.density();
     // What the type shows: the artwork and the view (not the drums, which this draw changes).
     this.type.frame(
-      JSON.stringify([this.version, this.type.version, where, p.width, p.height, press.drumDensity()]),
+      JSON.stringify([
+        this.version,
+        this.type.version,
+        v.x,
+        v.y,
+        v.zoom,
+        p.width,
+        p.height,
+        press.drumDensity(),
+      ]),
     );
     const scene = buildScene(this.placed, {
       W: p.width,
@@ -307,106 +290,27 @@ export class Art {
       drumOf: (/** @type {string} */ name) =>
         press.drums.find((/** @type {any} */ d) => d.inkName === name)?.index ?? -1,
       drumDensity: press.drumDensity(),
-      // Drum pixels per drawing unit, for setting type sharp enough for the drums.
-      // The region in drawing px: sheet pixels at zoom 1, from the canvas's center.
-      area: region
-        ? [
-            region.at[0] - p.width / 2,
-            region.at[1] - p.height / 2,
-            region.at[0] - p.width / 2 + region.w / region.scale,
-            region.at[1] - p.height / 2 + region.h / region.scale,
-          ]
-        : undefined,
-      devicePx: region
-        ? (/** @type {boolean} */ pinned) => {
-            const sp = press.drumSpace(pinned);
-            return sp.Z * sp.d;
-          }
-        : undefined,
       text: (o, t, emit, env) => this.type.emitText(o, t, emit, env),
     });
-    // With masters on the paper, when only some placements changed (and nothing else: the region
-    // or view, type, the darkest ink, other drawing), draw only where they were and are now.
-    const base = () =>
-      JSON.stringify([
-        this.type.version,
-        where,
-        p.width,
-        p.height,
-        press.drumDensity(),
-        darkest,
-        press.drums.map((/** @type {any} */ d) => d.version),
-      ]);
-    const boxes = this.placed.map(() => /** @type {number[] | null} */ (null));
-    for (const it of scene.items) {
-      const b = boxes[it.pl];
-      const n = it.box;
-      boxes[it.pl] = b
-        ? [Math.min(b[0], n[0]), Math.min(b[1], n[1]), Math.max(b[2], n[2]), Math.max(b[3], n[3])]
-        : [...n];
-    }
-    /** @type {number[] | null} */
-    let within = null;
-    if (press._masters && !this.full && this.lastKey !== "" && this.lastBase === base()) {
-      let d = /** @type {number[] | null} */ (null);
-      const add = (/** @type {number[] | null} */ b) => {
-        if (b)
-          d = d
-            ? [Math.min(d[0], b[0]), Math.min(d[1], b[1]), Math.max(d[2], b[2]), Math.max(d[3], b[3])]
-            : [...b];
-      };
-      for (const b of this.gone) add(b);
-      this.placed.forEach((pl, i) => {
-        if (this.touched.has(pl)) {
-          add(pl.box);
-          add(boxes[i]);
-        }
-      });
-      // Canvas px σ to drum px: drawing P = σ / zoom + view − W/2, then s = P·Z + C.
-      const { Z, C } = press.drumSpace(false);
-      const D = /** @type {number[] | null} */ (d);
-      within = D
-        ? [0, 1, 2, 3].map((j) => {
-            const xy = j % 2;
-            const P = D[j] / v.zoom + (xy ? v.y : v.x) * k - (xy ? p.height : p.width) / 2;
-            const sv = P * Z + C[xy];
-            return j < 2 ? Math.floor(sv) - 1 : Math.ceil(sv) + 1;
-          })
-        : [0, 0, 0, 0];
-    }
-    const from = JSON.stringify(press.drums.map((/** @type {any} */ d) => d.version));
-    const r = this.renderer.draw(scene, { darkest, atlas: this.type.atlas, within });
-    const to = JSON.stringify(press.drums.map((/** @type {any} */ d) => d.version));
-    if (press._masters) {
-      // Tell the print which rectangle changed, so it makes the masters again only there.
-      const prev = press.state.damage;
-      if (!within) press.state.damage = null;
-      else if (prev && prev.to === from) {
-        const a = prev.rect;
-        press.state.damage = {
-          rect: [
-            Math.min(a[0], within[0]),
-            Math.min(a[1], within[1]),
-            Math.max(a[2], within[2]),
-            Math.max(a[3], within[3]),
-          ],
-          from: prev.from,
-          to,
-        };
-      } else press.state.damage = { rect: within, from, to };
-    }
-    this.placed.forEach((pl, i) => {
-      pl.box = boxes[i];
-    });
-    this.touched.clear();
-    this.gone = [];
-    this.full = false;
-    this.lastBase = base();
+    const r = this.renderer.draw(scene, { darkest, atlas: this.type.atlas });
     const pending = this.type.pending;
     this.settled = !pending;
-    this.stats = { ...r, drawn: true, pending, within };
+    this.stats = { ...r, drawn: true, pending };
     // Type still waiting for the atlas: draw again next frame.
-    this.lastKey = pending ? "" : keyNow();
+    this.lastKey = pending
+      ? ""
+      : JSON.stringify([
+          this.version,
+          this.type.version,
+          v.x,
+          v.y,
+          v.zoom,
+          p.width,
+          p.height,
+          press.drumDensity(),
+          darkest,
+          press.drums.map((/** @type {any} */ d) => d.version),
+        ]);
     if (!pending && this.waiting.length) {
       this.type.fontsReady.then(() => {
         for (const w of this.waiting.splice(0)) w();

@@ -143,13 +143,15 @@ export class Swatch {
   gradientMap(slot) {
     const press = this.press;
     const p = press.p;
+    const W = p.width;
+    const H = p.height;
     const pinned = this.pinned;
-    // Drawing coordinates P (WEBGL: origin at the canvas center) to the drum's pixels s from its
-    // top-left: s = P·Z + C (the press's view, unless pinned; the region with masters, ADR-0014).
+    // Drawing coordinates P (WEBGL: origin at the canvas center) to canvas pixels s from the
+    // top-left: s = P·Z + C (the press's view, unless pinned).
     const k = press.pxPerUnit() / press.density();
-    const { W, H, Z, C } = press.drumSpace(pinned);
-    const CW = p.width;
-    const CH = p.height;
+    const v = press.view;
+    const Z = pinned ? 1 : v.zoom;
+    const C = pinned ? [W / 2, H / 2] : [(W / 2 - v.x * k) * Z, (H / 2 - v.y * k) * Z];
     /** @type {[number, number, number, number]} */
     let box;
     const over = this.over;
@@ -157,14 +159,14 @@ export class Swatch {
       const b = press.composer.drawnBox(slot);
       box = b
         ? [(b[0] - C[0]) / Z, (b[1] - C[1]) / Z, (b[2] - b[0]) / Z, (b[3] - b[1]) / Z]
-        : [-CW / 2, -CH / 2, CW, CH];
+        : [-W / 2, -H / 2, W, H];
     } else if (over) {
       box = over;
     } else if (pinned) {
-      box = [-CW / 2, -CH / 2, CW, CH];
+      box = [-W / 2, -H / 2, W, H];
     } else {
-      const sheet = press.sheet ?? [CW / k, CH / k];
-      box = [-CW / 2, -CH / 2, sheet[0] * k, sheet[1] * k];
+      const sheet = press.sheet ?? [W / k, H / k];
+      box = [-W / 2, -H / 2, sheet[0] * k, sheet[1] * k];
     }
     // P from the drum's texture coordinates uv (v down, as the canvas): P = uv·(W, H)/Z − C/Z.
     const ax = W / Z;

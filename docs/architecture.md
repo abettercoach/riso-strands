@@ -111,8 +111,8 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
    *(ADR-0003)*
 
    Tried and set aside (ADR-0014, ADR-0015): masters made on change, on the paper and finer than
-   the screen. The look was right; full redraws cost 40–70 ms. The code stays behind an internal
-   switch (`_masters`, off). Findings: `spikes/09-stencil/README.md`.
+   the screen. The look was right; full redraws cost 40–70 ms. The preview code was removed
+   (#126, ADR-0016). Findings: `spikes/09-stencil/README.md`.
 4. **Texture effects come from textures, not `noise()`.** Fields that don't boil are baked with
    p5's `noise()` in sheet space, at a power-of-two scale at or below the view's zoom, over the
    view plus a margin; they're baked again when the view leaves that area, crosses a zoom step,
