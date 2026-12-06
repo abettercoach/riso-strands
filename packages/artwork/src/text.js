@@ -4,7 +4,7 @@
 // same at every size and moving it never lays it out again. Each line is stamped into the atlas
 // (atlas.js) keyed by what it shows, as a signed distance field (distance.js) at the level of 8,
 // 16, 32 or 64 px per em that matches its size on screen; bigger type enlarges the 64 stamp. Type
-// smaller on screen than `greekBelow` prints as gray bars ("greeking").
+// smaller on screen than `redactedBelow` prints as gray bars, redacted.
 
 import { createAtlas } from "./atlas.js";
 import { imageOf } from "./distance.js";
@@ -28,7 +28,7 @@ const SMALL_PX = 32000;
 /** Time a slice of making fields ahead may take before letting the page go on. */
 const AHEAD_MS = 8;
 /** Type under this many device px per em on screen prints as gray bars, by default. */
-const GREEK_BELOW = 8;
+const REDACTED_BELOW = 8;
 
 /**
  * @typedef {object} FontSpec
@@ -58,12 +58,12 @@ const GREEK_BELOW = 8;
 
 /**
  * @param {any} p
- * @param {{fonts?: FontSpec[], defaultFont?: string, atlasSize?: number, greekBelow?: number, keptMB?: number}} options
+ * @param {{fonts?: FontSpec[], defaultFont?: string, atlasSize?: number, redactedBelow?: number, keptMB?: number}} options
  */
 export function createTypesetter(p, options) {
   const fallback = options.defaultFont ?? "sans-serif";
   const A = options.atlasSize ?? 2048;
-  const greekBelow = options.greekBelow ?? GREEK_BELOW;
+  const redactedBelow = options.redactedBelow ?? REDACTED_BELOW;
   const measure = /** @type {CanvasRenderingContext2D} */ (document.createElement("canvas").getContext("2d"));
   /** @type {Map<string, Line[]>} */
   const layouts = new Map();
@@ -415,7 +415,7 @@ export function createTypesetter(p, options) {
     const styleOf = (part) =>
       env.styleOf?.(part, [cx, cy, hw, hh], angle) ?? solidStyle([cx, cy, hw, hh], angle);
     // Too small to read: gray bars, by size on screen alone.
-    if (st.size * dev < greekBelow) {
+    if (st.size * dev < redactedBelow) {
       for (const part of fillParts.length ? fillParts : outlineParts) {
         emit.style = styleOf(part);
         emit.item(part.ink, box, () => {

@@ -6,7 +6,7 @@
   not the view, and the shelf used longest ago is distributed (as a compositor returns used type
   to the case) to make room: no more starting over while zooming or when the artwork changes, and
   no more setting all type softer at once (a stamp with no room is set a level below, alone). Gray
-  bars only below a size on screen: `riso.artwork(press, { greekBelow })`, default 8 device px
+  bars only below a size on screen: `riso.artwork(press, { redactedBelow })`, default 8 device px
   per em (was 6). `art.type.squeeze` is gone; `art.type.softer` and `art.type.distributed` count
   what happened. (#127)
 - Artwork type as distance fields (ADR-0016): each line stamped at the level of 8, 16, 32 or 64

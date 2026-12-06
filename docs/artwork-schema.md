@@ -104,7 +104,7 @@ Every object has `type`. Positions are from the parent's top-left (the frame's o
 | `wrap` | true | wrap at the box's width minus the inset; `false` breaks only at `\n` | |
 | `outline` | none | `{ "width": 3, "swatch": "b", "only": false }` | `outline`, `outlineSw`, `outlineOnly` |
 
-The box's height doesn't clip type. Type smaller on screen than `greekBelow` (an option of
+The box's height doesn't clip type. Type smaller on screen than `redactedBelow` (an option of
 `riso.artwork()`, default 8 device pixels per em) prints as gray bars, the same at every zoom.
 
 **Patterns** (`pattern` on any shape or type): cut patterns, drawn into the drums with hard
