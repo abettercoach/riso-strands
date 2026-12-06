@@ -121,14 +121,17 @@ test("type off the canvas isn't set; type that doesn't fit at its size is set sm
      // 40 words on the canvas in a 1024-px atlas: it can't hold them all at their size.
      const many = riso.artwork(press, { atlasSize: 1024 });
      many.place(doc(Array.from({ length: 40 }, (_, i) => word((i % 8) * 16 - 30, Math.floor(i / 8) * 12 - 30, i))));
-     let draws = 0;
-     let bars = 0;
-     while (draws < 60 && (draws === 0 || many.stats.pending)) { many.draw(); bars = Math.max(bars, many.type.bars); draws++; }
-     return { offSettled, manySettled: !many.stats.pending, draws, bars, softer: many.type.softer };`,
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     return (async () => {
+       let draws = 0;
+       let bars = 0;
+       while (draws < 200 && (draws === 0 || many.stats.pending)) { many.draw(); bars = Math.max(bars, many.type.bars); draws++; await tick(); }
+       return { offSettled, manySettled: !many.stats.pending, draws, bars, softer: many.type.softer };
+     })();`,
   );
   expect(r.offSettled).toBe(true);
   expect(r.manySettled).toBe(true);
-  expect(r.draws).toBeLessThan(60);
+  expect(r.draws).toBeLessThan(200);
   expect(r.bars).toBe(0);
   expect(r.softer).toBeGreaterThan(0);
   expect(r.softer).toBeLessThan(40);
@@ -144,12 +147,15 @@ test("more type on screen than the atlas holds at any size: it settles, and only
      const word = (x, y, i) => ({ type: "text", x, y, w: 120, h: 60, text: "Wg" + i, size: 40, inks: { 0: 1 } });
      const art = riso.artwork(press, { atlasSize: 256 });
      art.place(doc(Array.from({ length: 40 }, (_, i) => word((i % 8) * 16 - 30, Math.floor(i / 8) * 12 - 30, i))));
-     let draws = 0;
-     while (draws < 60 && (draws === 0 || art.stats.pending)) { art.draw(); draws++; }
-     return { settled: !art.stats.pending, draws, bars: art.type.bars };`,
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     return (async () => {
+       let draws = 0;
+       while (draws < 200 && (draws === 0 || art.stats.pending)) { art.draw(); draws++; await tick(); }
+       return { settled: !art.stats.pending, draws, bars: art.type.bars };
+     })();`,
   );
   expect(r.settled).toBe(true);
-  expect(r.draws).toBeLessThan(60);
+  expect(r.draws).toBeLessThan(200);
   expect(r.bars).toBeGreaterThan(0);
   expect(r.bars).toBeLessThan(40);
 });
@@ -164,8 +170,11 @@ test("one big stamp stays within the atlas, so the type beside it stays sharp", 
      // A row of small words, then a letter taller than half the atlas.
      const small = Array.from({ length: 6 }, (_, i) => ({ type: "text", x: i * 90, y: 0, w: 90, h: 40, text: "Wg" + i, size: 24, inks: { 0: 1 } }));
      art.place(doc([...small, { type: "text", x: 0, y: 0, w: 600, h: 560, text: "A", size: 500, inks: { 0: 1 } }]));
-     for (let i = 0; i < 40 && (i === 0 || art.stats.pending); i++) art.draw();
-     return { softer: art.type.softer, pending: art.stats.pending, bars: art.type.bars };`,
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     return (async () => {
+       for (let i = 0; i < 200 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+       return { softer: art.type.softer, pending: art.stats.pending, bars: art.type.bars };
+     })();`,
   );
   expect(r.softer).toBe(0);
   expect(r.pending).toBe(false);
@@ -180,16 +189,19 @@ test("zooming leaves no type set softer, and no frame of bars", async ({ page })
      const art = riso.artwork(press, { atlasSize: 384 });
      // More words than a frame's budget, all on screen at every zoom here.
      art.place(doc(Array.from({ length: 30 }, (_, i) => ({ type: "text", x: (i % 6) * 21, y: Math.floor(i / 6) * 12, w: 21, h: 12, text: "Wg" + i, size: 10, inks: { 0: 1 } }))));
-     const settle = () => { for (let i = 0; i < 40 && (i === 0 || art.stats.pending); i++) art.draw(); };
-     settle();
-     let bars = 0;
-     for (const z of [0.9, 1.2, 1.5, 1.8, 2.4, 3.3, 2.4, 1.8, 1.5, 1.2, 1, 0.9, 1.2]) {
-       press.view.zoom = z;
-       for (let k = 0; k < 2; k++) { art.draw(); bars = Math.max(bars, art.type.bars); }
-     }
-     press.view.zoom = 1;
-     settle();
-     return { bars, softer: art.type.softer, pending: art.stats.pending };`,
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const settle = async () => { for (let i = 0; i < 200 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); } };
+     return (async () => {
+       await settle();
+       let bars = 0;
+       for (const z of [0.9, 1.2, 1.5, 1.8, 2.4, 3.3, 2.4, 1.8, 1.5, 1.2, 1, 0.9, 1.2]) {
+         press.view.zoom = z;
+         for (let k = 0; k < 2; k++) { art.draw(); bars = Math.max(bars, art.type.bars); await tick(); }
+       }
+       press.view.zoom = 1;
+       await settle();
+       return { bars, softer: art.type.softer, pending: art.stats.pending };
+     })();`,
   );
   expect(r.bars).toBe(0);
   expect(r.softer).toBe(0);
@@ -244,17 +256,123 @@ test("zooming, type not set yet shows its last piece stretched, not bars", async
      const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
      // More words than one frame's budget sets, all on the canvas.
      art.place(doc(Array.from({ length: 40 }, (_, i) => ({ type: "text", x: (i % 8) * 16, y: Math.floor(i / 8) * 12, w: 16, h: 12, text: "W" + i, size: 12, inks: { 0: 1 } }))));
-     for (let i = 0; i < 10 && (i === 0 || art.stats.pending); i++) art.draw();
-     const settled = !art.stats.pending;
-     // A zoom across a level (12 to 17 device px per em: 16 to 32), most words still on the
-     // canvas: every stamp needs setting again, more than a frame's budget.
-     press.view.zoom = 1.4;
-     art.draw();
-     return { settled, pending: art.stats.pending, bars: art.type.bars };`,
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     return (async () => {
+       for (let i = 0; i < 200 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+       const settled = !art.stats.pending;
+       // A zoom across a level (12 to 17 device px per em: 16 to 32), most words still on the
+       // canvas: every stamp needs setting again, more than a frame's budget.
+       press.view.zoom = 1.4;
+       art.draw();
+       return { settled, pending: art.stats.pending, bars: art.type.bars };
+     })();`,
   );
   expect(r.settled).toBe(true);
   expect(r.pending).toBe(true);
   expect(r.bars).toBe(0);
+});
+
+// Draws while waiting: each frame lets the page (and the worker) go on.
+const PUMP = `const tick = () => new Promise((r) => setTimeout(r, 0));
+  const drawUntil = async (cond, n = 300) => { for (let i = 0; i < n && (i === 0 || !cond()); i++) { art.draw(); await tick(); } };`;
+
+test("a deck placed and readied: zooming across levels shows no bars, its fields made off the main thread", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     ${PUMP}
+     art.place(doc(Array.from({ length: 40 }, (_, i) => ({ type: "text", x: (i % 8) * 16, y: Math.floor(i / 8) * 12, w: 16, h: 12, text: "W" + i, size: 12, inks: { 0: 1 } }))));
+     return (async () => {
+       let done = false;
+       art.ready().then(() => { done = true; });
+       await drawUntil(() => done);
+       const atLoad = art.type.fields.made;
+       let bars = 0;
+       for (const z of [1.4, 2, 3, 2, 1.4, 1]) {
+         press.view.zoom = z;
+         for (let k = 0; k < 15; k++) { art.draw(); bars = Math.max(bars, art.type.bars); await tick(); }
+       }
+       await drawUntil(() => !art.stats.pending);
+       return { done, atLoad, onMain: art.type.fields.made - atLoad, off: art.type.fields.madeOff, bars, pending: art.stats.pending };
+     })();`,
+  );
+  expect(r.done).toBe(true);
+  expect(r.atLoad).toBeGreaterThan(0);
+  expect(r.onMain).toBe(0);
+  expect(r.off).toBeGreaterThan(0);
+  expect(r.bars).toBe(0);
+  expect(r.pending).toBe(false);
+});
+
+test("the minified build's worker makes fields too", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     ${PUMP}
+     art.place(doc([{ type: "text", x: 0, y: 0, w: 128, h: 64, text: "Wg", size: 20, inks: { 0: 1 } }]));
+     return (async () => {
+       let done = false;
+       art.ready().then(() => { done = true; });
+       await drawUntil(() => done);
+       press.view.zoom = 4;
+       await drawUntil(() => !art.stats.pending);
+       let solid = 0;
+       for (let x = 0; x < 128; x++) for (let y = 0; y < 64; y++) if (drumAt(0, x, y) > 240) solid++;
+       return { off: art.type.fields.madeOff, solid, pending: art.stats.pending };
+     })();`,
+    { min: true },
+  );
+  expect(r.off).toBeGreaterThan(0);
+  expect(r.solid).toBeGreaterThan(200);
+  expect(r.pending).toBe(false);
+});
+
+test("without workers, fields are made on the main thread", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `globalThis.Worker = undefined;
+     ${SETUP()}
+     ${PUMP}
+     art.place(doc(Array.from({ length: 10 }, (_, i) => ({ type: "text", x: (i % 5) * 25, y: Math.floor(i / 5) * 30, w: 25, h: 30, text: "W" + i, size: 20, inks: { 0: 1 } }))));
+     return (async () => {
+       let done = false;
+       art.ready().then(() => { done = true; });
+       await drawUntil(() => done);
+       press.view.zoom = 3;
+       await drawUntil(() => !art.stats.pending);
+       return { done, made: art.type.fields.made, off: art.type.fields.madeOff, pending: art.stats.pending, bars: art.type.bars };
+     })();`,
+  );
+  expect(r.done).toBe(true);
+  expect(r.made).toBeGreaterThan(0);
+  expect(r.off).toBe(0);
+  expect(r.pending).toBe(false);
+  expect(r.bars).toBe(0);
+});
+
+test("stamps distributed from the atlas come back from the fields kept, not made again", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     const art = riso.artwork(press, { atlasSize: 256 });
+     ${PUMP}
+     art.place(doc(Array.from({ length: 300 }, (_, i) => ({ type: "text", x: (i % 150) * 40, y: Math.floor(i / 150) * 30, w: 40, h: 30, text: "Wg" + i, size: 16, inks: { 0: 1 } }))));
+     return (async () => {
+       let done = false;
+       art.ready().then(() => { done = true; });
+       await drawUntil(() => done);
+       const pan = async () => { for (let x = 0; x < 6000; x += 200) { press.view.x = x; await drawUntil(() => !art.stats.pending, 40); } };
+       await pan();
+       const made = art.type.fields.made + art.type.fields.madeOff;
+       await pan();
+       return { distributed: art.type.distributed, again: art.type.fields.made + art.type.fields.madeOff - made };
+     })();`,
+  );
+  expect(r.distributed).toBeGreaterThan(0);
+  expect(r.again).toBe(0);
 });
 
 test("type takes a pattern and a gradient, as shapes do", async ({ page }) => {

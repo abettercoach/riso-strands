@@ -7,7 +7,8 @@
 // smaller on screen than `greekBelow` prints as gray bars ("greeking").
 
 import { createAtlas } from "./atlas.js";
-import { toDistanceField } from "./distance.js";
+import { imageOf } from "./distance.js";
+import { createFields } from "./fields.js";
 import { apply, KIND, solidStyle } from "./scene.js";
 import { DEFAULTS } from "./schema.js";
 
@@ -20,6 +21,12 @@ const BUDGET = 16;
 const BUDGET_MS = 4;
 /** Stamp levels, device px per em: each stamp is drawn at the smallest at least its size on screen. */
 const LEVELS = [8, 16, 32, 64];
+/** Levels made for everything placed, ahead of time; the larger ones are made when first needed. */
+const AHEAD = [8, 16];
+/** A stamp this small (device px) costs under about a millisecond to make: made at once when it must. */
+const SMALL_PX = 32000;
+/** Time a slice of making fields ahead may take before letting the page go on. */
+const AHEAD_MS = 8;
 /** Type under this many device px per em on screen prints as gray bars, by default. */
 const GREEK_BELOW = 8;
 
@@ -51,7 +58,7 @@ const GREEK_BELOW = 8;
 
 /**
  * @param {any} p
- * @param {{fonts?: FontSpec[], defaultFont?: string, atlasSize?: number, greekBelow?: number}} options
+ * @param {{fonts?: FontSpec[], defaultFont?: string, atlasSize?: number, greekBelow?: number, keptMB?: number}} options
  */
 export function createTypesetter(p, options) {
   const fallback = options.defaultFont ?? "sans-serif";
@@ -169,6 +176,35 @@ export function createTypesetter(p, options) {
   }
 
   const atlas = createAtlas(p, A);
+  // A field made off the main thread arrived: what shows changes, so the artwork draws again.
+  const fields = createFields({ capBytes: (options.keptMB ?? 32) * 1e6, onReady: () => version++ });
+  /** A canvas for drawing a stamp's coverage off the atlas. */
+  const scratch = /** @type {CanvasRenderingContext2D} */ (
+    document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+  );
+  /**
+   * A stamp's coverage, drawn white on black at `w` × `h` device pixels.
+   * @param {number} w @param {number} h @param {(c: CanvasRenderingContext2D) => void} drawFn
+   */
+  function coverage(w, h, drawFn) {
+    const iw = Math.max(1, Math.min(A - 2, Math.ceil(w)));
+    const ih = Math.max(1, Math.min(A - 2, Math.ceil(h)));
+    if (scratch.canvas.width < iw) scratch.canvas.width = iw;
+    if (scratch.canvas.height < ih) scratch.canvas.height = ih;
+    scratch.save();
+    scratch.fillStyle = "#000";
+    scratch.fillRect(0, 0, iw, ih);
+    scratch.beginPath();
+    scratch.rect(0, 0, iw, ih);
+    scratch.clip();
+    scratch.fillStyle = "#fff";
+    scratch.strokeStyle = "#fff";
+    drawFn(scratch);
+    scratch.restore();
+    return scratch.getImageData(0, 0, iw, ih);
+  }
+  /** Making fields ahead for what's placed: making them, or set again after fonts changed. */
+  let preparing = false;
   const state = {
     budget: BUDGET,
     /** Type waiting for a stamp (or a sharper one): draw again. */
@@ -189,8 +225,10 @@ export function createTypesetter(p, options) {
   };
 
   /**
-   * The stamp for `key`, drawn by `drawFn` at `w` × `h` device pixels if it isn't there. Null when
-   * the frame's budget is spent (unless `must`: nothing can stand in) or no room can be made.
+   * The stamp for `key` in the atlas: there already, copied in from the fields kept, or (not made
+   * yet) its coverage drawn and its field made off the main thread while something stands in. Null
+   * when waiting (the frame's budget is spent, or its field is on its way) or no room can be made.
+   * `must`: nothing can stand in, so it's made now, whatever the budget.
    * @param {string} key
    * @param {number} w
    * @param {number} h
@@ -199,14 +237,39 @@ export function createTypesetter(p, options) {
    * @param {boolean} must
    */
   function stamp(key, w, h, drawFn, spread, must) {
+    if (preparing) {
+      if (!fields.has(key)) fields.make(key, coverage(w, h, drawFn), spread, true);
+      return null;
+    }
     const hit = atlas.get(key);
     if (hit) return hit;
-    if ((state.budget <= 0 || state.ms >= BUDGET_MS) && !must) {
+    const canWork = (state.budget > 0 && state.ms < BUDGET_MS) || must;
+    if (!canWork) {
       state.pending = true;
       return null;
     }
     const t0 = performance.now();
-    const e = atlas.add(key, w, h, drawFn, (c, x, y, sw, sh) => toDistanceField(c, x, y, sw, sh, spread));
+    if (!fields.has(key)) {
+      if (fields.busy(key) && !must) {
+        state.pending = true;
+        return null;
+      }
+      const made = fields.make(key, coverage(w, h, drawFn), spread, must);
+      if (!made) {
+        state.ms += performance.now() - t0;
+        state.budget--;
+        state.pending = true;
+        return null;
+      }
+    }
+    const f = /** @type {import("./fields.js").Field} */ (fields.get(key));
+    const e = atlas.add(
+      key,
+      w,
+      h,
+      () => {},
+      (c, x, y) => c.putImageData(imageOf(f.data, f.w, f.h), x, y),
+    );
     state.ms += performance.now() - t0;
     if (e) state.budget--;
     return e;
@@ -236,6 +299,67 @@ export function createTypesetter(p, options) {
     layouts.clear();
     version++;
     state.reset = true;
+    fields.clear();
+    if (placedNow) for (const a of placedNow()) prepare(a);
+  }
+
+  // Making fields ahead: the small levels of every text placed, in slices between frames.
+  /** @type {any[]} */
+  const ahead = [];
+  /** @type {(() => void)[]} */
+  const whenAhead = [];
+  let pumping = false;
+  /** @type {(() => any[]) | null} What's placed, for making fields again when fonts change. */
+  let placedNow = null;
+  const T0 = { s: 1, angle: 0, cos: 1, sin: 0, tx: 0, ty: 0 };
+  const noEmit = /** @type {any} */ ({ style: null, item() {}, push() {} });
+  const onePart = () => [{ ink: {} }];
+  /** @param {any[]} items @param {any[]} out */
+  const textsIn = (items, out) => {
+    for (const o of items) {
+      if (o.type === "text") out.push(o);
+      if (o.items) textsIn(o.items, out);
+    }
+    return out;
+  };
+  /**
+   * Makes the small levels' fields of an artwork's type ahead of time, a slice at a time.
+   * @param {any} artwork Parsed artwork.
+   */
+  function prepare(artwork) {
+    ahead.push(...textsIn(artwork.items ?? [], []));
+    if (!pumping) {
+      pumping = true;
+      fontsReady.then(() => setTimeout(pump, 0));
+    }
+  }
+  function pump() {
+    const t0 = performance.now();
+    preparing = true;
+    try {
+      while (ahead.length && performance.now() - t0 < AHEAD_MS) {
+        const o = ahead.shift();
+        const size = Math.max(o.size ?? DEFAULTS.size, 1e-6);
+        for (const lv of AHEAD) {
+          const env = {
+            inkOf: onePart,
+            swatchInk: onePart,
+            devicePx: lv / size,
+            visible: () => [0, 0, 1e9, 1e9],
+            styleOf: () => null,
+          };
+          emitText(o, T0, noEmit, /** @type {any} */ (env));
+        }
+      }
+    } finally {
+      preparing = false;
+      state.bars = 0;
+    }
+    if (ahead.length) setTimeout(pump, 0);
+    else {
+      pumping = false;
+      for (const w of whenAhead.splice(0)) w();
+    }
   }
   const onFonts = () => fontsChanged();
   document.fonts?.addEventListener?.("loadingdone", onFonts);
@@ -361,36 +485,59 @@ export function createTypesetter(p, options) {
      */
     const stampFor = (stroke, must) => {
       const keyAt = (/** @type {number} */ lv) => keyOf(stroke, scaleFor(lv));
-      const own = atlas.get(keyAt(level));
-      if (own) return own;
-      // At its level, unless it had no room there already (it would push others out every frame).
-      if (!state.noRoom.has(keyAt(level))) {
-        const sc = scaleFor(level);
-        const e = stamp(
-          keyAt(level),
+      /** @param {number} lv @param {boolean} now */
+      const at = (lv, now) => {
+        const sc = scaleFor(lv);
+        return stamp(
+          keyAt(lv),
           (qx1 - qx0) * sc,
           (qy1 - qy0) * sc,
           drawAt(stroke, sc),
           (sc * st.size) / 8,
-          must,
+          now,
         );
+      };
+      if (preparing) {
+        at(level, false);
+        return null;
+      }
+      const own = atlas.get(keyAt(level));
+      if (own) return own;
+      // The sharpest level below that's in the atlas or kept (copying a kept field makes nothing).
+      const below = () => {
+        for (const lv of levels.slice(1)) {
+          const hit = atlas.get(keyAt(lv));
+          if (hit) return hit;
+        }
+        for (const lv of levels.slice(1)) {
+          if (!fields.has(keyAt(lv))) continue;
+          const e = at(lv, true);
+          if (e) return e;
+        }
+        return null;
+      };
+      // At its level (made off the main thread), unless it had no room there already (it would
+      // push others out every frame).
+      if (!state.noRoom.has(keyAt(level))) {
+        const sc = scaleFor(level);
+        // Nothing stands in, it's small and the frame's budget allows: made now. Otherwise off the
+        // main thread.
+        const small =
+          (qx1 - qx0) * sc * (qy1 - qy0) * sc <= SMALL_PX && state.budget > 0 && state.ms < BUDGET_MS;
+        const e = at(level, must && small);
         if (e) return e;
-        if (state.pending && !must) {
-          // Waiting for the next frame: a level below of this text, if it's there, stands in.
-          for (const lv of levels.slice(1)) {
-            const hit = atlas.get(keyAt(lv));
-            if (hit) return hit;
-          }
-          return null;
+        if (state.pending) {
+          // On its way: a level below stands in; with nothing at all to show, the smallest is made
+          // now (a fraction of the pixels), never its own level.
+          const b = below();
+          if (b || !must) return b;
+          return at(levels[levels.length - 1], true);
         }
         state.noRoom.add(keyAt(level));
       }
       // No room at its level: a level below, there already or set now.
       for (const lv of levels.slice(1)) {
-        const sc = scaleFor(lv);
-        const e =
-          atlas.get(keyAt(lv)) ??
-          stamp(keyAt(lv), (qx1 - qx0) * sc, (qy1 - qy0) * sc, drawAt(stroke, sc), (sc * st.size) / 8, must);
+        const e = atlas.get(keyAt(lv)) ?? at(lv, must);
         if (e) {
           state.softer++;
           return e;
@@ -464,6 +611,22 @@ export function createTypesetter(p, options) {
     layout,
     emitText,
     frame,
+    prepare,
+    /**
+     * Tells the typesetter what's placed, so fields are made again when fonts change.
+     * @param {() => any[]} fn
+     */
+    watch(fn) {
+      placedNow = fn;
+    },
+    /** Resolves once the fields made ahead are all made. */
+    ahead() {
+      return pumping ? new Promise((r) => whenAhead.push(() => r(undefined))) : Promise.resolve();
+    },
+    /** Fields made on the main thread, off it, and bytes kept. */
+    get fields() {
+      return { made: fields.stats.made, madeOff: fields.stats.madeOff, kept: fields.bytes };
+    },
     fontsReady,
     get version() {
       return version;
@@ -489,6 +652,7 @@ export function createTypesetter(p, options) {
     /** Stops listening for fonts. */
     remove() {
       document.fonts?.removeEventListener?.("loadingdone", onFonts);
+      fields.remove();
     },
   };
 }

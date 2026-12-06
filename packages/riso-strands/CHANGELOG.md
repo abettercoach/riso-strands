@@ -14,6 +14,12 @@
   corners, and zooming crosses levels instead of setting type again at every step. Small type
   keeps an antialiased edge, type above 24 device px per em is cut hard. The distance transform is
   adapted from tiny-sdf (credited in the artwork package's NOTICE.md). (#128)
+- Artwork type made ahead and off the main thread (ADR-0016): placing artwork makes its type's
+  small stamps between frames, so a deck is ready to show at any zoom: place it, then
+  `await art.ready()`. Larger stamps are made when first needed, in a worker (the main thread
+  where workers aren't allowed), with a smaller one standing in meanwhile. Made stamps are kept
+  in memory and come back without being made again: `riso.artwork(press, { keptMB })`, default
+  32. `art.type.fields` counts fields made and bytes kept. (#129)
 - Removed the masters preview (`press._masters`, `display.screenAnchor`, `press.drumSpace()`),
   set aside by ADR-0015: the print is one pass again, as in 0.2.0-beta.3. (#126)
 

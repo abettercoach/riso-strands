@@ -85,13 +85,16 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   Stamps are keyed by what they show, in ems, at the level of 8, 16, 32 or 64 device px per em
   matching their size on screen (bigger type enlarges the 64 stamp); the shader works coverage
   out from the distance, cut hard above 24 device px per em. The atlas distributes the shelf used
-  longest ago to make room and clears only when fonts change. Up to 16 new stamps (4 ms) a frame
-  when the text's last stamp can stand in; a stamp with no room is set a level below, alone. Gray
-  bars only below `greekBelow` (8 device px per em). Overlap on type takes the max or min over a
-  ring.
-- Still to come (ADR-0016): small levels made on placing and large ones in a worker; drums as
-  pure separations with a marks layer (pinned, cut) and `stencil: "cut" | "screened"` on artwork
-  objects.
+  longest ago to make room and clears only when fonts change. Fields are kept (`fields.js`, one
+  byte a pixel, `keptMB`, least recently used first out) so a stamp comes back without being made
+  again; the 8 and 16 levels are made for everything placed, in slices between frames (`ready()`
+  waits for them), the larger ones when first needed, in a worker (built from its own source, so
+  it ships in the single-file build; the main thread if workers aren't allowed). Up to 16 new
+  stamps (4 ms) a frame when something can stand in (the text's last stamp, or a level below); a
+  stamp with no room is set a level below, alone. Gray bars only below `greekBelow` (8 device px
+  per em). Overlap on type takes the max or min over a ring.
+- Still to come (ADR-0016): drums as pure separations with a marks layer (pinned, cut) and
+  `stencil: "cut" | "screened"` on artwork objects.
 - Hit testing and bounds run on the CPU with the same geometry (`hit.js`).
 - 150 cards (900 instances, 420 batches) turning every frame: 4.6 ms draw + print on the M5 Pro.
 
