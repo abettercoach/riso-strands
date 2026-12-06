@@ -1,7 +1,9 @@
 // Spike 11's copy of packages/artwork/src/text.js, with the atlas experiments behind switches
 // (globalThis.__atlasExp: emMax, noSoften, steps, evict, sdf: type bigger than that many px per em
 // is stamped at it as a distance field and enlarged; sdfAll: all type as distance fields, at sdf
-// px per em, or sdfSmall for type under 1.6 × sdfSmall on screen). All off: the library as it is. Counters
+// px per em, or sdfSmall for type under 1.6 × sdfSmall on screen; levels: a chain of levels, each
+// stamp from the smallest at least `ratio` × its size on screen, levels not made yet standing in
+// from below, conversions within convMs a frame, kept stamps within cacheMB at a byte a pixel). All off: the library as it is. Counters
 // in globalThis.__ta. Not part of the library.
 //
 // Type (ADR-0011): set and drawn with the browser's 2D canvas, so any font the browser loads works
@@ -14,7 +16,7 @@ import { apply, KIND, solidStyle } from "../../packages/artwork/src/scene.js";
 import { DEFAULTS } from "../../packages/artwork/src/schema.js";
 import { toDistanceField } from "./sdf.js";
 
-/** @returns {{emMax?: number, noSoften?: boolean, steps?: boolean, evict?: boolean, sdf?: number, sdfAll?: boolean, sdfSmall?: number}} */
+/** @returns {{emMax?: number, noSoften?: boolean, steps?: boolean, evict?: boolean, sdf?: number, sdfAll?: boolean, sdfSmall?: number, levels?: number[], ratio?: number, prepLevels?: number[], convMs?: number, cacheMB?: number}} */
 const X = () => /** @type {any} */ (globalThis).__atlasExp ?? {};
 const TA = () =>
   (/** @type {any} */ (globalThis).__ta ??= { startOvers: 0, newStamps: 0, rasterMs: 0, evictions: 0, full: 0 });
@@ -214,6 +216,7 @@ export function createTypesetter(p, options) {
     /** @type {{y: number, h: number, x: number, last: number, epoch: number, keys: string[]}[]} */
     shelves: [],
     frameNo: 0,
+    convMs: 0,
   };
 
   // Distance-field stamps, kept once made (by prepare() on load, or the first time they're needed):
@@ -221,6 +224,25 @@ export function createTypesetter(p, options) {
   /** @type {Map<string, ImageData>} */
   const sdfCache = new Map();
   let preparing = false;
+  let cachePx = 0;
+  /** Keeps a stamp (most recently used last), dropping the least recently used past the cap. */
+  function keep(/** @type {string} */ key, /** @type {ImageData} */ im) {
+    const old = sdfCache.get(key);
+    if (old) {
+      cachePx -= old.width * old.height;
+      sdfCache.delete(key);
+    }
+    sdfCache.set(key, im);
+    cachePx += im.width * im.height;
+    const cap = (X().cacheMB ?? Number.POSITIVE_INFINITY) * 1e6;
+    for (const [k, v] of sdfCache) {
+      if (cachePx <= cap || k === key) break;
+      sdfCache.delete(k);
+      cachePx -= v.width * v.height;
+      TA().cacheDropped = (TA().cacheDropped ?? 0) + 1;
+    }
+    TA().cachePx = cachePx;
+  }
 
   /** A shelf with room for pw×ph (making one, or emptying the least recently used one), or null. */
   function shelfFor(/** @type {number} */ pw, /** @type {number} */ ph) {
@@ -258,7 +280,7 @@ export function createTypesetter(p, options) {
    * @param {number} h
    * @param {(c: CanvasRenderingContext2D) => void} drawFn
    */
-  function piece(key, w, h, drawFn, sdf = false) {
+  function piece(key, w, h, drawFn, sdf = false, canConvert = true) {
     if (preparing) {
       if (sdf && !sdfCache.has(key)) {
         const iw = Math.max(1, Math.min(A, Math.ceil(w)));
@@ -276,7 +298,7 @@ export function createTypesetter(p, options) {
         const ta = TA();
         ta.prepMs = (ta.prepMs ?? 0) + performance.now() - t1;
         ta.prepCount = (ta.prepCount ?? 0) + 1;
-        sdfCache.set(key, c.getImageData(0, 0, iw, ih));
+        keep(key, c.getImageData(0, 0, iw, ih));
       }
       return null;
     }
@@ -294,6 +316,8 @@ export function createTypesetter(p, options) {
       atlas.pending = true;
       return null;
     }
+    // A distance field not made yet, and no time left this frame to make it: a level below stands in.
+    if (sdf && !canConvert && !sdfCache.has(key)) return null;
     const pw = Math.min(A, Math.ceil(w) + 2);
     const ph = Math.min(A, Math.ceil(h) + 2);
     let x;
@@ -343,6 +367,7 @@ export function createTypesetter(p, options) {
     actx.restore();
     if (kept) {
       actx.putImageData(kept, x, y);
+      keep(key, kept);
       const ta = TA();
       ta.sdfReused = (ta.sdfReused ?? 0) + 1;
     } else if (sdf) {
@@ -354,7 +379,8 @@ export function createTypesetter(p, options) {
       ta.sdfMs = (ta.sdfMs ?? 0) + ms;
       ta.sdfMax = Math.max(ta.sdfMax ?? 0, ms);
       ta.sdfPx = (ta.sdfPx ?? 0) + (pw - 2) * (ph - 2);
-      sdfCache.set(key, actx.getImageData(x, y, pw - 2, ph - 2));
+      keep(key, actx.getImageData(x, y, pw - 2, ph - 2));
+      atlas.convMs += ms;
     }
     TA().rasterMs += performance.now() - t0;
     TA().newStamps++;
@@ -377,6 +403,7 @@ export function createTypesetter(p, options) {
   function frame(key = "") {
     // The last frame's view, all set, with room to set it sharper.
     atlas.frameNo++;
+    atlas.convMs = 0;
     if (atlas.full) TA().full++;
     const sharpen = !X().noSoften && !atlas.pending && canSharpen();
     atlas.key = key;
@@ -527,14 +554,16 @@ export function createTypesetter(p, options) {
     // Distance fields: type bigger than x.sdf px per em is stamped at x.sdf and enlarged.
     // All type as distance fields: one level for big type, an optional smaller one for small type.
     const devEm = st.size * dev;
-    const sdf = x.sdfAll
+    const sdf = x.levels
+      ? (x.levels.find((lv) => lv >= devEm * (x.ratio ?? 1.5)) ?? x.levels[x.levels.length - 1])
+      : x.sdfAll
       ? x.sdfSmall && devEm < 1.6 * x.sdfSmall
         ? x.sdfSmall
         : (x.sdf ?? 64)
       : x.sdf && step(devEm) > x.sdf
         ? x.sdf
         : 0;
-    const steps = x.steps || x.sdfAll;
+    const steps = x.steps || x.sdfAll || !!x.levels;
     let res = steps
       ? (sdf || (x.emMax ? Math.min(step(devEm), x.emMax) : step(devEm))) / st.size
       : step(dev);
@@ -563,11 +592,31 @@ export function createTypesetter(p, options) {
     /** @param {boolean} stroke */
     /** In ems, for steps. @param {number} v */
     const em = (v) => Math.round((v / st.size) * 1e4) / 1e4;
-    const keyOf = (/** @type {boolean} */ stroke) =>
+    const keyOf = (/** @type {boolean} */ stroke, sc = scale, lv = sdf) =>
       steps
-        ? `${fontCSS(st, 100)}|${em(st.tracking)}|${st.sx}|${st.sy}|${em(stroke ? (outline?.width ?? 0) : 0)}|${em(o.w)}|${em(o.h)}|${o.align}|${o.verticalAlign}|${em(o.inset ?? DEFAULTS.inset)}|${Math.round(scale * st.size * 1e3) / 1e3}|${em(qx0)},${em(qy0)},${em(qx1)},${em(qy1)}|${sdf ? `sdf${sdf}` : ""}|${linesKey}`
+        ? `${fontCSS(st, 100)}|${em(st.tracking)}|${st.sx}|${st.sy}|${em(stroke ? (outline?.width ?? 0) : 0)}|${em(o.w)}|${em(o.h)}|${o.align}|${o.verticalAlign}|${em(o.inset ?? DEFAULTS.inset)}|${Math.round(sc * st.size * 1e3) / 1e3}|${em(qx0)},${em(qy0)},${em(qx1)},${em(qy1)}|${lv ? `sdf${lv}` : ""}|${linesKey}`
         : `${fontCSS(st, st.size)}|${st.tracking}|${st.sx}|${st.sy}|${stroke ? outline?.width : 0}|${o.w}|${o.h}|${o.align}|${o.verticalAlign}|${o.inset}|${scale}|${qx0},${qy0},${qx1},${qy1}|${linesKey}`;
-    const pieceFor = (stroke) =>
+    /** A level's scale, within the atlas. @param {number} lv */
+    const scaleAt = (lv) =>
+      Math.min(lv / st.size, (A - 2) / Math.max(qx1 - qx0, 1e-6), (A / 2 - 2) / Math.max(qy1 - qy0, 1e-6));
+    const pieceFor = (/** @type {boolean} */ stroke) => {
+      const e = pieceAt(stroke);
+      if (e || !sdf || !x.levels) return e;
+      // Not made yet: the nearest level below that is, enlarged (a distance field enlarges cleanly).
+      for (const lv of [...x.levels].reverse()) {
+        if (lv >= sdf) continue;
+        const sc = scaleAt(lv);
+        const k = keyOf(stroke, sc, lv);
+        if (!sdfCache.has(k) && !atlas.map.has(k)) continue;
+        const f = piece(k, (qx1 - qx0) * sc, (qy1 - qy0) * sc, () => {}, lv, false);
+        if (f) {
+          TA().standIns = (TA().standIns ?? 0) + 1;
+          return f;
+        }
+      }
+      return null;
+    };
+    const pieceAt = (/** @type {boolean} */ stroke) =>
       piece(
         keyOf(stroke),
         pw,
@@ -591,6 +640,7 @@ export function createTypesetter(p, options) {
           }
         },
         sdf,
+        !x.levels || preparing || atlas.convMs < (x.convMs ?? Number.POSITIVE_INFINITY),
       );
     // The piece's text, whatever its resolution or crop: what to show while a new piece waits.
     /** @param {boolean} stroke */
@@ -661,12 +711,17 @@ export function createTypesetter(p, options) {
    */
   function prepare(o) {
     const x = X();
-    if ((!x.sdf && !x.sdfAll) || o.type !== "text") return;
+    if ((!x.sdf && !x.sdfAll && !x.levels) || o.type !== "text") return;
     preparing = true;
     try {
       const size = Math.max(o.size ?? DEFAULTS.size, 1e-6);
       // Big on screen, and (with a small level) small on screen: each level's stamp.
-      for (const em of x.sdfAll && x.sdfSmall ? [4096, x.sdfSmall] : [4096]) {
+      const ems = x.levels
+        ? (x.prepLevels ?? x.levels).map((lv) => lv / (x.ratio ?? 1.5))
+        : x.sdfAll && x.sdfSmall
+          ? [4096, x.sdfSmall]
+          : [4096];
+      for (const em of ems) {
         const env = { inkOf: one, swatchInk: one, devicePx: em / size, visible: () => [0, 0, 1e9, 1e9], styleOf: () => null };
         emitText(o, T0, /** @type {any} */ (noEmit), /** @type {any} */ (env));
       }

@@ -109,6 +109,32 @@ px/em level keeps it at 13 px. At 9 px both small levels blur stacked tone marks
 keeps them. Stress (100 cards, English): 64 + 32 fits the board too, 1 start-over, 2 frames with
 bars, 248 new stamps, 252 stamps made on load in 225 ms.
 
+### Hundreds of cards
+`index.html` now takes 300 and 1,000 cards (the path and room scale with the board) and a "every
+card different" text option. Variants: big type as distance fields on load (A), two levels on load
+(64 + 32), and a level chain (16/32/64: 16 and 32 on load, 64 when close within 4 ms a frame, kept
+stamps under 32 MB).
+
+| start-overs / frames with bars | 100 | 300 | 1,000 | 300 unique | 1,000 unique |
+|---|---|---|---|---|---|
+| today | 612 / 610 | 567 / 551 | 442 / 434 | | |
+| A | 6 / 40 | 6 / 42 | 8 / 46 | 28 / 91 | 22 / 102 |
+| two levels | 1 / 2 | 2 / 1 | 0 / 6 | 137 / 137 | 105 / 118 |
+| chain | 5 / 8 | 13 / 12 | 11 / 19 | 173 / 214 | 90 / 200 |
+
+- With a shared deck (the same values on many cards), two levels hold at every size: identical text
+  shares stamps (282 stamps for 1,000 cards).
+- With every card different, nothing holds while zooming to and from the whole board: card prompts
+  at 6–20 device px per em are stamped at 32 px per em, 2–5× too fine each way, and hundreds are on
+  screen. Making everything on load takes 3.6 s (300) to 12 s (1,000) and 139–463 MB (1 byte/px).
+- The chain kept memory at its cap but spent its time converting and standing in.
+- At 1,000 cards every variant, today's too, takes about 6 ms a frame on the CPU: moving and
+  rebuilding 1,000 pinned placements, not the atlas.
+
+What would bound it by the screen instead of the card count: levels chosen to the size on screen
+(ratio about 1, down to 8 px per em), type too small to read set as bars sooner, a larger or paged
+atlas, and stamps made when first seen within a budget rather than all on load.
+
 The remaining bars are small type at whole-board zoom (still a picture per px/em step), not the
 distance fields: distance fields for all type would remove them, if small type looks right.
 
