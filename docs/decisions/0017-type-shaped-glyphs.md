@@ -1,6 +1,6 @@
 # ADR-0017: Type stamped as shaped glyphs
 
-- **Status:** Proposed
+- **Status:** Accepted, 2026-12-06
 - **Deciders:** Owner
 - **Evidence:** `spikes/12-atlas-packing/`, `spikes/13-coverage-map/`, `spikes/14-glyph-stamps/`
   (each README has its method, numbers and sources)
