@@ -66,3 +66,50 @@ what works:
   they're system fonts, so they keep line stamps under 4.
 - `docs/architecture.md` (type) and the artwork schema's decision 6 (lines break by measuring the
   supplied font) are updated with the implementation.
+
+## Retrospective
+This is the second decision about the type atlas in a week, and it changes what ADR-0016 left
+standing: the unit of a stamp.
+
+**How ADR-0016 missed it.**
+- **The unit was inherited, never questioned.** ADR-0011 took the prototype's text atlas: type drawn
+  by the browser's 2D canvas, a line at a time, partly to avoid a WOFF2 decoder and the text library
+  planned in #12. ADR-0016 changed how a stamp is made (a distance field), keyed and kept, but kept
+  the line as the stamp. Every later problem (giant words, tiles, packing, hidden text) was a cost
+  of that unit.
+- **Shaping was read as a reason to keep lines.** "The browser draws each line whole, so shaping
+  stays right in every script" is only true without a shaper. Nobody asked whether a dependency was
+  acceptable; the owner was fine with one all along.
+- **The spike measured its own scene, with the wrong measure.** Spike 11 counted frame time,
+  start-overs and bars on a grid of cards, with levels capped at 64: the cap hid what big type
+  costs, the grid hid piles and pop-ups, and nothing measured how full the atlas was against how
+  often it failed.
+- **Then the old pattern came back.** Five patches in two days (#142–#146: levels, keys, level
+  rule, tiles, covers), each fixing what it aimed at and moving the failure. ADR-0016's own lesson
+  (question the approach at the third patch) wasn't applied.
+- **The research came last.** GPU text renderers stamp glyphs, shaped by HarfBuzz (troika, msdf
+  atlases, MapLibre, Firefox's glyph cache); half a day of reading would have shown it before
+  either ADR. As with distance fields, the owner asked the question ("atlas per glyph?") before the
+  agent made the case.
+
+**What it would have taken to get here from the first type issue (#79).**
+1. **Name the inherited decisions and ask whether they still hold.** The unit of a stamp and the
+   no-dependency constraint came from the prototype and ADR-0011; asking the owner "is a shaping
+   library acceptable?" would have opened the glyph path on day one.
+2. **Research how others solve it before patching.** One pass through how GPU text renderers keep
+   their atlases (glyph atlases, distance fields, a shaper, eviction) would have put both ADRs'
+   answers on the table together.
+3. **Measure on the app's own traffic, with the right measure.** A recorder in the app from the
+   first report, replayed through the alternatives, with atlas need per frame against capacity and
+   the failures it causes. Spikes 12–14 did this in about a day; it would have settled distance
+   fields, glyph stamps and packing at once.
+4. **Compare the fundamental alternatives side by side, cheaply.** Line stamps against glyph
+   stamps, bitmaps against distance fields, on the same traces and the same scripts page, before
+   building either.
+5. **Stop at the third patch, mechanically.** Six patches before ADR-0016 and five after it were
+   the signal both times.
+
+With those, the first type issue could have led to one ADR (distance fields of shaped glyphs, cut
+by the stencil) in a few days, instead of the patches, the masters set aside (ADR-0014/0015), two
+spikes on lines and two ADRs. The working agreement now asks for 2–4 on core algorithms
+(research, bench on recorded traffic, compare, then build); 1 and 5 belong with it.
