@@ -4,6 +4,8 @@
 
 ### Artwork
 
+- One large piece of type (a letter taller than half the atlas) is drawn at most half the atlas tall,
+  as the canvas prototype did, instead of crowding out the rest and leaving all type set softer.
 - Zooming no longer leaves type set softer (heavier and blurred, most visible on small type). Type
   is set softer only when one view's type doesn't fit the atlas, and goes back to full sharpness
   once a view fits, without waiting for more draws; `stats.pending` stays true until it does.
