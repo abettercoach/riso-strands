@@ -4,6 +4,9 @@
 
 ### Artwork
 
+- When the type on screen is more than the atlas holds, it's all set a step softer (down to a
+  quarter of its sharpness) until it fits, instead of leaving what didn't fit as gray bars; it
+  sharpens again once there's room.
 - `placed.move()` to where it already is, and `art.order()` with the same order, change nothing,
   so the next `art.draw()` is skipped. An app calling them every frame used to rebuild everything
   every frame, and its type never settled.

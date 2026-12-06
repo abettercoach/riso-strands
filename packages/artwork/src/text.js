@@ -12,6 +12,12 @@ const NATIVE_TRACKING =
 const D2R = Math.PI / 180;
 /** New atlas pieces drawn per frame; the rest wait as gray bars. */
 const BUDGET = 16;
+// When the atlas can't hold the type on screen: each step sets it 0.7× as sharp, down to a quarter,
+// if it fills again within a few frames of starting over; back up once it uses under a third.
+const SQUEEZE_STEP = 0.7;
+const SQUEEZE_MIN = 0.25;
+const SQUEEZE_WITHIN = 6;
+const SQUEEZE_RELAX = 30;
 
 /**
  * @typedef {object} FontSpec
@@ -178,6 +184,10 @@ export function createTypesetter(p, options) {
     saturated: false,
     // Fonts changed: start over at the next frame.
     reset: false,
+    // Sharpness of all type, 1 down to SQUEEZE_MIN, when the atlas can't hold it at full; frames
+    // since it last started over.
+    squeeze: 1,
+    age: 0,
     // Starting over bumps the generation; the last piece of each text is kept while it's current.
     gen: 0,
     /** Texts drawn as gray bars this frame because their type wasn't set yet. */
@@ -245,22 +255,36 @@ export function createTypesetter(p, options) {
     atlas.pending = false;
     atlas.bars = 0;
     if (key !== atlas.fullKey) atlas.saturated = false;
+    atlas.age++;
     if (atlas.reset) {
       atlas.reset = false;
       atlas.fullKey = "";
       startOver();
     } else if (atlas.full) {
+      // Full again soon after starting over: more type on screen than the atlas holds at this
+      // sharpness. Set it all a step softer rather than leave some as bars (down to a quarter).
+      if (atlas.age <= SQUEEZE_WITHIN && atlas.squeeze > SQUEEZE_MIN) {
+        atlas.squeeze = Math.max(SQUEEZE_MIN, atlas.squeeze * SQUEEZE_STEP);
+        atlas.fullKey = key;
+        startOver();
+        return;
+      }
       if (key && key === atlas.fullKey) {
         atlas.saturated = true;
         return;
       }
       atlas.fullKey = key;
       startOver();
+    } else if (atlas.squeeze < 1 && atlas.age > SQUEEZE_RELAX && (atlas.y + atlas.row) / A < 0.3) {
+      // Plenty of room again (the view or the artwork changed): a step sharper.
+      atlas.squeeze = Math.min(1, atlas.squeeze / SQUEEZE_STEP);
+      startOver();
     }
   }
 
   /** Empties the atlas: every piece is set again. */
   function startOver() {
+    atlas.age = 0;
     atlas.saturated = false;
     atlas.map.clear();
     atlas.gen++;
@@ -358,7 +382,7 @@ export function createTypesetter(p, options) {
     // rounded out so small pans reuse it. (A piece keeps its key while the card moves or turns.)
     // Resolution in half-octave steps at or above the screen's: at most 1.41× the pixels needed
     // each way (whole octaves cost up to 4× the atlas).
-    const res = 2 ** (Math.ceil(2 * Math.log2(Math.max(dev, 1 / 64))) / 2);
+    const res = 2 ** (Math.ceil(2 * Math.log2(Math.max(dev, 1 / 64))) / 2) * atlas.squeeze;
     let crop = area;
     if (Math.max(crop[2] - crop[0], crop[3] - crop[1]) * res > A / 2) {
       const vis = env.visible(rcx, rcy, rhw, rhh, angle);
