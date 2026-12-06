@@ -162,7 +162,9 @@ function objectShader() {
   const k = g0.x;
   const A = p.vec2(g0.y, g0.z);
   const B = p.vec2(g0.w, g1.x);
-  const hb = B * 0.5;
+  // For a segment or a triangle, B is a point, not a size: abs keeps the box distances finite,
+  // since an Inf or NaN there would survive its 0 weight below and fill the quad.
+  const hb = p.abs(B) * 0.5;
   const ctr = A + hb;
   const r1 = g1.y;
   const r2 = g1.z;

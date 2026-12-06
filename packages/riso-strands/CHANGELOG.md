@@ -4,6 +4,8 @@
 
 ### Artwork
 
+- A line or arrow ending left of or above the canvas's center prints as a stroke again; it used to
+  fill its whole bounding box, in every mode.
 - A paper gap or holdback around type is round: it's grown over rings of samples about 2 pixels
   apart (was 8 directions, which left star-shaped lobes and stray marks), and the type's piece
   leaves room for it (it was cut square past 0.3× the type size).
