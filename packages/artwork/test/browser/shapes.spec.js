@@ -45,6 +45,24 @@ test("ellipse, triangle, outline, line and arrow cover what they should", async 
   expect(r.arrow).toBe(255);
 });
 
+test("a line toward the canvas's top or left covers only its stroke, not its box", async ({ page }) => {
+  // Lines ending left of or above the canvas's center once filled their whole box.
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     art.place(doc([
+       { type: "line", points: [40, 26, 4, 4], weight: 3, arrow: "end", inks: { 0: 1 } },
+       { type: "line", points: [80, 26, 120, 4], weight: 3, inks: { 0: 1 } },
+     ]));
+     art.draw();
+     return { up: drumAt(0, 22, 15), upBox: drumAt(0, 10, 22), right: drumAt(0, 100, 15), rightBox: drumAt(0, 112, 22) };`,
+  );
+  expect(r.up).toBe(255);
+  expect(r.upBox).toBe(0);
+  expect(r.right).toBe(255);
+  expect(r.rightBox).toBe(0);
+});
+
 test("modes: cover replaces, add takes the max, invert flips; order is drawing order", async ({ page }) => {
   const r = await sketch(
     page,
