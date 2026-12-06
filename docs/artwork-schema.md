@@ -79,6 +79,7 @@ Every object has `type`. Positions are from the parent's top-left (the frame's o
 | `rotate` | 0 | degrees about the center | `rot` |
 | `name` | none | a label for editors | `name`, `gname` |
 | `locked` | false | editors skip it when hit testing | `lock` |
+| `stencil` | type and hairlines `"cut"`, the rest `"screened"` | how the master treats its edge: `"cut"` keeps the object's own edge (a tint inside is still screened), `"screened"` screens the edge too (a riso's line and photo work, ADR-0016); on a group or frame, its items take it unless they set their own | none |
 
 **Shapes**
 | `type` | Fields | Prototype |

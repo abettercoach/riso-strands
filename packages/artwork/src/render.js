@@ -4,8 +4,8 @@
 //   cover   BLEND      d·(1 − m) + a·m
 //   add     LIGHTEST   max(d, a·m)
 //   invert  EXCLUSION  d + a·m·(1 − 2d)
-// Green above blue marks pinned drawing (ADR-0009): each draw writes green (1 pinned, 0 not) and
-// blue 0. Cover sets the mark exactly, add and invert only where they draw pinned.
+// Then the same batches again into each drum's marks layer (ADR-0016), always covering: red the
+// stencil's cut coverage, green pinned (ADR-0009), each following what was drawn last at a pixel.
 
 import { pack } from "./pack.js";
 import { MASK_FLOATS, STRIDE } from "./scene.js";
@@ -89,6 +89,8 @@ export function createRenderer(p, press) {
     atlas: /** @type {any} */ (null),
     masks: /** @type {any} */ (null),
     maskRows: 16,
+    // 1 while drawing the marks layer.
+    marks: 0,
   };
   const shader = buildObjectShader(p, st);
   const quad = p.buildGeometry(() => p.plane(1, 1));
@@ -171,20 +173,21 @@ export function createRenderer(p, press) {
     uploadMasks(scene.masks);
     const zoom = press.view.zoom;
     const dd = press.drumDensity();
-    for (const drum of press.drums) {
-      const fb = drum.framebuffer;
+    /** One pass of every batch inking a drum, into its ink or (`marks`) its marks layer. */
+    const pass = (/** @type {any} */ drum, /** @type {any} */ fb, /** @type {boolean} */ marks) => {
       fb.begin();
       p.push();
       p.background(0);
       p.noStroke();
       p.fill(255);
+      st.marks = marks ? 1 : 0;
       p.shader(shader);
       let mode = "";
       let pinnedNow = /** @type {boolean | null} */ (null);
       batches.forEach((b, bi) => {
         const a = amountFor(b.ink, drum.index);
         if (a === undefined || ranges[bi].count === 0) return;
-        const want = b.ink.knockout || !(b.ink.amounts[drum.index] > 0) ? "cover" : b.ink.mode;
+        const want = marks || b.ink.knockout || !(b.ink.amounts[drum.index] > 0) ? "cover" : b.ink.mode;
         if (want !== mode) {
           mode = want;
           p.blendMode(mode === "add" ? p.LIGHTEST : mode === "invert" ? p.EXCLUSION : p.BLEND);
@@ -208,6 +211,14 @@ export function createRenderer(p, press) {
       });
       p.pop();
       fb.end();
+    };
+    // The print reads the cut mark from here on (type is cut by default), and the pinned mark once
+    // anything is pinned.
+    press.cutUsed = true;
+    if (batches.some((b) => b.ink.pinned)) press.pinnedUsed = true;
+    for (const drum of press.drums) {
+      pass(drum, drum.framebuffer, false);
+      pass(drum, drum.marks, true);
       drum.touch();
     }
     return { batches: batches.length, instances: n };

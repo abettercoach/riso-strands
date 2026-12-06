@@ -56,6 +56,8 @@ export const EFFECTS = /** @type {const} */ ([
  *   is the paper's surface (tooth and paper texture).
  * @property {boolean} [pinned] Some drawing is pinned to the canvas (ADR-0009): read the drums'
  *   pinned mark and anchor those pixels' screen and texture to the canvas.
+ * @property {boolean} [cut] Some drawing is cut by the stencil (ADR-0016): read the drums' cut
+ *   mark, and there screen the tint and take the edge from the drawing's own coverage.
  */
 
 /** @param {number} x */
@@ -157,7 +159,7 @@ const wobble = (i) => `  const wq${i} = sp${i} / tu * 0.15 + oWobble${i};
  * @param {Set<Effect>} fx
  * @param {Map<string, string>} baked Baked field name → where to read it.
  */
-function drumSource(i, screen, fx, baked, pinned = false) {
+function drumSource(i, screen, fx, baked, pinned = false, cut = false) {
   const d = `state.drums[${i}]`;
   const tu = fx.size > 0 || screen === "grain";
   const solid = fx.has("mottle");
@@ -185,6 +187,14 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   const raw${i} = p.getTexture(drum${i}, uv${i}).r;
   // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
+`;
+  if (cut)
+    // Cut by the stencil: the marks' red is the cut drawing's coverage, so the drum's value over it
+    // is the tint, screened below; the edge is then the coverage itself (mixed in after the screen).
+    s += `  const mk${i} = p.uniformTexture(() => ${d}.marks);
+  const cutw${i} = p.getTexture(mk${i}, uv${i}).r * in${i};
+  const isCut${i} = p.step(0.02, cutw${i});
+  v${i} = p.mix(v${i}, p.clamp(v${i} / p.max(cutw${i}, 0.02), 0.0, 1.0), isCut${i});
 `;
   // Texture position: local, plus where the canvas sits on the sheet (folded into each field's offset).
   if (tu) s += `  const su${i} = sp${i} / tu;\n`;
@@ -297,6 +307,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   }
   // Zoomed far out (view.far "fade"), the screen gives way to the tone it averages to.
   if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});\n`;
+  if (cut) s += `  a${i} = p.mix(a${i}, a${i} * cutw${i}, isCut${i});\n`;
 
   // The ink film varies; the stencil doesn't. So these multiply the screened coverage, and a
   // solid stays solid. Roller streaks run along the feed; density drifts slowly across the sheet.
@@ -402,13 +413,11 @@ export function printSource(config) {
   const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
   if (pinned) {
-    // Pinned where any drum's last drawing at this pixel was pinned: its green channel above its
-    // blue (the pinned mark). Gray written straight into a drum has them equal, so it isn't.
+    // Pinned where any drum's last drawing at this pixel was pinned: its marks layer's green.
     s += "  let pin = 0.0;\n";
     for (let i = 0; i < drums; i++) {
-      s += `  const pd${i} = p.uniformTexture(() => state.drums[${i}].framebuffer);
-  const pv${i} = p.getTexture(pd${i}, px / size);
-  pin = p.max(pin, pv${i}.g - pv${i}.b);
+      s += `  const pd${i} = p.uniformTexture(() => state.drums[${i}].marks);
+  pin = p.max(pin, p.getTexture(pd${i}, px / size).g);
 `;
     }
     s += "  pin = p.step(0.5, pin);\n";
@@ -443,7 +452,7 @@ export function printSource(config) {
   } else if (sheet) {
     s += `  const fine = ${baked.get("fine")};\n`;
   }
-  for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked, pinned);
+  for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked, pinned, !!config.cut);
   for (let i = 0; i < drums; i++) s += `  const b${i} = 1.0 - a${i};\n`;
   // Yule–Nielsen modified Neugebauer: Demichel weights over the 2^N overlap colors.
   s += "  const e = [invN, invN, invN];\n  let acc = [0.0, 0.0, 0.0];\n";

@@ -314,7 +314,9 @@ test("the pin follows drawing order: sheet drawing over a pinned card is anchore
   expect(region(r[1], 68, 84)).not.toEqual(region(r[0], 68, 84));
 });
 
-test("gray drawn straight into a drum prints on the sheet; green over blue pins it", async ({ page }) => {
+test("gray drawn straight into a drum prints on the sheet; green in its marks layer pins it", async ({
+  page,
+}) => {
   const r = await sketch(
     page,
     `const press = riso.createPress(p, { inks: ["blue"], effects: false, units: "px", seed: 5 });
@@ -324,10 +326,14 @@ test("gray drawn straight into a drum prints on the sheet; green over blue pins 
      const fb = press.drum(0).framebuffer;
      fb.begin();
      p.push(); p.noStroke();
-     p.fill(128); p.rect(-60, -32, 56, 64);        // left: gray, as a shader writing coverage everywhere would
-     p.fill(128, 255, 0); p.rect(4, -32, 56, 64);  // right: ink 50%, marked pinned
+     p.fill(128); p.rect(-60, -32, 56, 64);  // left: gray, as a shader writing coverage everywhere would
+     p.fill(128); p.rect(4, -32, 56, 64);    // right: the same, then marked pinned in the marks layer
      p.pop();
      fb.end();
+     const mk = press.drum(0).marks;
+     mk.begin();
+     p.push(); p.noStroke(); p.fill(0, 255, 0); p.rect(4, -32, 56, 64); p.pop();
+     mk.end();
      press.drum(0).touch();
      press.print();
      const a = read();

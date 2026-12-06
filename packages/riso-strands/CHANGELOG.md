@@ -19,6 +19,14 @@
   where workers aren't allowed), with a smaller one standing in meanwhile. Made stamps are kept
   in memory and come back without being made again: `riso.artwork(press, { keptMB })`, default
   32. (#129)
+- Drums hold their ink alone; `drum.marks`, a marks layer beside each drum, holds what the drawing
+  knows about each pixel: green pinned, red cut by the stencil (ADR-0016). Pinning drawing made
+  straight into `drum.framebuffer` is now done by drawing green into `drum.marks` (it was green
+  above blue in the drum). Pinned artwork now also turns on the print's pinned anchoring by itself.
+  (#130)
+- Artwork: `stencil: "cut" | "screened"` on any object (ADR-0016). Type and hairlines are cut by
+  default: the edge is the object's own instead of the screen's dither, so small type reads clean;
+  a tint inside is still screened. `"screened"` screens the edge too. (#130)
 - Removed the masters preview (`press._masters`, `display.screenAnchor`, `press.drumSpace()`),
   set aside by ADR-0015: the print is one pass again, as in 0.2.0-beta.3. (#126)
 

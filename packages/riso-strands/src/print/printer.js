@@ -10,6 +10,7 @@ import { bakeSources, printSource } from "./source.js";
  * @typedef {object} DrumState Live per-drum values, in sheet pixels (device pixels at zoom 1) and
  *   radians.
  * @property {any} framebuffer A p5.Framebuffer; coverage is its red channel (white = full ink).
+ * @property {any} marks Its marks layer: green pinned, red the stencil's cut coverage.
  *   Drawn in canvas space (the view already applied).
  * @property {number[]} offset Misregistration [x, y].
  * @property {number} rotation Misregistration rotation.

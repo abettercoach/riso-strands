@@ -375,6 +375,35 @@ test("stamps distributed from the atlas come back from the fields kept, not made
   expect(r.again).toBe(0);
 });
 
+test("the stencil: type is cut, not screened, so its edge is its own; screened type keeps the screen's", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `const gl = p.drawingContext;
+     const read = () => { const a = new Uint8Array(128 * 64 * 4); gl.readPixels(0, 0, 128, 64, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     // The same small line printed with a dot screen, cut and screened, and with no screen at all.
+     const printOf = (screen, stencil) => {
+       const press = riso.createPress(p, { inks: ["black"], screens: [screen], effects: false, units: "px", seed: 3 });
+       for (const d of press.drums) d.offset = [0, 0];
+       const art = riso.artwork(press);
+       art.place(doc([{ type: "text", x: 4, y: 20, w: 120, h: 24, text: "What matters", size: 13, inset: 0, inks: { 0: 1 }, ...(stencil ? { stencil } : {}) }]));
+       for (let i = 0; i < 4; i++) { art.draw(); press.print(); }
+       const px = read();
+       art.remove(); press.remove();
+       return px;
+     };
+     const ref = printOf("solid");
+     const cut = printOf("dot");
+     const screened = printOf("dot", "screened");
+     const diff = (a) => { let s = 0; for (let i = 0; i < a.length; i += 4) s += Math.abs(a[i] - ref[i]); return s / (a.length / 4); };
+     return { cut: diff(cut), screened: diff(screened) };`,
+  );
+  // Cut type prints like type with no screen at all; screened type's edge is the screen's dither.
+  expect(r.cut).toBeLessThan(r.screened / 2);
+});
+
 test("type takes a pattern and a gradient, as shapes do", async ({ page }) => {
   const r = await sketch(
     page,

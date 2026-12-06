@@ -6,7 +6,11 @@
 // Instance row (floats, see scene.js): 0 kind, 1–4 geometry, 5–6 parameters, 7 coverage,
 // 8–11 glyph texture coordinates, 12 angle, 13–14 center, 15 fill, 16–17 from / to, 18 pattern
 // angle, 19 spacing, 20 weight, 21–22 origin, 23–26 style box (center, half size), 27–32 clip
-// (center, half size, angle, corner), 33–34 masks (first, count).
+// (center, half size, angle, corner), 33–34 masks (first, count), 35 stencil (−1 by kind: type
+// and hairlines cut; 0 screened; 1 cut).
+//
+// It draws a drum's ink (gray, its coverage), or with `st.marks` the drum's marks layer: red the
+// cut drawing's coverage, green pinned (ADR-0016).
 
 import { MASK_FLOATS, STRIDE } from "./scene.js";
 
@@ -31,6 +35,7 @@ function objectShader() {
   const grow = p.uniformFloat(() => st.grow);
   const px = p.uniformFloat(() => st.px);
   const pin = p.uniformFloat(() => st.pin);
+  const marksPass = p.uniformFloat(() => st.marks);
   const atlas = p.uniformTexture(() => st.atlas);
   const masks = p.uniformTexture(() => st.masks);
   const maskRows = p.uniformFloat(() => st.maskRows);
@@ -45,6 +50,7 @@ function objectShader() {
   let s2 = p.sharedVec4(); // style box: center, half size
   let c0 = p.sharedVec4(); // clip: center, half size
   let c1 = p.sharedVec4(); // clip: angle, corner, masks first, count
+  let sm = p.sharedVec2(); // stencil
 
   p.objectInputs.begin();
   const v = (p.instanceIndex + first + 0.5) / rows;
@@ -96,6 +102,7 @@ function objectShader() {
   s2 = p.vec4(t7.z, t8.x, t8.y, t8.z);
   c0 = p.vec4(t9.x, t9.y, t9.z, t10.x);
   c1 = p.vec4(t10.y, t10.z, t11.x, t11.y);
+  sm = p.vec2(t11.z, 0);
   p.objectInputs.position.x = q.x;
   p.objectInputs.position.y = q.y;
   p.objectInputs.end();
@@ -283,7 +290,12 @@ function objectShader() {
   // takes away as much as the object puts down.
   const ko = 1 - p.step(0.000001, amount);
   // Red: coverage. Green over blue: the pinned mark (blue 0, so the mark is green alone).
-  p.finalColor.set(p.vec4(amount * ramp, pin, 0.0, m * p.mix(1, ramp, ko)));
+  // The stencil: cut or screened as the object says, else type and hairlines cut.
+  const cutMark = p.mix(p.clamp(sel(4) + thin, 0, 1), sm.x, p.step(-0.5, sm.x));
+  const ink = amount * ramp;
+  p.finalColor.set(
+    p.mix(p.vec4(ink, ink, ink, m * p.mix(1, ramp, ko)), p.vec4(cutMark, pin, 0.0, m), marksPass),
+  );
   p.finalColor.end();
 
   // Cut patterns, in the shape's own frame (they turn with it), wobbling a little as if cut by
