@@ -375,6 +375,39 @@ test("stamps distributed from the atlas come back from the fields kept, not made
   expect(r.again).toBe(0);
 });
 
+test("giant type keeps a straight edge (a level high enough that the field isn't stretched)", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(400, 400);
+     const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const art = riso.artwork(press);
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     // An "A" 600 px tall: its left side is a straight diagonal.
+     art.place({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "text", x: -100, y: -260, w: 600, h: 800, text: "A", font: "sans-serif", weight: 700, size: 600, align: "center", inset: 0, inks: { 0: 1 } }] });
+     return (async () => {
+       for (let i = 0; i < 200 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+       const fb = press.drum(0).framebuffer;
+       fb.loadPixels();
+       const W = fb.width * fb.density;
+       // Per row, the first inked pixel from the left: on a straight edge, a straight line.
+       const xs = [];
+       for (let y = 120; y < 300; y += 4) {
+         let x = 0;
+         while (x < W && fb.pixels[(y * fb.density * W + x) * 4] < 128) x++;
+         xs.push([y, x]);
+       }
+       const n = xs.length, sx = xs.reduce((a, v) => a + v[0], 0), sy = xs.reduce((a, v) => a + v[1], 0);
+       const sxx = xs.reduce((a, v) => a + v[0] * v[0], 0), sxy = xs.reduce((a, v) => a + v[0] * v[1], 0);
+       const k = (n * sxy - sx * sy) / (n * sxx - sx * sx), c = (sy - k * sx) / n;
+       return { worst: Math.max(...xs.map(([y, x]) => Math.abs(x - (k * y + c)))) / fb.density, pending: art.stats.pending };
+     })();`,
+  );
+  expect(r.pending).toBe(false);
+  expect(r.worst).toBeLessThan(2);
+});
+
 test("the stencil: type is cut, not screened, so its edge is its own; screened type keeps the screen's", async ({
   page,
 }) => {

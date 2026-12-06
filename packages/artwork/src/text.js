@@ -2,8 +2,8 @@
 // loads works (WOFF2 included), and each line is drawn whole (shaping, joining and kerning are the
 // browser's). Lines are laid out once per text and font, in artwork units, so a card breaks the
 // same at every size and moving it never lays it out again. Each line is stamped into the atlas
-// (atlas.js) keyed by what it shows, as a signed distance field (distance.js) at the level of 8,
-// 16, 32 or 64 px per em that matches its size on screen; bigger type enlarges the 64 stamp. Type
+// (atlas.js) keyed by what it shows, as a signed distance field (distance.js) at the level of 8 to
+// 512 px per em (powers of two) that matches its size on screen, within the atlas. Type
 // smaller on screen than `redactedBelow` prints as gray bars, redacted.
 
 import { createAtlas } from "./atlas.js";
@@ -19,8 +19,12 @@ const D2R = Math.PI / 180;
 const BUDGET = 16;
 /** ...and at most this many ms of drawing and turning them into distance fields. */
 const BUDGET_MS = 4;
-/** Stamp levels, device px per em: each stamp is drawn at the smallest at least its size on screen. */
-const LEVELS = [8, 16, 32, 64];
+/**
+ * Stamp levels, device px per em: each stamp is drawn at the smallest at least its size on screen
+ * (and within the atlas). Big type needs the high ones: a distance field enlarged much more than
+ * about 4× shows its small errors as waves along the edge.
+ */
+const LEVELS = [8, 16, 32, 64, 128, 256, 512];
 /** Levels made for everything placed, ahead of time; the larger ones are made when first needed. */
 const AHEAD = [8, 16];
 /** A stamp this small (device px) costs under about a millisecond to make: made at once when it must. */
