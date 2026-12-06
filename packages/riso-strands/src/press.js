@@ -144,6 +144,9 @@ function makeView(display, start = {}) {
  *   (not the screen's physical ppi).
  * @property {number} antialias MSAA samples for shapes drawn into the drums. Default 4.
  * @property {ViewShow} show The print (default), or one drum's master, by index or ink name.
+ * @property {"paper" | "canvas"} [screenAnchor] Where tint dots sit: on the paper (default, as on a
+ *   press), or fixed to the canvas while the artwork moves and scales (a screen-only look; solids
+ *   and their edges stay on the paper). Takes effect with the masters on the paper (ADR-0014).
  * @typedef {import("./print/source.js").Effect} Effect
  * @typedef {Partial<Record<Effect, number | boolean>>} Effects
  * @typedef {Partial<Record<Effect, number | boolean>> & {rate?: number, registration?: number}} Boil
@@ -236,6 +239,7 @@ export class Press {
       ppi: options.dpi ?? 96,
       antialias: options.antialias ?? 4,
       show: "print",
+      screenAnchor: "paper",
       ...options.display,
     };
     /** @type {PressView} */
@@ -493,7 +497,10 @@ export class Press {
    */
   ensurePrinter(fx, boiling) {
     const effects = EFFECTS.filter((e) => fx[e] !== false);
-    const key = `${effects}|${boiling}|${this.pinnedUsed}|${this._masters}`;
+    const anchor = this.display.screenAnchor ?? "paper";
+    if (anchor !== "paper" && anchor !== "canvas")
+      throw new Error(`riso: display.screenAnchor is "paper" or "canvas", got "${anchor}"`);
+    const key = `${effects}|${boiling}|${this.pinnedUsed}|${this._masters}|${anchor}`;
     if (this.printer && key === this.printerKey) return;
     if (effects.length > 0) this.state.noise = noiseTexture(this.p);
     this.printer?.remove();
@@ -506,6 +513,7 @@ export class Press {
         boiling,
         pinned: this.pinnedUsed,
         masters: this._masters,
+        screenAnchor: this._masters ? anchor : "paper",
       },
       this.state,
     );

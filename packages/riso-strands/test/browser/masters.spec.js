@@ -158,3 +158,58 @@ test("within a zoom step and inside the region, the masters aren't cut again; fa
   expect(r.diff).toBe(0);
   expect(r.moved).toBe(true);
 });
+
+// display.screenAnchor (ADR-0014): a blue 50% tint on the left, a solid pink circle on the right.
+const ANCHOR = (anchor) => `
+  const press = riso.createPress(p, { inks: ["blue", "fluorescentPink"], units: "px", seed: 7, effects: false,
+    display: { screenAnchor: "${anchor}" } });
+  press.boil.rate = 0;
+  for (const d of press.drums) { d.offset = [0, 0]; d.rotation = 0; }
+  press._masters = true;
+  const at = (x) => {
+    press.view.x = x;
+    press.clear();
+    press.drum(0).draw(() => { p.fill(128); p.rect(-80, -40, 90, 80); });
+    press.drum(1).draw(() => { p.fill(255); p.circle(40, 0, 30); });
+    press.print();
+    return read();
+  };
+  const a = at(0);
+  const b = at(3);
+  // Pixels off by more than a rounding step, in the tint (columns 10–40), unshifted and shifted.
+  const off = (dx) => {
+    let n = 0;
+    for (let y = 8; y < 56; y++) for (let x = 10; x < 40; x++) {
+      let m = 0;
+      for (let c = 0; c < 3; c++) m = Math.max(m, Math.abs(a[(y * 128 + x + dx) * 4 + c] - b[(y * 128 + x) * 4 + c]));
+      if (m > 2) n++;
+    }
+    return n;
+  };
+  // The circle's left edge: the first strongly pink column on the middle row.
+  const edge = (px) => { let x = 60; while (x < 128 && !(px[(32 * 128 + x) * 4] > 200 && px[(32 * 128 + x) * 4 + 1] < 150)) x++; return x; };
+  return { stay: off(0), move: off(3), edges: [edge(a), edge(b)] };`;
+
+test("screenAnchor canvas: tint dots stay on the canvas while panning; solids follow the paper", async ({
+  page,
+}) => {
+  const canvas = /** @type {any} */ (await sketch(page, ANCHOR("canvas")));
+  const paper = /** @type {any} */ (await sketch(page, ANCHOR("paper")));
+  // On the canvas, the tint's dots don't move; on the paper, they move with it.
+  expect(canvas.stay).toBe(0);
+  expect(canvas.move).toBeGreaterThan(50);
+  expect(paper.move).toBe(0);
+  expect(paper.stay).toBeGreaterThan(50);
+  // The solid circle moves with the paper either way.
+  expect(canvas.edges[0] - canvas.edges[1]).toBe(3);
+  expect(paper.edges[0] - paper.edges[1]).toBe(3);
+});
+
+test("screenAnchor takes only paper or canvas", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["blue"], units: "px", display: { screenAnchor: "screen" } });
+     try { press.print(); return "no error"; } catch (e) { return String(e.message ?? e); }`,
+  );
+  expect(r).toContain('display.screenAnchor is "paper" or "canvas"');
+});
