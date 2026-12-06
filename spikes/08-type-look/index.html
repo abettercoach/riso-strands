@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Type look</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,400;0,700;0,900;1,400&family=Space+Grotesk:wght@400;700&family=Inter:wght@400;700&family=Instrument+Serif&family=Syne:wght@800&family=Archivo+Black&display=swap">
+<style>
+  body { margin: 0; font: 12px/1.4 system-ui, sans-serif; background: #e8e4da; color: #222; display: grid; grid-template-columns: 360px 1fr; height: 100vh; }
+  #panel { overflow-y: auto; padding: 10px 12px; background: #f7f4ec; border-right: 1px solid #ccc; }
+  h2 { font-size: 12px; margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .05em; color: #666; }
+  label { display: grid; grid-template-columns: 100px 1fr 40px; gap: 6px; align-items: center; margin: 3px 0; }
+  label.check { grid-template-columns: 110px 1fr; }
+  output { font-variant-numeric: tabular-nums; text-align: right; }
+  select, input[type=text] { width: 100%; }
+  #stage { overflow: auto; padding: 12px; display: grid; gap: 12px; align-content: start; }
+  #mag { image-rendering: pixelated; border: 1px solid #999; background: #fff; }
+  .note { color: #666; margin: 4px 0; }
+  button { margin: 4px 4px 0 0; }
+</style>
+</head>
+<body>
+<div id="panel"></div>
+<div id="stage">
+  <div id="sketch"></div>
+  <div class="note">Magnified (device pixels, ×3), around the mouse; click the print to hold it.</div>
+  <canvas id="mag" width="480" height="240"></canvas>
+</div>
+<script src="../../node_modules/p5/lib/p5.min.js"></script>
+<script>
+// A tuning tool for small type, not part of the library. It loads this repo's built library and
+// opens a few internals to knobs (marked "inside" below) by patching the loaded source in memory.
+const K = (globalThis.__tk = {
+  // Content
+  text: "That's all the cards.", font: "Fraunces", size: 17, weight: 400, ink: 1, angle: -8, pinned: true, scale: 1, zoom: 1,
+  // Display
+  quality: "full", pixelDensity: "preset", masterDensity: "preset", ppi: 96, zoomedOut: "fade",
+  // Press
+  lpi: 24, screen: "dot",
+  edges: 1, tooth: 0.1, paperTexture: 0.35, pinholes: 0.15, streaks: 0.08, drift: 0.08,
+  // Inside
+  wobbleShown: -1, // -1: the library's curve
+  res: 1, turned: 1, cut: 0.5, edge: 0,
+});
+
+async function loadPatched(url, patches) {
+  let src = await (await fetch(url, { cache: "no-store" })).text();
+  for (const [a, b] of patches) {
+    if (!src.includes(a)) throw new Error(`patch didn't apply in ${url}: ${a.slice(0, 60)}`);
+    src = src.replace(a, b);
+  }
+  const s = document.createElement("script");
+  s.text = src;
+  document.head.append(s);
+}
+
+const panel = document.getElementById("panel");
+let rebuild = () => {};
+const knob = (group, key, kind, a, b, step) => {
+  let h = panel.querySelector(`h2[data-g="${group}"]`);
+  if (!h) { h = document.createElement("h2"); h.dataset.g = group; h.textContent = group; panel.append(h); }
+  const l = document.createElement("label");
+  const name = document.createElement("span"); name.textContent = key;
+  l.append(name);
+  let input;
+  if (kind === "range") {
+    input = Object.assign(document.createElement("input"), { type: "range", min: a, max: b, step, value: K[key] });
+    const o = document.createElement("output"); o.value = K[key];
+    input.oninput = () => { K[key] = Number(input.value); o.value = input.value; rebuild(key); };
+    l.append(input, o);
+  } else if (kind === "select") {
+    input = document.createElement("select");
+    for (const v of a) input.append(new Option(String(v), String(v)));
+    input.value = String(K[key]);
+    input.onchange = () => { K[key] = isNaN(Number(input.value)) ? input.value : Number(input.value); rebuild(key); };
+    l.append(input);
+  } else if (kind === "check") {
+    l.className = "check";
+    input = Object.assign(document.createElement("input"), { type: "checkbox", checked: K[key] });
+    input.onchange = () => { K[key] = input.checked; rebuild(key); };
+    l.append(input);
+  } else {
+    input = Object.assign(document.createElement("input"), { type: "text", value: K[key] });
+    input.onchange = () => { K[key] = input.value; rebuild(key); };
+    l.append(input);
+  }
+  panel.insertBefore(l, nextHeading(h));
+};
+const nextHeading = (h) => { let n = h.nextElementSibling; while (n && n.tagName !== "H2") n = n.nextElementSibling; return n; };
+
+knob("Content", "text", "text");
+knob("Content", "font", "select", ["Fraunces", "Space Grotesk", "Inter", "Instrument Serif", "Syne", "Archivo Black"]);
+knob("Content", "size", "range", 6, 48, 0.5);
+knob("Content", "weight", "select", [400, 700, 800, 900]);
+knob("Content", "ink", "range", 0.1, 1, 0.05);
+knob("Content", "angle", "range", -45, 45, 0.5);
+knob("Content", "pinned", "check");
+knob("Content", "scale", "range", 0.5, 3, 0.01);
+knob("Content", "zoom", "range", 0.25, 4, 0.05);
+knob("Display", "quality", "select", ["full", "normal", "fast", "fastest"]);
+knob("Display", "pixelDensity", "select", ["preset", "device", 3, 2, 1]);
+knob("Display", "masterDensity", "select", ["preset", "dense", "light", "lightest"]);
+knob("Display", "ppi", "range", 36, 192, 1);
+knob("Display", "zoomedOut", "select", ["fade", "coarsen", "exact"]);
+knob("Press", "screen", "select", ["dot", "line", "grain", "solid"]);
+knob("Press", "lpi", "range", 10, 120, 1);
+for (const e of ["edges", "tooth", "paperTexture", "pinholes", "streaks", "drift"]) knob("Press", e, "range", 0, 2, 0.01);
+knob("Inside", "wobbleShown", "range", -1, 1, 0.01);
+knob("Inside", "res", "range", 0.5, 4, 0.25);
+knob("Inside", "turned", "range", 1, 4, 0.25);
+knob("Inside", "cut", "range", 0.2, 0.8, 0.01);
+knob("Inside", "edge", "select", [0, 1, 2]);
+const notes = document.createElement("div");
+notes.className = "note";
+notes.innerHTML = `<b>scale</b> resizes the placements, as the app does when it zooms pinned cards; <b>zoom</b> is the press's view (pinned type ignores it).<br><br><b>Inside</b>, not public settings:<br>
+wobbleShown: how much of the wobble shows (−1 = the library's zoom curve).<br>
+res: resolution of type stamps, × the screen's. turned: extra × for turned type.<br>
+cut: where gray stamp edges turn into ink. edge: 0 auto (hard unless too small), 1 always hard, 2 always soft.`;
+panel.append(notes);
+const reset = Object.assign(document.createElement("button"), { textContent: "Copy settings" });
+reset.onclick = () => navigator.clipboard.writeText(JSON.stringify(K, null, 1));
+panel.append(reset);
+
+(async () => {
+  await loadPatched("../../packages/riso-strands/dist/riso-strands.js", [
+    ["(exact ? 1 : wobbleShown(view.pxPerMm ?? PX_PER_MM * z))", "(globalThis.__tk.wobbleShown >= 0 ? globalThis.__tk.wobbleShown : exact ? 1 : wobbleShown(view.pxPerMm ?? PX_PER_MM * z))"],
+  ]);
+  await loadPatched("../../packages/artwork/dist/riso-strands-artwork.js", [
+    ["const res = 2 ** (Math.ceil(2 * Math.log2(Math.max(dev, 1 / 64))) / 2) * atlas.squeeze;",
+     "const res = 2 ** (Math.ceil(2 * Math.log2(Math.max(dev, 1 / 64))) / 2) * atlas.squeeze * globalThis.__tk.res * (Math.abs(Math.sin(2 * angle)) > 1e-3 ? globalThis.__tk.turned : 1);"],
+    ["st2.stride = STRIDE;", "st2.stride = STRIDE;\n    (globalThis.__tkSt ??= []).push(st2);"],
+    ["const pin = p.uniformFloat(() => st.pin);",
+     "const pin = p.uniformFloat(() => st.pin);\n    const tkCut = p.uniformFloat(() => st.tkCut);\n    const tkEdge = p.uniformFloat(() => st.tkEdge);"],
+    ["const glyphCut = p.mix(gl, p.step(0.5, gl), p.step(p.fwidth(gl), 0.5));",
+     "const tkHard = 1 - p.step(0.5, p.abs(tkEdge - 1));\n    const tkSoft = 1 - p.step(0.5, p.abs(tkEdge - 2));\n    const glyphCut = p.mix(gl, p.step(tkCut, gl), p.step(p.fwidth(gl), 0.5) * (1 - tkHard - tkSoft) + tkHard);"],
+  ]);
+  await document.fonts.ready;
+
+  new p5((p) => {
+    let press, art, held = null, placed = [];
+    const W = 720, H = 440;
+    const items = () => {
+      const t = (y, angle, size) => ({ type: "text", x: 0, y: 0, w: 600, h: size * 2, text: K.text, font: K.font, weight: K.weight, size, inks: { 0: K.ink }, _y: y, _a: angle });
+      return [t(30, 0, K.size), t(110, K.angle, K.size), t(200, 0, K.size * 0.75), t(250, K.angle, K.size * 0.75)];
+    };
+    const place = () => {
+      art?.remove();
+      art = riso.artwork(press);
+      placed = [];
+      // The shader reads the cut and edge mode through its state object.
+      for (const o of items()) {
+        const { _y, _a, ...item } = o;
+        placed.push([art.place({ schema: "riso-artwork", version: 1, units: "px", items: [item] }, { x: 20, y: _y * K.scale, rotate: _a, scale: K.scale, pinned: K.pinned }), _y]);
+      }
+    };
+    const build = () => {
+      press?.remove?.();
+      press = riso.createPress(p, { inks: ["black"], screens: [K.screen], units: "px", seed: 3, effects: { edges: K.edges, tooth: K.tooth, paperTexture: K.paperTexture, pinholes: K.pinholes, streaks: K.streaks, drift: K.drift } });
+      for (const d of press.drums) { d.offset = [0, 0]; d.rotation = 0; }
+      place();
+    };
+    const apply = () => {
+      const d = press.display;
+      d.quality = K.quality;
+      if (K.pixelDensity !== "preset") d.pixelDensity = K.pixelDensity; else delete d.pixelDensity;
+      if (K.masterDensity !== "preset") d.masterDensity = K.masterDensity; else delete d.masterDensity;
+      d.ppi = K.ppi;
+      d.zoomedOut = K.zoomedOut;
+      press.view.zoom = K.zoom;
+      // Scale moves the placements, as an app zooming pinned cards itself does (no re-set).
+      for (const [pl, y] of placed) pl.move({ x: 20, y: y * K.scale, scale: K.scale });
+      press.drums[0].screen.lpi = K.lpi;
+      Object.assign(press.effects, { edges: K.edges, tooth: K.tooth, paperTexture: K.paperTexture, pinholes: K.pinholes, streaks: K.streaks, drift: K.drift });
+    };
+    rebuild = async (key) => {
+      if (key === "screen") build();
+      else if (["text", "font", "size", "weight", "ink", "angle", "pinned", "res", "turned"].includes(key)) {
+        if (key === "font" || key === "weight") { await document.fonts.load(`${K.weight} ${K.size}px "${K.font}"`); }
+        place();
+      }
+    };
+    p.setup = async () => {
+      p.createCanvas(W, H, p.WEBGL).parent("sketch");
+      await document.fonts.load(`${K.weight} ${K.size}px "${K.font}"`);
+      build();
+      p.canvas.onclick = (e) => { held = held ? null : [e.offsetX, e.offsetY]; };
+    };
+    const mag = document.getElementById("mag").getContext("2d");
+    p.draw = () => {
+      if (!art) return;
+      apply();
+      // Uniforms the patched shader reads (through the artwork's shader state).
+      globalThis.__tkSt?.forEach((st) => Object.assign(st, { tkCut: K.cut, tkEdge: K.edge }));
+      art.draw();
+      press.print();
+      const [mx, my] = held ?? [p.mouseX, p.mouseY];
+      const dpr = p.pixelDensity();
+      const sw = 160, sh = 80;
+      mag.imageSmoothingEnabled = false;
+      mag.clearRect(0, 0, 480, 240);
+      mag.drawImage(p.canvas, Math.max(0, (mx - sw / 2) * dpr), Math.max(0, (my - sh / 2) * dpr), sw * dpr, sh * dpr, 0, 0, 480, 240);
+    };
+  });
+})().catch((e) => { document.getElementById("stage").prepend(Object.assign(document.createElement("pre"), { textContent: String(e.stack ?? e), style: "color:#b00;white-space:pre-wrap" })); });
+</script>
+</body>
+</html>
