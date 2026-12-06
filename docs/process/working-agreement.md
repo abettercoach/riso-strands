@@ -26,6 +26,10 @@ code, and the reason goes in `retros.md`.
 - **Non-trivial work:** a short plan in the issue or chat first; the owner approves.
 - **Accepting an ADR:** the same PR updates `docs/architecture.md`, so the current design never
   falls behind the decisions. Proposals are snapshots: frozen once decided, not maintained.
+- **Core algorithms** (packing, caching, scheduling, anything the look or speed rests on):
+  research how established engines solve it, record real traffic from an app, compare the
+  candidates on that traffic with numbers, and show the owner the comparison before building the
+  winner. Don't patch an algorithm from one symptom.
 - **Changes:** small commits, each reviewable as a diff.
 - **If the owner edits code:** the owner says "I changed X", and the agent reads the
   diff before continuing.

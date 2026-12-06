@@ -10,6 +10,13 @@ One entry per milestone (newest first). Three questions, one change.
 - Seed: (link the project-seed PR, or "project-specific")
 ```
 
+## Between milestones: 2026-12-06
+- Got in the way: the type atlas's packing was patched symptom by symptom, each patch tested
+  on a scene made for the test; in the app it failed with the atlas half empty.
+- One change: core algorithms are researched, compared on traffic recorded from an app, and
+  shown to the owner before one is built (working-agreement.md, Rhythm).
+- Seed: project-specific for now.
+
 ## At each retro, the agent also
 1. Asks whether the one change would help every project. If yes, it opens a PR against
    `abettercoach/project-seed` (branch `retro/riso-strands-m<n>`), changing the seed's generic
