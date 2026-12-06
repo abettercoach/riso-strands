@@ -242,3 +242,40 @@ test("the ink film's boil doesn't make masters again; the edges' boil does", asy
   // Boiling edges change the cut, so the masters are made again.
   expect(r.edges[3]).toBeGreaterThan(r.edges[0]);
 });
+
+test("the region stays within what the GPU allows: the margin gives way, then the fineness", async ({
+  page,
+}) => {
+  const r = /** @type {any} */ (
+    await sketch(
+      page,
+      `const run = (limit) => {
+         const press = riso.createPress(p, { inks: ["blue"], units: "px", seed: 7, effects: false });
+         press.boil.rate = 0;
+         press.drums[0].offset = [0, 0];
+         press.drums[0].rotation = 0;
+         press._masters = true;
+         press._drumLimit = limit;
+         press.drum(0).draw(() => { p.fill(128); p.rect(-4000, -4000, 8000, 8000); p.fill(255); p.circle(0, 0, 30); });
+         press.print();
+         const a = read();
+         let s = 0;
+         for (let i = 0; i < a.length; i += 4) s += a[i] + a[i + 1] + a[i + 2];
+         const out = { w: press._region.w, h: press._region.h, tone: s / (3 * a.length / 4) };
+         press.remove();
+         return out;
+       };
+       // The canvas is 128 × 64: at the defaults the region is 384 × 192.
+       return { free: run(0), margin: run(300), fine: run(150) };`,
+    )
+  );
+  expect(r.free.w).toBe(384);
+  // Under 300: the margin gives way first (256 wide at fineness 2).
+  expect(r.margin.w).toBeLessThanOrEqual(300);
+  expect(r.margin.w).toBeGreaterThanOrEqual(256);
+  // Under 150: then the fineness.
+  expect(r.fine.w).toBeLessThanOrEqual(150);
+  // Each still prints the same picture.
+  expect(Math.abs(r.margin.tone - r.free.tone)).toBeLessThanOrEqual(5);
+  expect(Math.abs(r.fine.tone - r.free.tone)).toBeLessThanOrEqual(5);
+});

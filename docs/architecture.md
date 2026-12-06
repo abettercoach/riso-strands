@@ -111,7 +111,9 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
    pass** every frame that inks the masters (misregistration, ink film, paper, overprints). Then
    the masters move onto the paper, finer than the screen, and `display.screenAnchor` can fix
    tint dots to the canvas. Behind an internal switch (`_masters`) until it's the default; step 1,
-   the split at screen resolution, prints what the single pass prints.
+   the split at screen resolution, prints what the single pass prints. The region stays within
+   the largest framebuffer p5 will make (the GPU's largest texture over the canvas's density): its
+   margin gives way first, then its fineness.
 4. **Texture effects come from textures, not `noise()`.** Fields that don't boil are baked with
    p5's `noise()` in sheet space, at a power-of-two scale at or below the view's zoom, over the
    view plus a margin; they're baked again when the view leaves that area, crosses a zoom step,
