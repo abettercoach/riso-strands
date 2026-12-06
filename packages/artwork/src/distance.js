@@ -19,111 +19,142 @@
 // IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
 // OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-const INF = 1e20;
-// Coverage to a signed squared distance from the edge (tiny-sdf's gamma-corrected table).
-const alphaTable = new Float64Array(256);
-for (let i = 0; i < 256; i++) {
-  const d = 0.5 - (i / 255) ** (1 / 2.2);
-  alphaTable[i] = d * Math.abs(d);
-}
-alphaTable[255] = -INF;
-
 /**
- * Replaces the coverage in a region of a 2D canvas (white type on black) with its distance field.
- * @param {CanvasRenderingContext2D} ctx
- * @param {number} x
- * @param {number} y
- * @param {number} w
- * @param {number} h
- * @param {number} spread Device px each side of the edge the field reaches before it clamps.
+ * Makes the distance transform. Self-contained (no names from outside it), so its source runs as is
+ * in a worker (`workerSource`).
  */
-export function toDistanceField(ctx, x, y, w, h, spread = 8) {
-  if (w < 1 || h < 1) return;
-  const img = ctx.getImageData(x, y, w, h);
-  fieldFromPixels(img.data, w, h, spread);
-  ctx.putImageData(img, x, y);
-}
-
-/**
- * The same, on RGBA pixels in place (no canvas: a worker can run it).
- * @param {Uint8ClampedArray} px
- * @param {number} w
- * @param {number} h
- * @param {number} spread
- */
-export function fieldFromPixels(px, w, h, spread = 8) {
-  const n = w * h;
-  const outer = new Float64Array(n).fill(INF);
-  const inner = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const a = px[i * 4];
-    if (a === 0) continue;
-    const t = alphaTable[a];
-    outer[i] = Math.max(0, t);
-    inner[i] = Math.max(0, -t);
+export function makeField() {
+  const INF = 1e20;
+  // Coverage to a signed squared distance from the edge (tiny-sdf's gamma-corrected table).
+  const alphaTable = new Float64Array(256);
+  for (let i = 0; i < 256; i++) {
+    const d = 0.5 - (i / 255) ** (1 / 2.2);
+    alphaTable[i] = d * Math.abs(d);
   }
-  const m = Math.max(w, h);
-  const f = new Float64Array(m);
-  const z = new Float64Array(m + 1);
-  const v = new Uint16Array(m);
-  edt(outer, w, h, f, v, z);
-  edt(inner, w, h, f, v, z);
-  // Edge at 127.5; inside up to 255 and outside down to 0 over `spread` px each way.
-  const scale = 127.5 / spread;
-  for (let i = 0; i < n; i++) {
-    const d = Math.sqrt(outer[i]) - Math.sqrt(inner[i]);
-    const b = Math.max(0, Math.min(255, Math.round(127.5 - scale * d)));
-    px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = b;
-    px[i * 4 + 3] = 255;
-  }
-}
+  alphaTable[255] = -INF;
 
-/**
- * 2D Euclidean squared distance transform (Felzenszwalb & Huttenlocher), as in tiny-sdf.
- * @param {Float64Array} data
- * @param {number} w
- * @param {number} h
- * @param {Float64Array} f
- * @param {Uint16Array} v
- * @param {Float64Array} z
- */
-function edt(data, w, h, f, v, z) {
-  for (let x = 0; x < w; x++) edt1d(data, x, w, h, f, v, z);
-  for (let y = 0; y < h; y++) edt1d(data, y * w, 1, w, f, v, z);
-}
-
-/**
- * @param {Float64Array} grid
- * @param {number} offset
- * @param {number} stride
- * @param {number} length
- * @param {Float64Array} f
- * @param {Uint16Array} v
- * @param {Float64Array} z
- */
-function edt1d(grid, offset, stride, length, f, v, z) {
-  v[0] = 0;
-  z[0] = -INF;
-  z[1] = INF;
-  f[0] = grid[offset];
-  for (let q = 1, k = 0; q < length; q++) {
-    const fq = grid[offset + q * stride];
-    f[q] = fq;
-    const q2 = q * q;
-    let s;
-    do {
+  /**
+   * 1D squared distance transform (Felzenszwalb & Huttenlocher), as in tiny-sdf.
+   * @param {Float64Array} grid
+   * @param {number} offset
+   * @param {number} stride
+   * @param {number} length
+   * @param {Float64Array} f
+   * @param {Uint16Array} v
+   * @param {Float64Array} z
+   */
+  function edt1d(grid, offset, stride, length, f, v, z) {
+    v[0] = 0;
+    z[0] = -INF;
+    z[1] = INF;
+    f[0] = grid[offset];
+    for (let q = 1, k = 0; q < length; q++) {
+      const fq = grid[offset + q * stride];
+      f[q] = fq;
+      const q2 = q * q;
+      let s;
+      do {
+        const r = v[k];
+        s = (fq - f[r] + q2 - r * r) / (q - r) / 2;
+      } while (s <= z[k] && --k > -1);
+      k++;
+      v[k] = q;
+      z[k] = s;
+      z[k + 1] = INF;
+    }
+    for (let q = 0, k = 0; q < length; q++) {
+      while (z[k + 1] < q) k++;
       const r = v[k];
-      s = (fq - f[r] + q2 - r * r) / (q - r) / 2;
-    } while (s <= z[k] && --k > -1);
-    k++;
-    v[k] = q;
-    z[k] = s;
-    z[k + 1] = INF;
+      const qr = q - r;
+      grid[offset + q * stride] = f[r] + qr * qr;
+    }
   }
-  for (let q = 0, k = 0; q < length; q++) {
-    while (z[k + 1] < q) k++;
-    const r = v[k];
-    const qr = q - r;
-    grid[offset + q * stride] = f[r] + qr * qr;
+
+  /**
+   * 2D: columns, then rows.
+   * @param {Float64Array} data
+   * @param {number} w
+   * @param {number} h
+   * @param {Float64Array} f
+   * @param {Uint16Array} v
+   * @param {Float64Array} z
+   */
+  function edt(data, w, h, f, v, z) {
+    for (let x = 0; x < w; x++) edt1d(data, x, w, h, f, v, z);
+    for (let y = 0; y < h; y++) edt1d(data, y * w, 1, w, f, v, z);
   }
+
+  /**
+   * One byte a pixel of coverage in, one byte a pixel of distance out: the edge at 127.5, inside up
+   * to 255 and outside down to 0 over `spread` px each way.
+   * @param {Uint8ClampedArray} cov
+   * @param {number} w
+   * @param {number} h
+   * @param {number} spread
+   */
+  return function field(cov, w, h, spread) {
+    const n = w * h;
+    const outer = new Float64Array(n).fill(INF);
+    const inner = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const a = cov[i];
+      if (a === 0) continue;
+      const t = alphaTable[a];
+      outer[i] = Math.max(0, t);
+      inner[i] = Math.max(0, -t);
+    }
+    const m = Math.max(w, h);
+    const f = new Float64Array(m);
+    const z = new Float64Array(m + 1);
+    const v = new Uint16Array(m);
+    edt(outer, w, h, f, v, z);
+    edt(inner, w, h, f, v, z);
+    const out = new Uint8ClampedArray(n);
+    const scale = 127.5 / spread;
+    for (let i = 0; i < n; i++)
+      out[i] = Math.round(127.5 - scale * (Math.sqrt(outer[i]) - Math.sqrt(inner[i])));
+    return out;
+  };
+}
+
+/** The distance transform, on the main thread. */
+export const field = makeField();
+
+/** A worker's source: fields made off the main thread, `{ id, cov, w, h, spread }` in, `{ id, out, w, h }` out. */
+export function workerSource() {
+  return `const field = (${makeField.toString()})();
+onmessage = (e) => {
+  const { id, cov, w, h, spread } = e.data;
+  const out = field(cov, w, h, spread);
+  postMessage({ id, out, w, h }, [out.buffer]);
+};`;
+}
+
+/**
+ * One byte a pixel (the red channel) of a canvas region.
+ * @param {ImageData} img
+ */
+export function coverageOf(img) {
+  const n = img.width * img.height;
+  const out = new Uint8ClampedArray(n);
+  for (let i = 0; i < n; i++) out[i] = img.data[i * 4];
+  return out;
+}
+
+/**
+ * Gray pixels for a canvas from one byte a pixel.
+ * @param {Uint8ClampedArray} one
+ * @param {number} w
+ * @param {number} h
+ */
+export function imageOf(one, w, h) {
+  const img = new ImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    const b = one[i];
+    img.data[i * 4] = b;
+    img.data[i * 4 + 1] = b;
+    img.data[i * 4 + 2] = b;
+    img.data[i * 4 + 3] = 255;
+  }
+  return img;
 }

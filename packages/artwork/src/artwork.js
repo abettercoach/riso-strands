@@ -82,6 +82,7 @@ export class Placed {
    */
   set(artwork, options = {}) {
     this.artwork = ready(artwork, options);
+    this.art.type.prepare(this.artwork);
     this.art.changed();
   }
 
@@ -97,6 +98,8 @@ export class Placed {
  *   italic and url (the package ships none).
  * @property {string} [defaultFont] For text without a font, and when one hasn't loaded.
  * @property {number} [atlasSize] The type atlas's size in pixels (default 2048).
+ * @property {number} [keptMB] Memory for type's distance fields kept to show again, in MB at a
+ *   byte a pixel (default 32); the least recently used go first.
  * @property {number} [greekBelow] Type smaller than this many device pixels per em on screen prints
  *   as gray bars ("greeking"), the same at every zoom (default 8).
  */
@@ -117,6 +120,7 @@ export class Art {
     this.stats = { batches: 0, instances: 0, drawn: false, pending: false };
     this.renderer = createRenderer(this.p, press);
     this.type = createTypesetter(this.p, options);
+    this.type.watch(() => this.placed.map((pl) => pl.artwork));
     /** @type {(() => void)[]} */
     this.waiting = [];
     /** The last draw finished everything, and nothing has changed since. */
@@ -124,12 +128,14 @@ export class Art {
   }
 
   /**
-   * Resolves once the fonts are loaded and a draw has finished every piece of type on screen.
-   * Keep calling draw() (each frame) meanwhile.
+   * Resolves once the fonts are loaded, the type of everything placed is ready to show at any zoom
+   * (its small stamps made ahead), and a draw has finished every piece of type on screen. Keep
+   * calling draw() (each frame) meanwhile. To get a deck ready on load: place it, then await this.
    * @returns {Promise<void>}
    */
   async ready() {
     await this.type.fontsReady;
+    await this.type.ahead();
     if (this.settled) return;
     await new Promise((resolve) => this.waiting.push(() => resolve(undefined)));
   }
@@ -196,6 +202,8 @@ export class Art {
    */
   place(artwork, options = {}) {
     const pl = new Placed(this, ready(artwork, options), options);
+    // Its type's small stamps are made ahead, between frames: ready to show at any zoom.
+    this.type.prepare(pl.artwork);
     this.placed.push(pl);
     this.changed();
     return pl;
