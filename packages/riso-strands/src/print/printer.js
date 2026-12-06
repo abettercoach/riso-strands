@@ -183,7 +183,8 @@ function placeIn(state, config, size, view, pinView, misregister, pinSheet) {
     d.phase = sheet.phases[i];
     d.screenShown = sheet.screens[i];
   });
-  if (!config.pinned) return;
+  // The canvas's screen: for pinned drawing, and for tint dots fixed to the canvas (ADR-0014).
+  if (!config.pinned && config.screenAnchor !== "canvas") return;
   const pin = anchor(state, config, size, pinView, pinSheet);
   state.atPin = pin.at;
   state.drums.forEach((d, i) => {
