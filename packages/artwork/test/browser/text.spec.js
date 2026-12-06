@@ -103,7 +103,9 @@ test("knocked-out type opens a paper gap with a negative overlap; outlines print
   expect(r.ring).not.toBe(r.filled);
 });
 
-test("type off the canvas isn't set; more type than the atlas holds settles as bars", async ({ page }) => {
+test("type off the canvas isn't set; more type than the atlas holds settles, set softer", async ({
+  page,
+}) => {
   const r = await sketch(
     page,
     `const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
@@ -115,16 +117,17 @@ test("type off the canvas isn't set; more type than the atlas holds settles as b
      for (let i = 0; i < 3; i++) off.draw();
      const offSettled = !off.stats.pending;
      off.remove();
-     // 40 words on the canvas in a 256-px atlas: it fills, starts over once, then stops trying.
+     // 40 words on the canvas in a 256-px atlas: it fills, and type is set softer until it fits.
      const many = riso.artwork(press, { atlasSize: 256 });
      many.place(doc(Array.from({ length: 40 }, (_, i) => word((i % 8) * 16 - 30, Math.floor(i / 8) * 12 - 30))));
      let draws = 0;
-     while (draws < 20 && (draws === 0 || many.stats.pending)) { many.draw(); draws++; }
-     return { offSettled, manySettled: !many.stats.pending, draws };`,
+     while (draws < 60 && (draws === 0 || many.stats.pending)) { many.draw(); draws++; }
+     return { offSettled, manySettled: !many.stats.pending, draws, bars: many.type.bars };`,
   );
   expect(r.offSettled).toBe(true);
   expect(r.manySettled).toBe(true);
-  expect(r.draws).toBeLessThan(20);
+  expect(r.draws).toBeLessThan(60);
+  expect(r.bars).toBe(0);
 });
 
 test("zooming, type not set yet shows its last piece stretched, not bars", async ({ page }) => {
