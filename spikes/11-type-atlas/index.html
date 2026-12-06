@@ -42,9 +42,8 @@
 <script src="../../packages/riso-strands/dist/riso-strands.js"></script>
 <script type="module">
 import { artwork } from "/packages/artwork/src/index.js";
-import { FONTS_CSS, LANGS, loadFonts } from "./langs.js";
+import { LANGS, loadFonts } from "./langs.js";
 
-document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: FONTS_CSS }));
 
 const VARIANTS = [
   { name: "today", x: {} },

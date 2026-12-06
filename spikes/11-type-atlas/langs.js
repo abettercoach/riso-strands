@@ -18,12 +18,26 @@ export const LANGS = [
 export const FONTS_CSS =
   "https://fonts.googleapis.com/css2?family=Fraunces:wght@400;700&family=Noto+Sans+Arabic:wght@400;700&family=Noto+Sans+Hebrew:wght@400;700&family=Noto+Sans+Devanagari:wght@400;700&family=Noto+Sans+Thai:wght@400;700&family=Noto+Sans+JP:wght@400;700&family=Noto+Sans+SC:wght@400;700&family=Noto+Sans+KR:wght@400;700&family=Noto+Serif:wght@400;700&family=Space+Grotesk:wght@400;700&family=Syne:wght@700&display=swap";
 
-/** Loads every font for the strings it has to draw (Google Fonts serves scripts in pieces). */
+/**
+ * Loads every font for the strings it has to draw (Google Fonts serves scripts in pieces), after
+ * the stylesheet that declares them: asking before it arrives finds no fonts and resolves at once.
+ */
 export async function loadFonts() {
+  let link = /** @type {HTMLLinkElement | null} */ (document.querySelector(`link[href="${FONTS_CSS}"]`));
+  if (!link) {
+    link = Object.assign(document.createElement("link"), { rel: "stylesheet", href: FONTS_CSS });
+    document.head.append(link);
+  }
+  if (![...document.styleSheets].some((sh) => sh.href === FONTS_CSS))
+    await new Promise((resolve, reject) => {
+      link.addEventListener("load", resolve, { once: true });
+      link.addEventListener("error", reject, { once: true });
+    });
   const jobs = [];
   for (const l of LANGS) {
     jobs.push(document.fonts.load(`700 40px "${l.font}"`, l.word));
     jobs.push(document.fonts.load(`400 14px "${l.font}"`, l.line));
   }
-  await Promise.all(jobs);
+  const faces = (await Promise.all(jobs)).flat();
+  if (!faces.length) throw new Error("no fonts loaded");
 }

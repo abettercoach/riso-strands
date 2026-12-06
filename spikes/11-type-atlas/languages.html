@@ -31,9 +31,8 @@
 </script>
 <script type="module">
 import { artwork } from "/packages/artwork/src/index.js";
-import { FONTS_CSS, LANGS, loadFonts } from "./langs.js";
+import { LANGS, loadFonts } from "./langs.js";
 
-document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: FONTS_CSS }));
 const status = document.getElementById("status");
 const COLS = [
   { name: "today, 1×", x: {}, zoom: 1 },
@@ -72,7 +71,6 @@ for (const l of LANGS) {
 }
 
 status.textContent = "loading fonts…";
-await new Promise((r) => setTimeout(r, 300));
 await loadFonts();
 
 new p5((p) => {
