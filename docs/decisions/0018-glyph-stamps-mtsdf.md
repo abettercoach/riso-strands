@@ -1,6 +1,6 @@
-# ADR-NNNN: Big glyphs stamped as multi-channel distance fields
+# ADR-0018: Big glyphs stamped as multi-channel distance fields
 
-- **Status:** Proposed
+- **Status:** Accepted, 2026-12-07
 - **Deciders:** Owner
 - **Supersedes:** how ADR-0017 makes a glyph's stamp (decision 1, "a glyph's outline as a distance
   field"); the rest of ADR-0017 stands
