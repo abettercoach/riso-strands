@@ -19,10 +19,7 @@
 // IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
 // OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-/**
- * Makes the distance transform. Self-contained (no names from outside it), so its source runs as is
- * in a worker (`workerSource`).
- */
+/** Makes the distance transform (used on the main thread and in the worker, src/worker.js). */
 export function makeField() {
   const INF = 1e20;
   // Coverage to a signed squared distance from the edge (tiny-sdf's gamma-corrected table).
@@ -119,16 +116,6 @@ export function makeField() {
 
 /** The distance transform, on the main thread. */
 export const field = makeField();
-
-/** A worker's source: fields made off the main thread, `{ id, cov, w, h, spread }` in, `{ id, out, w, h }` out. */
-export function workerSource() {
-  return `const field = (${makeField.toString()})();
-onmessage = (e) => {
-  const { id, cov, w, h, spread } = e.data;
-  const out = field(cov, w, h, spread);
-  postMessage({ id, out, w, h }, [out.buffer]);
-};`;
-}
 
 /**
  * Read-back noise a pixel may carry: privacy browsers change some pixels a page reads back from a

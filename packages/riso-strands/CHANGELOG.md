@@ -7,7 +7,9 @@
   the exact distance in alpha for gaps, outlines and ink spread). Up close they're sharper than the
   512-px stamps were, from stamps about 20× smaller. The type atlas is now a texture written
   directly (RGBA, not premultiplied). `art.type.stats.mtsdf` counts the glyphs set from them.
-  msdfgen-ts is bundled (credited in the artwork package's NOTICE.md; about 30 KB gzipped).
+  msdfgen-ts is bundled (credited in the artwork package's NOTICE.md; about 30 KB gzipped, twice:
+  the worker carries its own copy). They're made in the worker, with a stand-in meanwhile, so zooming
+  in to big type doesn't stall a frame.
 - Outlined artwork type in a font the app supplies is set as glyphs: the outline is the band of the
   glyph's distance field within half its width of the letters, from the same stamps (it was a second
   line stamp, in tiles up close).

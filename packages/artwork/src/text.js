@@ -9,7 +9,6 @@
 import { createAtlas } from "./atlas.js";
 import { rgbaOf } from "./distance.js";
 import { createFields } from "./fields.js";
-import { mtsdfOf } from "./mtsdf.js";
 import { apply, KIND, solidStyle } from "./scene.js";
 import { DEFAULTS } from "./schema.js";
 import { createShaper, sfnt } from "./shaper.js";
@@ -355,37 +354,53 @@ export function createTypesetter(p, options) {
     return e;
   }
 
+  /** Big glyphs' MTSDF boxes in ems, by key: a stamp can outlive its field in what's kept. */
+  /** @type {Map<string, number[]>} */
+  const mtsdfBoxes = new Map();
   /**
    * A big glyph's MTSDF stamp (ADR-0018) for `key`: in the atlas, copied in from the fields kept, or
-   * made now within the frame's budget (`must`: whatever the budget). Null while waiting, or with no
-   * room; not made ahead.
+   * made in the worker (null meanwhile, something stands in), or now when `must`. Null while waiting,
+   * with no room, or for a glyph with nothing to draw; not made ahead.
    * @param {string} key
-   * @param {() => import("./mtsdf.js").MtsdfField | null} make
+   * @param {[string, number[]][]} commands The outline, in ems, y up.
+   * @param {number} reach
    * @param {boolean} must
    * @returns {{e: import("./atlas.js").Stamp, box: number[]} | null}
    */
-  function stampMtsdf(key, make, must) {
+  function stampMtsdf(key, commands, reach, must) {
     if (preparing) return null;
     const hit = atlas.get(key);
-    const kept = fields.get(key);
-    if (hit && kept?.box) return { e: hit, box: kept.box };
-    const t0 = performance.now();
-    let f = kept;
+    const known = mtsdfBoxes.get(key);
+    if (hit && known) return { e: hit, box: known };
+    let f = fields.get(key);
     if (!f) {
+      if (fields.busy(key) && !must) {
+        state.pending = true;
+        return null;
+      }
       if (!((state.budget > 0 && state.ms < BUDGET_MS) || must)) {
         state.pending = true;
         return null;
       }
-      const made = make();
+      const t0 = performance.now();
+      const done = fields.makeMtsdf(key, commands, MTSDF_LEVEL, reach, must);
       state.ms += performance.now() - t0;
       state.budget--;
-      if (!made) return null;
-      fields.set(key, made);
-      f = made;
+      if (!done) {
+        state.pending = true;
+        return null;
+      }
+      f = fields.get(key);
+      if (!f) return null;
     }
+    if (!f.box) return null;
+    const t0 = performance.now();
     const e = atlas.add(key, f.w, f.h, f.data, f.w, f.h);
     state.ms += performance.now() - t0;
-    return e && f.box ? { e, box: f.box } : null;
+    if (!e) return null;
+    if (mtsdfBoxes.size > 20000) mtsdfBoxes.clear();
+    mtsdfBoxes.set(key, f.box);
+    return { e, box: f.box };
   }
 
   /**
@@ -405,11 +420,7 @@ export function createTypesetter(p, options) {
     const b = /** @type {number[]} */ (shaper.box(f, gid));
     // Big glyphs: an MTSDF at 128 px per em, sharp at any size above (ADR-0018).
     if (level >= MTSDF_LEVEL) {
-      const m = stampMtsdf(
-        `m|${f.key}|${gid}|${reach}`,
-        () => mtsdfOf(shaper.outline(f, gid), MTSDF_LEVEL, reach),
-        false,
-      );
+      const m = stampMtsdf(`m|${f.key}|${gid}|${reach}`, shaper.outline(f, gid), reach, false);
       if (m) return { e: m.e, box: m.box, reachPx: MTSDF_LEVEL * reach, mtsdf: true };
       if (preparing) return null;
     }
@@ -463,6 +474,7 @@ export function createTypesetter(p, options) {
       atlas.clear();
       state.last.clear();
       state.noRoom.clear();
+      mtsdfBoxes.clear();
     }
     atlas.frame();
     state.budget = BUDGET;

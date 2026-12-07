@@ -444,3 +444,37 @@ test("big glyphs are set from MTSDF stamps, small ones from distance fields, bot
     expect(big.iou, `${size} px`).toBeGreaterThan(0.98);
   }
 });
+
+test("big glyphs' MTSDF stamps are made in the worker, or on the main thread without one", async ({
+  page,
+}) => {
+  const run = (/** @type {boolean} */ workers) =>
+    sketch(
+      page,
+      `${workers ? "" : "globalThis.Worker = undefined;"}
+     p.resizeCanvas(1200, 400);
+     const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const art = riso.artwork(press, { fonts: ${FONTS} });
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     return (async () => {
+       await art.type.fontsReady;
+       art.place({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "text", x: 0, y: 0, w: 1200, h: 400, text: "AVMWkx", font: "Space Grotesk", size: 240, inset: 10, wrap: false, inks: { 0: 1 } }] });
+       // The first frame sets something now (a stand-in while the worker makes them).
+       art.draw();
+       const first = art.type.stats.glyphs;
+       for (let i = 0; i < 400 && art.stats.pending; i++) { art.draw(); await tick(); }
+       art.draw();
+       return { first, mtsdf: art.type.stats.mtsdf, off: art.type.stats.fields.madeOff, pending: art.stats.pending };
+     })();`,
+      { min: true },
+    );
+  const off = await run(true);
+  expect(off.first).toBe(6);
+  expect(off.mtsdf).toBe(6);
+  expect(off.off).toBeGreaterThanOrEqual(6);
+  expect(off.pending).toBe(false);
+  const main = await run(false);
+  expect(main.mtsdf).toBe(6);
+  expect(main.off).toBe(0);
+  expect(main.pending).toBe(false);
+});
