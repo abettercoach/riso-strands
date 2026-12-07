@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Artwork type the browser would slant or embolden (italic with no italic face, a bold style with
+  only lighter faces) is set as glyphs, slanted and emboldened as the browser does (Blink: a skew
+  of a quarter; Skia's bold stroke, size × 1/24 to 1/32), instead of line stamps: sharp at any zoom,
+  and a big stretched word no longer fills the atlas.
 - Artwork type in a weight or style the app didn't supply uses the face the browser would (CSS font
   matching: nearest weight in the spec's order, an italic face before an upright one), as glyphs,
   with a warning once naming the face used; a variable font is set at that face's weight. Where the

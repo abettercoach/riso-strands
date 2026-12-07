@@ -107,11 +107,11 @@ export function runsOf(text) {
 
 /**
  * @typedef {{gid: number, ax: number, dx: number, dy: number}} Glyph Advance and offsets in ems.
- * @typedef {{key: string, font: any, upem: number, paths: Map<number, Path2D | null>, boxes: Map<number, number[] | null>, outlines?: Map<number, [string, number[]][]>}} Font
+ * @typedef {{key: string, font: any, upem: number, skew: number, bold: boolean, paths: Map<number, Path2D | null>, boxes: Map<number, number[] | null>, outlines?: Map<number, [string, number[]][]>}} Font
+ *   `skew` and `bold`: the browser's synthesized italic and bold, which glyphs take on (see `match`).
  * @typedef {{key: string, family: string, weight: number, italic: boolean, face: any, upem: number, axes: Record<string, {min: number, max: number}>, instances: Map<string, Font>}} Face
- * @typedef {{weight: number, italic: boolean, synthetic: "" | "bold" | "italic"}} Match The face the
- *   browser would use for a style; `synthetic`: the browser would embolden or slant it, which glyphs
- *   can't.
+ * @typedef {{weight: number, italic: boolean, bold: boolean, slant: boolean}} Match The face the
+ *   browser would use for a style; `bold`, `slant`: the browser would embolden or slant it.
  */
 
 /** Whether bytes are a font HarfBuzz reads (TrueType, OpenType, a collection), not WOFF or WOFF2. */
@@ -136,6 +136,18 @@ export async function sfnt(bytes) {
   const copy = new Uint8Array(out.length);
   copy.set(out);
   return shapeable(copy.buffer) ? copy.buffer : null;
+}
+
+/**
+ * How far the browser's synthesized bold moves a glyph's edge out, in ems, at a text size (px): Skia
+ * strokes and fills the outline with a stroke of size × 1/24 at 9 px and below, × 1/32 from 36 px,
+ * interpolated between (SkTextFormatParams.h kStdFakeBoldInterpKeys/Values, SkScalerContext.cpp);
+ * the edge moves out half that.
+ * @param {number} size
+ */
+export function boldOf(size) {
+  const t = Math.min(1, Math.max(0, (size - 9) / (36 - 9)));
+  return (1 / 24 + (1 / 32 - 1 / 24) * t) / 2;
 }
 
 export function createShaper() {
@@ -201,26 +213,22 @@ export function createShaper() {
         const [c, d] = rank(best.weight);
         return a < c || (a === c && b < d) ? f : best;
       });
-      // Browsers embolden a bold style set in a face that isn't (Blink: asked for 600 or more, a face
-      // under 600).
-      const bolded = w >= 600 && fc.weight < 600;
-      return {
-        fc,
-        weight: fc.weight,
-        italic: fc.italic,
-        synthetic: slanted ? "italic" : bolded ? "bold" : "",
-      };
+      // Browsers embolden a bold style set in a face that isn't, and slant an italic one set in an
+      // upright face (Blink, css_segmented_font_face.cc: asked for 600 or more and the face under 600;
+      // asked for italic and the face upright).
+      const bold = w >= 600 && fc.weight < 600;
+      return { fc, weight: fc.weight, italic: fc.italic, bold, slant: slanted };
     },
     /**
-     * The font for a style, if the shaper has its bytes and the browser wouldn't embolden or slant
-     * it: the face it would use (`match`); for a variable font, the instance at that face's weight
-     * (what a FontFace of one weight sets) and optical size (the text's size in artwork units, whole),
-     * made on first use.
+     * The font for a style, if the shaper has its bytes: the face the browser would use (`match`),
+     * slanted and emboldened where the browser would; for a variable font, the instance at that
+     * face's weight (what a FontFace of one weight sets) and optical size (the text's size in artwork
+     * units, whole), made on first use.
      * @param {{family: string, weight: number, italic: boolean, size: number}} st
      */
     fontFor(st) {
       const m = this.match(st);
-      if (!m || m.synthetic) return null;
+      if (!m) return null;
       const fc = m.fc;
       const at = (/** @type {string} */ tag, /** @type {number} */ v) =>
         Math.min(fc.axes[tag].max, Math.max(fc.axes[tag].min, v));
@@ -229,12 +237,24 @@ export function createShaper() {
       if (fc.axes.wght) vars.push(["wght", at("wght", fc.weight)]);
       if (fc.axes.opsz) vars.push(["opsz", at("opsz", Math.round(st.size))]);
       if (fc.axes.ital && st.italic) vars.push(["ital", at("ital", 1)]);
-      const key = vars.length ? `${fc.key}|${vars.map(([t, v]) => t + v).join(",")}` : fc.key;
+      const synth = `${m.slant ? "|slant" : ""}${m.bold ? "|bold" : ""}`;
+      const key0 = vars.length ? `${fc.key}|${vars.map(([t, v]) => t + v).join(",")}` : fc.key;
+      const key = `${key0}${synth}`;
       let f = fc.instances.get(key);
       if (!f) {
         const font = new hb.Font(fc.face);
         if (vars.length) font.setVariations(vars.map(([t, v]) => new hb.Variation(t, v)));
-        f = { key, font, upem: fc.upem, paths: new Map(), boxes: new Map() };
+        // Blink's synthesized italic is a skew of a quarter (font_platform_data_mac.mm: setSkewX(-1/4),
+        // y down); advances don't change.
+        f = {
+          key,
+          font,
+          upem: fc.upem,
+          skew: m.slant ? 0.25 : 0,
+          bold: m.bold,
+          paths: new Map(),
+          boxes: new Map(),
+        };
         fc.instances.set(key, f);
       }
       return f;
@@ -274,8 +294,20 @@ export function createShaper() {
     path(f, gid) {
       let p = f.paths.get(gid);
       if (p === undefined) {
-        const d = f.font.glyphToPath(gid);
-        p = d ? new Path2D(d) : null;
+        // In font units, from the outline (slanted if the font is).
+        const o = this.outline(f, gid);
+        const u = f.upem;
+        if (o.length) {
+          const q = new Path2D();
+          for (const [c, n] of o) {
+            if (c === "M") q.moveTo(n[0] * u, n[1] * u);
+            else if (c === "L") q.lineTo(n[0] * u, n[1] * u);
+            else if (c === "Q") q.quadraticCurveTo(n[0] * u, n[1] * u, n[2] * u, n[3] * u);
+            else if (c === "C") q.bezierCurveTo(n[0] * u, n[1] * u, n[2] * u, n[3] * u, n[4] * u, n[5] * u);
+            else q.closePath();
+          }
+          p = q;
+        } else p = null;
         f.paths.set(gid, p);
       }
       return p;
@@ -294,7 +326,10 @@ export function createShaper() {
         const d = f.font.glyphToPath(gid);
         for (const m of d.matchAll(re)) {
           const t = m[2].trim();
-          o.push([m[1], t ? t.split(/[\s,]+/).map((/** @type {string} */ v) => Number(v) / f.upem) : []]);
+          const n = t ? t.split(/[\s,]+/).map((/** @type {string} */ v) => Number(v) / f.upem) : [];
+          // Slanted: x moves by the skew times the height (y up).
+          if (f.skew) for (let i = 0; i + 1 < n.length; i += 2) n[i] += f.skew * n[i + 1];
+          o.push([m[1], n]);
         }
         f.outlines.set(gid, o);
       }
@@ -317,6 +352,11 @@ export function createShaper() {
                 x.yBearing / f.upem,
               ]
             : null;
+        // Slanted: the sheared box (x moves by the skew times the height of its bottom and top).
+        if (b && f.skew)
+          b = [b[0] + f.skew * Math.min(b[1], b[3]), b[1], b[2] + f.skew * Math.max(b[1], b[3]), b[3]];
+        // Emboldened: up to 1/48 em out (see `boldOf`).
+        if (b && f.bold) b = [b[0] - 1 / 48, b[1] - 1 / 48, b[2] + 1 / 48, b[3] + 1 / 48];
         f.boxes.set(gid, b);
       }
       return b;

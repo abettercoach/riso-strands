@@ -11,7 +11,7 @@ import { rgbaOf } from "./distance.js";
 import { createFields } from "./fields.js";
 import { apply, KIND, solidStyle } from "./scene.js";
 import { DEFAULTS } from "./schema.js";
-import { createShaper, sfnt } from "./shaper.js";
+import { boldOf, createShaper, sfnt } from "./shaper.js";
 
 const NATIVE_TRACKING =
   typeof CanvasRenderingContext2D !== "undefined" && "letterSpacing" in CanvasRenderingContext2D.prototype;
@@ -184,15 +184,11 @@ export function createTypesetter(p, options) {
     };
     if (!f) {
       if (!m) unsupplied(st.family);
-      else if (m.synthetic)
-        once(
-          `type in ${name(st)} is set as lines, not glyphs: the app supplies no ${m.synthetic === "italic" ? "italic" : "bold weight"} of ${st.family}, so the browser ${m.synthetic === "italic" ? "slants" : "emboldens"} ${name(m)}; pass the face in fonts`,
-        );
       return null;
     }
     if (m && (m.weight !== st.weight || m.italic !== st.italic))
       once(
-        `type in ${name(st)} is set in ${name(m)}, the nearest face supplied (as the browser does); pass ${name(st)} in fonts for its own`,
+        `type in ${name(st)} is set in ${name(m)}${m.slant ? ", slanted" : ""}${m.bold ? ", emboldened" : ""}, the nearest face supplied (as the browser does); pass ${name(st)} in fonts for its own`,
       );
     for (const para of text.split("\n")) if (shaper.shape(f, para).some((g) => g.gid === 0)) return null;
     return f;
@@ -676,8 +672,10 @@ export function createTypesetter(p, options) {
       // past the letters) and its antialiasing.
       // An outline is the band within half its width of the letters' edge, from the same stamps.
       const halfW = outline ? outline.width / 2 : 0;
-      const gReach = reachOf(moveEm + halfW / (st.size * Math.min(st.sx, st.sy)));
-      const grow = move + halfW + st.size / 16;
+      // The browser's synthesized bold (a bold style with only lighter faces) moves the edge out too.
+      const boldEm = gf.bold ? boldOf(st.size) : 0;
+      const gReach = reachOf(moveEm + halfW / (st.size * Math.min(st.sx, st.sy)) + boldEm);
+      const grow = move + halfW + st.size / 16 + boldEm * st.size;
       /** @param {number} bx0 @param {number} by0 @param {number} bx1 @param {number} by1 */
       const shows = (bx0, by0, bx1, by1) => {
         const [x0g, y0g, x1g, y1g] = [bx0 - grow, by0 - grow, bx1 + grow, by1 + grow];
@@ -738,7 +736,8 @@ export function createTypesetter(p, options) {
       if (preparing || !quads.length) return;
       state.glyphs += quads.length;
       for (const [parts, band] of /** @type {[typeof fillParts, number][]} */ ([
-        [fillParts, 0],
+        // Slot 6: an outline's half width, or (negative) how far a synthesized bold moves the edge.
+        [fillParts, -boldEm * st.size * s],
         [outlineParts, halfW * s],
       ]))
         for (const part of parts) {
