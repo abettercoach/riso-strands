@@ -82,7 +82,8 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   edges, hairlines antialiased); overlap and holdback move the edge by distance; gradients set the
   amount; the 14 cut patterns set the coverage; frames clip (turned, round corners); a group's
   masks (rect, ellipse, triangle) clip to their union from a second packed texture.
-- Type in a font the app supplies (ADR-0017): shaped glyphs (`shaper.js`). Lines are split into runs by bidi
+- Type in a font the app supplies (ADR-0017): shaped glyphs (`shaper.js`). Glyphs at 128 px per em or more on
+  screen are to be stamped as MTSDF at 128 (ADR-0018, accepted, being built). Lines are split into runs by bidi
   level (bidi-js) and script and shaped by HarfBuzz (harfbuzzjs); each glyph is stamped once per
   font, glyph and level as a distance field and shared by every text, its quad placed from the
   shaped advances; line breaks measure with the shaped advances. Each word is tested against the

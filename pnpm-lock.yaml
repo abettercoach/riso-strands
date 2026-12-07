@@ -23,6 +23,9 @@ importers:
       harfbuzzjs:
         specifier: 1.6.4
         version: 1.6.4
+      msdfgen-ts:
+        specifier: 0.3.0
+        version: 0.3.0
       p5:
         specifier: 2.4.0
         version: 2.4.0
@@ -463,6 +466,9 @@ packages:
   libtess@1.2.2:
     resolution: {integrity: sha512-Nps8HPeVVcsmJxUvFLKVJcCgcz+1ajPTXDVAVPs6+giOQP4AHV31uZFFkh+CKow/bkB7GbZWKmwmit7myaqDSw==}
 
+  msdfgen-ts@0.3.0:
+    resolution: {integrity: sha512-Romu+BA65kr8wBUU7Y1rIRq4JUB1P9dsk4cVG6jGUkwSsXLFmh8l4yxkfsNQH3IXJTeFMF6QWHSO2FHzYzRLFg==}
+
   omggif@1.0.10:
     resolution: {integrity: sha512-LMJTtvgc/nugXj0Vcrrs68Mn2D1r0zf630VNtqtpI1FEO7e+O9FP4gqs9AcnBaSEeoHIPm28u6qgPR0oyEpGSw==}
 
@@ -481,6 +487,9 @@ packages:
     resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
     engines: {node: '>=20'}
     hasBin: true
+
+  potpack@2.1.0:
+    resolution: {integrity: sha512-pcaShQc1Shq0y+E7GqJqvZj8DTthWV1KeHGdi0Z6IAin2Oi3JnLCOfwnCo84qc+HAp52wT9nK9H7FAJp5a44GQ==}
 
   require-from-string@2.0.2:
     resolution: {integrity: sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==}
@@ -761,6 +770,10 @@ snapshots:
 
   libtess@1.2.2: {}
 
+  msdfgen-ts@0.3.0:
+    dependencies:
+      potpack: 2.1.0
+
   omggif@1.0.10: {}
 
   p5@2.4.0:
@@ -786,6 +799,8 @@ snapshots:
   playwright@1.65.1:
     dependencies:
       playwright-core: 1.65.1
+
+  potpack@2.1.0: {}
 
   require-from-string@2.0.2: {}
 
