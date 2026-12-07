@@ -108,7 +108,10 @@ export function runsOf(text) {
 /**
  * @typedef {{gid: number, ax: number, dx: number, dy: number}} Glyph Advance and offsets in ems.
  * @typedef {{key: string, font: any, upem: number, paths: Map<number, Path2D | null>, boxes: Map<number, number[] | null>, outlines?: Map<number, [string, number[]][]>}} Font
- * @typedef {{key: string, face: any, upem: number, axes: Record<string, {min: number, max: number}>, instances: Map<string, Font>}} Face
+ * @typedef {{key: string, family: string, weight: number, italic: boolean, face: any, upem: number, axes: Record<string, {min: number, max: number}>, instances: Map<string, Font>}} Face
+ * @typedef {{weight: number, italic: boolean, synthetic: "" | "bold" | "italic"}} Match The face the
+ *   browser would use for a style; `synthetic`: the browser would embolden or slant it, which glyphs
+ *   can't.
  */
 
 /** Whether bytes are a font HarfBuzz reads (TrueType, OpenType, a collection), not WOFF or WOFF2. */
@@ -154,23 +157,76 @@ export function createShaper() {
       if (!shapeable(bytes)) return false;
       const face = new hb.Face(new hb.Blob(bytes), 0);
       const key = keyOf(family, weight, italic);
-      fonts.set(key, { key, face, upem: face.upem, axes: face.getAxisInfos() ?? {}, instances: new Map() });
+      fonts.set(key, {
+        key,
+        family,
+        weight,
+        italic,
+        face,
+        upem: face.upem,
+        axes: face.getAxisInfos() ?? {},
+        instances: new Map(),
+      });
       for (const k of shaped.keys()) if (k.startsWith(`${key}\u0000`)) shaped.delete(k);
       return true;
     },
     /**
-     * The font for a style, if the shaper has its bytes: for a variable font, the instance at the
-     * style's weight and optical size (its size in artwork units, whole), made on first use.
+     * The face of a family the browser would use for a style (CSS Fonts 4, font matching): an italic
+     * face for italic if there's one (else an upright one, slanted), then the weight: the one asked
+     * for, else by the spec's order (below 400, lighter first; 400–500, up to 500 then lighter; above
+     * 500, heavier first). Null if the shaper has no face of the family.
+     * @param {{family: string, weight: number, italic: boolean}} st
+     * @returns {(Match & {fc: Face}) | null}
+     */
+    match(st) {
+      const faces = [...fonts.values()].filter((f) => f.family === st.family);
+      if (!faces.length) return null;
+      let pool = faces.filter((f) => f.italic === st.italic);
+      const slanted = !pool.length && st.italic;
+      if (!pool.length) pool = faces;
+      const w = st.weight;
+      /** @param {number} fw */
+      const rank = (fw) => {
+        if (fw === w) return [0, 0];
+        if (w >= 400 && w <= 500) {
+          if (fw > w && fw <= 500) return [1, fw];
+          if (fw < w) return [2, -fw];
+          return [3, fw];
+        }
+        if (w < 400) return fw < w ? [1, -fw] : [2, fw];
+        return fw > w ? [1, fw] : [2, -fw];
+      };
+      const fc = pool.reduce((best, f) => {
+        const [a, b] = rank(f.weight);
+        const [c, d] = rank(best.weight);
+        return a < c || (a === c && b < d) ? f : best;
+      });
+      // Browsers embolden a bold style set in a face that isn't (Blink: asked for 600 or more, a face
+      // under 600).
+      const bolded = w >= 600 && fc.weight < 600;
+      return {
+        fc,
+        weight: fc.weight,
+        italic: fc.italic,
+        synthetic: slanted ? "italic" : bolded ? "bold" : "",
+      };
+    },
+    /**
+     * The font for a style, if the shaper has its bytes and the browser wouldn't embolden or slant
+     * it: the face it would use (`match`); for a variable font, the instance at that face's weight
+     * (what a FontFace of one weight sets) and optical size (the text's size in artwork units, whole),
+     * made on first use.
      * @param {{family: string, weight: number, italic: boolean, size: number}} st
      */
     fontFor(st) {
-      const fc = fonts.get(keyOf(st.family, st.weight, st.italic));
-      if (!fc) return null;
+      const m = this.match(st);
+      if (!m || m.synthetic) return null;
+      const fc = m.fc;
       const at = (/** @type {string} */ tag, /** @type {number} */ v) =>
         Math.min(fc.axes[tag].max, Math.max(fc.axes[tag].min, v));
       /** @type {[string, number][]} */
       const vars = [];
-      if (fc.axes.wght) vars.push(["wght", at("wght", st.weight)]);
+      if (fc.axes.wght) vars.push(["wght", at("wght", fc.weight)]);
       if (fc.axes.opsz) vars.push(["opsz", at("opsz", Math.round(st.size))]);
       if (fc.axes.ital && st.italic) vars.push(["ital", at("ital", 1)]);
       const key = vars.length ? `${fc.key}|${vars.map(([t, v]) => t + v).join(",")}` : fc.key;

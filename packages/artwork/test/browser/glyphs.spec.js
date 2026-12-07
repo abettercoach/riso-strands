@@ -574,3 +574,44 @@ test("small type at 1× device pixels keeps its dots and hairlines, as glyphs an
       expect(r.iou, `${kind} at ${size} px`).toBeGreaterThan(/** @type {number} */ (least));
     }
 });
+
+test("a weight or style the app didn't supply uses the face the browser picks, or line stamps where it would synthesize", async ({
+  page,
+}) => {
+  // As compare(), with the warnings said and the text's style.
+  const run = (/** @type {string} */ font, /** @type {number} */ weight, italic = false) =>
+    sketch(
+      page,
+      `const said = []; const warn = console.warn; console.warn = (m) => said.push(String(m));
+       ${compare(font, "Hamburgefonstiv", 0, weight, 48)
+         .replace("wrap: false,", `wrap: false, italic: ${italic},`)
+         .replace(`g.font = '${weight} 48px`, `g.font = '${italic ? "italic " : ""}${weight} 48px`)
+         .replace(
+           "return { iou: both / either, glyphs, ink: either };",
+           "console.warn = warn; return { iou: both / either, glyphs, ink: either, said };",
+         )}`,
+    );
+  // Fraunces at 100, 400 and 900: 700 is set in 900 (heavier first above 500), as the browser does.
+  const f700 = await run("Fraunces VF", 700);
+  expect(f700.glyphs).toBeGreaterThan(10);
+  expect(f700.iou).toBeGreaterThan(0.85);
+  expect(f700.said.filter((w) => w.includes("Fraunces VF 700 is set in Fraunces VF 900"))).toHaveLength(1);
+  // Space Grotesk at 400 only: 500 is set in 400 (no emboldening below 600).
+  const s500 = await run("Space Grotesk", 500);
+  expect(s500.glyphs).toBeGreaterThan(10);
+  expect(s500.iou).toBeGreaterThan(0.85);
+  // 700: the browser emboldens the 400 face, which glyphs can't: line stamps, and a warning.
+  const s700 = await run("Space Grotesk", 700);
+  const s400 = await run("Space Grotesk", 400);
+  expect(s700.glyphs).toBe(0);
+  expect(s700.ink).toBeGreaterThan(s400.ink * 1.05); // the browser did embolden it
+  // Line stamps at 48 px (stamped at 32) overlap the browser's text less than glyphs: 0.80 measured
+  // for plain 400 when written, 0.74 for this bold, 0.81 for the italic below.
+  expect(s700.iou).toBeGreaterThan(0.7);
+  expect(s700.said.some((w) => w.includes("emboldens"))).toBe(true);
+  // Italic with no italic face: the browser slants the upright one: line stamps, and a warning.
+  const si = await run("Space Grotesk", 400, true);
+  expect(si.glyphs).toBe(0);
+  expect(si.iou).toBeGreaterThan(0.75);
+  expect(si.said.some((w) => w.includes("slants"))).toBe(true);
+});
