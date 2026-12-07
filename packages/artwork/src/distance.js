@@ -153,19 +153,14 @@ export function coverageOf(img) {
 }
 
 /**
- * Gray pixels for a canvas from one byte a pixel.
+ * A gray stamp's RGBA bytes from one byte a pixel: all four channels the distance (ADR-0018: the
+ * shader reads the median of red, green and blue, or alpha when the edge moves).
  * @param {Uint8ClampedArray} one
  * @param {number} w
  * @param {number} h
  */
-export function imageOf(one, w, h) {
-  const img = new ImageData(w, h);
-  for (let i = 0; i < w * h; i++) {
-    const b = one[i];
-    img.data[i * 4] = b;
-    img.data[i * 4 + 1] = b;
-    img.data[i * 4 + 2] = b;
-    img.data[i * 4 + 3] = 255;
-  }
-  return img;
+export function rgbaOf(one, w, h) {
+  const out = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = out[i * 4 + 3] = one[i];
+  return out;
 }

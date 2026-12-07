@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Big artwork type as multi-channel distance fields (ADR-0018): glyphs at 128 device px per em and up
+  are stamped once at 128, as an MTSDF (an MSDF of the outline, msdfgen-ts, for sharp corners, and
+  the exact distance in alpha for gaps, outlines and ink spread). Up close they're sharper than the
+  512-px stamps were, from stamps about 20× smaller. The type atlas is now a texture written
+  directly (RGBA, not premultiplied). `art.type.stats.mtsdf` counts the glyphs set from them.
+  msdfgen-ts is bundled (credited in the artwork package's NOTICE.md; about 30 KB gzipped).
 - Outlined artwork type in a font the app supplies is set as glyphs: the outline is the band of the
   glyph's distance field within half its width of the letters, from the same stamps (it was a second
   line stamp, in tiles up close).

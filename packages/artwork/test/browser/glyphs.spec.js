@@ -422,3 +422,25 @@ test("an outline is drawn from the glyph stamps, as the browser strokes it", asy
   expect(only.ink).toBeGreaterThan(5000);
   expect(only.iou).toBeGreaterThan(0.8);
 });
+
+test("big glyphs are set from MTSDF stamps, small ones from distance fields, both as the browser draws them", async ({
+  page,
+}) => {
+  // ADR-0018: at 128 px per em and up a glyph's stamp is an MTSDF at 128 (sharp corners, small).
+  // Checked at 300 and 600 px, where the browser draws text as its exact outline (at 300 px its ink
+  // and the MTSDF's were the same pixel count); at 200 px it draws it about 4% heavier.
+  const small = await sketch(page, compare("Space Grotesk", "AVMWkx", 0, 400, 48));
+  expect(small.glyphs).toBe(6);
+  expect(small.iou).toBeGreaterThan(0.85);
+  for (const size of [300, 600]) {
+    const big = await sketch(
+      page,
+      compare("Space Grotesk", "AVMWkx", 0, 400, size)
+        .replace("const glyphs = art.type.stats.glyphs;", "const glyphs = art.type.stats.mtsdf;")
+        .replace(/p\.resizeCanvas\(\d+, \d+\)/, `p.resizeCanvas(${size * 4}, ${Math.round(size * 1.6)})`)
+        .replace(/w: \d+, h: \d+, text/, `w: ${size * 4}, h: ${Math.round(size * 1.6)}, text`),
+    );
+    expect(big.glyphs, `${size} px: MTSDF glyphs`).toBe(6);
+    expect(big.iou, `${size} px`).toBeGreaterThan(0.98);
+  }
+});

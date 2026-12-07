@@ -6,7 +6,10 @@
 
 import { coverageOf, field, workerSource } from "./distance.js";
 
-/** @typedef {{w: number, h: number, data: Uint8ClampedArray}} Field */
+/**
+ * @typedef {{w: number, h: number, data: Uint8ClampedArray | Uint8Array, rgba?: boolean, box?: number[]}} Field
+ *   One byte a pixel, or RGBA (`rgba`, an MTSDF, ADR-0018, with its `box` in ems).
+ */
 
 /**
  * @param {{capBytes?: number, onReady?: () => void}} options `onReady`: a field made off the main
@@ -127,6 +130,14 @@ export function createFields(options = {}) {
       keep(key, { w, h, data: field(cov, w, h, spread) });
       stats.made++;
       return true;
+    },
+    /**
+     * Keeps a field made elsewhere (an MTSDF).
+     * @param {string} key @param {Field} f
+     */
+    set(key, f) {
+      keep(key, f);
+      stats.made++;
     },
     /** Forgets every field (fonts changed); fields on their way are dropped when they arrive. */
     clear() {
