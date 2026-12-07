@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Artwork type where the browser adds noise to canvas read-back (fingerprinting protection, as
+  privacy browsers do): stamps read back a level or two off no longer print as faint boxes around
+  type, nor fill with ink under ink spread. Coverage within 2 levels of empty or full is taken as
+  exactly that.
 - Ink spread (ADR-0017): `riso.artwork(press, { inkSpread })`, or `art.inkSpread` at any time,
   moves type's edge out by that distance in the press's units, as ink spreads into paper (riso
   printers' name for it). Default 0: type is set from the font's exact outline, a little thinner

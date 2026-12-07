@@ -131,13 +131,24 @@ onmessage = (e) => {
 }
 
 /**
- * One byte a pixel (the red channel) of a canvas region.
+ * Read-back noise a pixel may carry: privacy browsers change some pixels a page reads back from a
+ * canvas by a level or two (fingerprinting protection), and the distance field takes any pixel that
+ * isn't exactly empty as ink's edge. Coverage this close to empty or full is taken as exactly that;
+ * a real edge's antialiasing spans the whole range, so it's untouched.
+ */
+export const READBACK_NOISE = 2;
+
+/**
+ * One byte a pixel (the red channel) of a canvas region, cleared of read-back noise.
  * @param {ImageData} img
  */
 export function coverageOf(img) {
   const n = img.width * img.height;
   const out = new Uint8ClampedArray(n);
-  for (let i = 0; i < n; i++) out[i] = img.data[i * 4];
+  for (let i = 0; i < n; i++) {
+    const v = img.data[i * 4];
+    out[i] = v <= READBACK_NOISE ? 0 : v >= 255 - READBACK_NOISE ? 255 : v;
+  }
   return out;
 }
 

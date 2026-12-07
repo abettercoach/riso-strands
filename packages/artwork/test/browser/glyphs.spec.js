@@ -191,3 +191,49 @@ test("ink spread is in the press's units", async ({ page }) => {
   expect(px).toBeGreaterThan(px0 * 1.3);
   expect(Math.abs(mm - px) / px).toBeLessThan(0.03);
 });
+
+test("type is the same where the browser adds noise to canvas read-back (fingerprinting protection)", async ({
+  page,
+}) => {
+  // As privacy browsers do: some pixels read back off by 1 or 2. Ink with noise must match ink
+  // without, plain and with ink spread (which lowers the cut toward what noise leaves behind).
+  const run = (/** @type {boolean} */ noise, /** @type {number} */ spread) =>
+    sketch(
+      page,
+      `${
+        noise
+          ? `for (const C of [CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D]) {
+         const get = C.prototype.getImageData;
+         let seed = 1;
+         const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+         C.prototype.getImageData = function (...args) {
+           const img = get.apply(this, args);
+           const d = img.data;
+           for (let i = 0; i < d.length; i += 4) if (rnd() < 0.1) { const k = (rnd() * 3) | 0; const n = rnd() < 0.5 ? 1 : 2; d[i + k] = d[i + k] > 127 ? d[i + k] - n : d[i + k] + n; }
+           return img;
+         };
+       }`
+          : ""
+      }
+       p.resizeCanvas(500, 200);
+       const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+       const art = riso.artwork(press, { fonts: ${FONTS}, inkSpread: ${spread} });
+       const tick = () => new Promise((r) => setTimeout(r, 0));
+       const t = (text, font, size, y) => ({ type: "text", x: 0, y, w: 500, h: 100, text, font, size, inset: 10, wrap: false, inks: { 0: 1 } });
+       return (async () => {
+         await art.type.fontsReady;
+         art.place({ schema: "riso-artwork", version: 1, units: "px", items: [t("Hamburgefonstiv office", "Space Grotesk", 48, 0), t("line stamps here", "sans-serif", 14, 100), t("small glyphs too", "Space Grotesk", 12, 140)] });
+         for (let i = 0; i < 300 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+         const fb = press.drum(0).framebuffer;
+         fb.loadPixels();
+         let ink = 0;
+         for (let i = 0; i < fb.pixels.length; i += 4) if (fb.pixels[i] > 127) ink++;
+         return ink;
+       })();`,
+    );
+  for (const spread of [0, 1.5]) {
+    const clean = await run(false, spread);
+    const noisy = await run(true, spread);
+    expect(Math.abs(noisy - clean) / clean).toBeLessThan(0.01);
+  }
+});
