@@ -3,7 +3,7 @@
 import { expect, test } from "@playwright/test";
 import { sketch } from "./helpers.js";
 
-const FONTS = `[{ family: "Space Grotesk", url: "https://fonts.test/SpaceGrotesk-400.ttf" }, { family: "Noto Sans Arabic", url: "https://fonts.test/NotoSansArabic-400.ttf" }, { family: "Space Grotesk WOFF2", url: "https://fonts.test/SpaceGrotesk-400.woff2" }]`;
+const FONTS = `[{ family: "Space Grotesk", url: "https://fonts.test/SpaceGrotesk-400.ttf" }, { family: "Noto Sans Arabic", url: "https://fonts.test/NotoSansArabic-400.ttf" }, { family: "Space Grotesk WOFF2", url: "https://fonts.test/SpaceGrotesk-400.woff2" }, { family: "Fraunces VF", weight: 400, url: "https://fonts.test/Fraunces-VF.ttf" }, { family: "Fraunces VF", weight: 900, url: "https://fonts.test/Fraunces-VF.ttf" }]`;
 
 /**
  * Prints one line with the library and draws it with the browser's canvas at the same place;
@@ -11,10 +11,16 @@ const FONTS = `[{ family: "Space Grotesk", url: "https://fonts.test/SpaceGrotesk
  * @param {string} font
  * @param {string} text
  */
-const compare = (font, text, spread = 0) => `p.resizeCanvas(500, 120);
+const compare = (
+  font,
+  text,
+  spread = 0,
+  weight = 400,
+  size = 48,
+) => `p.resizeCanvas(${size > 60 ? 900 : 500}, ${size > 60 ? 220 : 120});
      const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
      const art = riso.artwork(press, { fonts: ${FONTS} });
-     const o = { type: "text", x: 0, y: 0, w: 500, h: 120, text: ${JSON.stringify(text)}, font: ${JSON.stringify(font)}, size: 48, inset: 10, wrap: false, inks: { 0: 1 } };
+     const o = { type: "text", x: 0, y: 0, w: ${size > 60 ? 900 : 500}, h: ${size > 60 ? 220 : 120}, text: ${JSON.stringify(text)}, font: ${JSON.stringify(font)}, weight: ${weight}, size: ${size}, inset: 10, wrap: false, inks: { 0: 1 } };
      const tick = () => new Promise((r) => setTimeout(r, 0));
      return (async () => {
        await art.type.fontsReady;
@@ -32,7 +38,7 @@ const compare = (font, text, spread = 0) => `p.resizeCanvas(500, 120);
        c.height = H;
        const g = c.getContext("2d");
        g.scale(fb.density, fb.density);
-       g.font = '400 48px "' + o.font + '"';
+       g.font = '${weight} ${size}px "' + o.font + '"';
        const [l] = art.layoutText(o);
        g.fillText(l.text, l.x, l.y);
        if (${spread} > 0) {
@@ -236,4 +242,15 @@ test("type is the same where the browser adds noise to canvas read-back (fingerp
     const noisy = await run(true, spread);
     expect(Math.abs(noisy - clean) / clean).toBeLessThan(0.01);
   }
+});
+
+test("a variable font is set at the text's weight and optical size, as the browser draws it", async ({
+  page,
+}) => {
+  // Fraunces' default instance is weight 900 at optical size 9: far from both of these.
+  const regular = await sketch(page, compare("Fraunces VF", "Hamburgefonstiv", 0, 400, 48));
+  expect(regular.glyphs).toBeGreaterThan(10);
+  expect(regular.iou).toBeGreaterThan(0.85);
+  const display = await sketch(page, compare("Fraunces VF", "Hamburgefonstiv", 0, 900, 120));
+  expect(display.iou).toBeGreaterThan(0.85);
 });

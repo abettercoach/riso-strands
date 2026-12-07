@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Artwork type in a variable font (as Google Fonts serves most families: one file for every
+  weight) is set as glyphs at the text's weight and, where the font has the axis, its optical size
+  from the text's size, as browsers do; it was set at the font's default instance (Inter 700 came
+  out 400, Fraunces 400 came out 900 at its smallest optical size).
 - Artwork type where the browser adds noise to canvas read-back (fingerprinting protection, as
   privacy browsers do): stamps read back a level or two off no longer print as faint boxes around
   type, nor fill with ink under ink spread. Coverage within 2 levels of empty or full is taken as
