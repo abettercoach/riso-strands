@@ -7,17 +7,28 @@
 // the text's weight and, if it has the axis, its optical size from the text's size, as browsers do
 // (font-optical-sizing: auto); its other axes stay at their defaults.
 
-import bidiFactory from "bidi-js";
-import * as hb from "harfbuzzjs";
-import woff2 from "wawoff2/build/decompress_binding.js";
-
-/** The WOFF2 decoder started (it may have started before anyone waited). */
-const woff2Ready = new Promise((resolve) => {
-  if (woff2.calledRun) resolve(undefined);
-  else woff2.onRuntimeInitialized = () => resolve(undefined);
-});
-
-const bidi = bidiFactory();
+/** @type {any} HarfBuzz, bidi-js and the WOFF2 decoder, once `libs()` has loaded them. */
+let hb;
+/** @type {any} */
+let bidi;
+/** @type {any} */
+let woff2;
+/** @type {Promise<void> | null} */
+let loading = null;
+/** Loads what shaping needs, once (HarfBuzz's WebAssembly started, the WOFF2 decoder running). */
+function libs() {
+  loading ??= import("./shaper-libs.js").then(async (m) => {
+    await /** @type {any} */ (m.hb).ready;
+    await new Promise((resolve) => {
+      if (m.woff2.calledRun) resolve(undefined);
+      else m.woff2.onRuntimeInitialized = () => resolve(undefined);
+    });
+    hb = m.hb;
+    woff2 = m.woff2;
+    bidi = m.bidiFactory();
+  });
+  return loading;
+}
 /** Scripts told apart when splitting a line (others are left to HarfBuzz's guess). */
 const SCRIPTS = /** @type {[string, RegExp][]} */ (
   [
@@ -116,7 +127,7 @@ export function shapeable(/** @type {ArrayBuffer} */ bytes) {
 export async function sfnt(bytes) {
   if (shapeable(bytes)) return bytes;
   if (bytes.byteLength < 4 || new DataView(bytes).getUint32(0) !== 0x774f4632) return null; // wOF2
-  await woff2Ready;
+  await libs();
   const out = woff2.decompress(new Uint8Array(bytes));
   if (!out) return null;
   const copy = new Uint8Array(out.length);
@@ -125,8 +136,8 @@ export async function sfnt(bytes) {
 }
 
 export function createShaper() {
-  /** HarfBuzz started (the build loads its WebAssembly; unbundled, it's ready on import). */
-  const ready = Promise.resolve(/** @type {any} */ (hb).ready);
+  /** Shaping loaded: HarfBuzz started (the build loads its WebAssembly; unbundled, it's ready on import). */
+  const ready = libs();
   /** @type {Map<string, Face>} */
   const fonts = new Map();
   /** @type {Map<string, Glyph[]>} */

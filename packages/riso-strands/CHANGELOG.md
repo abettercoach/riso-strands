@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The artwork build loads where type isn't set: HarfBuzz, bidi-js and the WOFF2 decoder start on
+  first use (a typesetter made), still inside the one file, so `riso.artwork.parse` works in a bare
+  Node `vm` context (no `TextDecoder`).
 - Big artwork type as multi-channel distance fields (ADR-0018): glyphs at 128 device px per em and up
   are stamped once at 128, as an MTSDF (an MSDF of the outline, msdfgen-ts, for sharp corners, and
   the exact distance in alpha for gaps, outlines and ink spread). Up close they're sharper than the
