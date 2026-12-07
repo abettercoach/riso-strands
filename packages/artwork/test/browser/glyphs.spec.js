@@ -254,3 +254,93 @@ test("a variable font is set at the text's weight and optical size, as the brows
   const display = await sketch(page, compare("Fraunces VF", "Hamburgefonstiv", 0, 900, 120));
   expect(display.iou).toBeGreaterThan(0.85);
 });
+
+// A paper gap (negative overlap) moves type's edge out by its distance: the field reaches past it,
+// so the hole is the letters grown exactly, as glyphs and as line stamps, with or without an outline.
+// 300-px type at zoom 1 is 40-px type at 7.5×.
+const gapCase = (
+  /** @type {string} */ font,
+  /** @type {number} */ outlineEm,
+  /** @type {number} */ gapEm,
+  { S0 = 300, W0 = 1000, H0 = 440, atlas = 2048 } = {},
+) => `
+  p.resizeCanvas(${W0}, ${H0});
+  // The page's own copy of the font, which the library isn't given: set as line stamps.
+  const page = new FontFace("SG Page", "url(https://fonts.test/SpaceGrotesk-400.ttf)");
+  document.fonts.add(page);
+  const warn = console.warn;
+  console.warn = () => {};
+  const press = riso.createPress(p, { inks: ["black", "blue"], screens: "solid", effects: false, units: "px" });
+  for (const d of press.drums) d.offset = [0, 0];
+  const art = riso.artwork(press, { fonts: ${FONTS}, atlasSize: ${atlas} });
+  const S = ${S0}, gap = ${gapEm} * S, ow = ${outlineEm} * S;
+  const o = { type: "text", x: 0, y: 0, w: ${W0}, h: ${H0}, text: "ity", font: ${JSON.stringify(font)}, size: S, inset: 20, wrap: false, knockout: true, overlap: -gap, inks: { 1: 1 }, ...(ow ? { outline: { width: ow } } : {}) };
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  return (async () => {
+    await page.load();
+    await art.type.fontsReady;
+    art.place({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: ${W0}, h: ${H0}, inks: { 0: 1 } }, o] });
+    for (let i = 0; i < 400 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+    art.draw();
+    console.warn = warn;
+    const fb = press.drum(0).framebuffer;
+    fb.loadPixels();
+    const W = fb.width * fb.density, H = fb.height * fb.density;
+    // The exact hole: within the gap of the letters (and outline) as the browser fills them, by an
+    // exact distance transform (Felzenszwalb); a canvas stroke this wide isn't exact around tight
+    // curves.
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const g = c.getContext("2d");
+    g.scale(fb.density, fb.density);
+    g.font = '400 ' + S + 'px "' + o.font + '"';
+    const [l] = art.layoutText(o);
+    g.fillText(l.text, l.x, l.y);
+    if (ow) { g.lineJoin = "round"; g.lineWidth = ow; g.strokeText(l.text, l.x, l.y); }
+    const fill = g.getImageData(0, 0, W, H).data;
+    const INF = 1e20, N = Math.max(W, H), f = new Float64Array(N), dd = new Float64Array(N), v = new Int32Array(N), z = new Float64Array(N + 1);
+    const edt1 = (n) => { let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF; for (let q = 1; q < n; q++) { let s2 = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); while (s2 <= z[k]) { k--; s2 = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); } k++; v[k] = q; z[k] = s2; z[k + 1] = INF; } k = 0; for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; dd[q] = (q - v[k]) * (q - v[k]) + f[v[k]]; } };
+    const D = new Float64Array(W * H);
+    for (let i = 0; i < W * H; i++) D[i] = fill[i * 4 + 3] > 127 ? 0 : INF;
+    for (let x = 0; x < W; x++) { for (let y = 0; y < H; y++) f[y] = D[y * W + x]; edt1(H); for (let y = 0; y < H; y++) D[y * W + x] = dd[y]; }
+    for (let y = 0; y < H; y++) { for (let x = 0; x < W; x++) f[x] = D[y * W + x]; edt1(W); for (let x = 0; x < W; x++) D[y * W + x] = dd[x]; }
+    const gd = gap * fb.density;
+    const ref = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i++) ref[i * 4 + 3] = D[i] <= gd * gd ? 255 : 0;
+    const hole = new Uint8Array(W * H), want = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) { hole[i] = fb.pixels[i * 4] < 128 ? 1 : 0; want[i] = ref[i * 4 + 3] > 127 ? 1 : 0; }
+    // Stray: wrong more than 3 px from the browser's edge (steps, specks, bars), not antialiasing.
+    const R = 3;
+    const near = (x, y) => { const v = want[y * W + x]; for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < W && Y < H && want[Y * W + X] !== v) return true; } return false; };
+    let stray = 0, holes = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; holes += hole[i]; if (hole[i] !== want[i] && !near(x, y)) stray++; }
+    return { stray, holes, glyphs: art.type.stats.glyphs };
+  })();`;
+
+for (const [font, outlineEm, kind] of /** @type {[string, number, string][]} */ ([
+  ["Space Grotesk", 0, "glyphs"],
+  ["SG Page", 0, "line stamps"],
+  ["Space Grotesk", 0.075, "outlined line stamps"],
+]))
+  test(`a paper gap grows the hole by its distance, cleanly, past the usual field reach (${kind})`, async ({
+    page,
+  }) => {
+    for (const gapEm of [0.08, 0.15, 0.3]) {
+      const r = await sketch(page, gapCase(font, outlineEm, gapEm));
+      expect(r.holes, `${kind}, gap ${gapEm} em: a hole`).toBeGreaterThan(20000);
+      expect(r.glyphs > 0, `${kind}: set as glyphs`).toBe(kind === "glyphs");
+      expect(r.stray, `${kind}, gap ${gapEm} em: stray pixels`).toBeLessThan(50);
+    }
+  });
+
+test("a paper gap on type big enough to be set in tiles has no seams", async ({ page }) => {
+  // 900-px type: tiles at the top level. Outlined, its fill and outline need more tiles than the
+  // default atlas holds at once, so it gets a bigger one (else some are set softer, by design).
+  for (const [font, outlineEm, atlas, kind] of /** @type {[string, number, number, string][]} */ ([
+    ["SG Page", 0, 2048, "line stamps"],
+    ["Space Grotesk", 0.075, 4096, "outlined line stamps"],
+  ])) {
+    const r = await sketch(page, gapCase(font, outlineEm, 0.095, { S0: 900, W0: 1900, H0: 1200, atlas }));
+    expect(r.holes, `${kind}: a hole`).toBeGreaterThan(200000);
+    expect(r.stray, `${kind}: stray pixels`).toBeLessThan(50);
+  }
+});

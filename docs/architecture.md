@@ -94,7 +94,11 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   decoder compiled to WebAssembly, bundled always: owner, 2026-12-06; the build makes it export
   itself in a browser). Type in a named font the app didn't supply warns once. Type in other
   fonts, outlined type, and text with a character its font lacks keep line stamps, below. Small type keeps the exact outline; `inkSpread` (the press's units, owner 2026-12-06, live as
-  `art.inkSpread`) moves the cut of every type stamp out by that distance, along the field's slope.
+  `art.inkSpread`) moves the cut of every type stamp out by that distance. Overlap, a paper gap and
+  holdback move type's edge the same way: a shift of the cut in the field's own units, exact
+  because a stamp's field reaches past its text's largest move (⅛, ¼ or ½ em, part of its key; tiles
+  get margins as wide as the move); beyond ½ em the edge moves ½ em. Type's quads aren't enlarged by
+  the move, so tiles meet at their edges.
 - Type today (line stamps, ADR-0016): laid out once per text and font with the 2D canvas (`measureText`), in artwork units;
   each line drawn whole, white on black, then turned into a signed distance field (`distance.js`,
   from tiny-sdf) in the atlas (`atlas.js`: a p5.Image in shelves, uploaded when a stamp is added).

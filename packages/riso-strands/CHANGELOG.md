@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Artwork type with a paper gap, overlap or holdback: the edge moves exactly by its distance, at any
+  zoom. A stamp's field reaches past its text's largest move (⅛, ¼ or ½ em), and moving the edge is
+  a shift of the cut, as ink spread is; it was found by sampling a disc of the field, which left
+  steps and specks on big gaps up close (an outlined word with a 1-mm gap at 7×) and bars on glyph
+  stamps. Type in tiles no longer shows seams where a gap meets a tile's edge. A move or ink spread
+  beyond ½ em moves the edge ½ em.
 - Artwork type in a variable font (as Google Fonts serves most families: one file for every
   weight) is set as glyphs at the text's weight and, where the font has the axis, its optical size
   from the text's size, as browsers do; it was set at the font's default instance (Inter 700 came

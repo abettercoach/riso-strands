@@ -37,6 +37,14 @@ const TILE = 512;
  * up to its edge (a pixel's field only needs the letters within a pixel or two to do that).
  */
 const TILE_PAD = 4;
+/**
+ * A field's reach each side of the type's edge, in ems: ⅛ unless the edge moves further (a paper
+ * gap, overlap or holdback), then the smallest step past the move, so moving it is a shift of the
+ * cut (shader.js). Beyond ½ em the edge moves only ½ em.
+ */
+const REACH = [1 / 8, 1 / 4, 1 / 2];
+/** @param {number} moveEm */
+const reachOf = (moveEm) => REACH.find((r) => r >= moveEm + 1 / 32) ?? REACH[REACH.length - 1];
 /** A stamp this small (device px) costs under about a millisecond to make: made at once when it must. */
 const SMALL_PX = 32000;
 /** Time a slice of making fields ahead may take before letting the page go on. */
@@ -357,13 +365,15 @@ export function createTypesetter(p, options) {
    * @param {import("./shaper.js").Font} f
    * @param {number} gid
    * @param {number} level
+   * @param {number} reach The field's reach each side of the edge, in ems (see `reachOf`).
    */
-  function glyphStamp(f, gid, level) {
+  function glyphStamp(f, gid, level, reach) {
     const b = /** @type {number[]} */ (shaper.box(f, gid));
+    const r = reach === REACH[0] ? "" : `|r${reach}`;
     /** @param {number} lv */
-    const keyAt = (lv) => `g|${f.key}|${gid}|${lv}`;
+    const keyAt = (lv) => `g|${f.key}|${gid}|${lv}${r}`;
     /** @param {number} lv */
-    const padOf = (lv) => Math.ceil(lv / 8) + 1;
+    const padOf = (lv) => Math.ceil(lv * reach) + 1;
     /** @param {number} lv @param {boolean} now */
     const at = (lv, now) => {
       const pad = padOf(lv);
@@ -379,10 +389,10 @@ export function createTypesetter(p, options) {
           c.scale(k, -k);
           c.fill(path);
         },
-        lv / 8,
+        lv * reach,
         now,
       );
-      return e ? { e, padE: pad / lv } : null;
+      return e ? { e, padE: pad / lv, reachPx: lv * reach } : null;
     };
     const own = at(level, false);
     if (own || preparing) return own;
@@ -391,7 +401,7 @@ export function createTypesetter(p, options) {
     );
     for (const lv of near) {
       const hit = atlas.get(keyAt(lv));
-      if (hit) return { e: hit, padE: padOf(lv) / lv };
+      if (hit) return { e: hit, padE: padOf(lv) / lv, reachPx: lv * reach };
     }
     for (const lv of near) if (lv < level && fields.has(keyAt(lv))) return at(lv, true);
     return at(LEVELS[0], true);
@@ -508,8 +518,11 @@ export function createTypesetter(p, options) {
     // descenders, italics, outlines, and a paper gap or holdback (which reach past the letters by
     // their distance). Not clipped to the box: type that overflows it prints (a frame around it
     // clips).
-    const m =
-      st.size * 0.3 + (outline ? outline.width : 0) + Math.max(Math.abs(o.overlap ?? 0), o.holdback ?? 0);
+    const move = Math.max(Math.abs(o.overlap ?? 0), o.holdback ?? 0);
+    const m = st.size * 0.3 + (outline ? outline.width : 0) + move;
+    // How far the edge moves (a paper gap, overlap or holdback), in ems, and the field's reach for it.
+    const moveEm = move / (st.size * Math.min(st.sx, st.sy));
+    const reach = reachOf(moveEm);
     const area = lines.length
       ? [
           Math.min(...lines.map((l) => l.x)) - m,
@@ -577,7 +590,7 @@ export function createTypesetter(p, options) {
       };
       const ux = st.size * st.sx;
       const uy = st.size * st.sy;
-      /** @type {{x: number, y: number, w: number, h: number, e: import("./atlas.js").Stamp}[]} */
+      /** @type {{x: number, y: number, w: number, h: number, e: import("./atlas.js").Stamp, reachPx: number}[]} */
       const quads = [];
       for (const l of lines) {
         let pen = l.x;
@@ -600,15 +613,16 @@ export function createTypesetter(p, options) {
           word = [];
           if (!shows) return;
           for (const g of set) {
-            const got = glyphStamp(gf, g.gid, level);
+            const got = glyphStamp(gf, g.gid, level, reach);
             if (!got) continue;
-            const { e, padE } = got;
+            const { e, padE, reachPx } = got;
             quads.push({
               x: g.px + (g.b[0] - padE) * ux,
               y: g.py - (g.b[3] + padE) * uy,
               w: (g.b[2] - g.b[0] + 2 * padE) * ux,
               h: (g.b[3] - g.b[1] + 2 * padE) * uy,
               e,
+              reachPx,
             });
           }
         };
@@ -632,7 +646,7 @@ export function createTypesetter(p, options) {
               y0 + q.y * s,
               q.w * s,
               q.h * s,
-              0,
+              q.reachPx / A,
               0,
               1,
               q.e.u0,
@@ -688,11 +702,12 @@ export function createTypesetter(p, options) {
         Math.min(qx1, qx0 + (i + 1) * T),
         Math.min(qy1, qy0 + (j + 1) * T),
       ];
-      return { r, pad: TILE_PAD, tile: `${i},${j}` };
+      // Wide enough for the field to see letters as far past the edge as the type's edge moves.
+      return { r, pad: Math.max(TILE_PAD, Math.ceil(lv * moveEm) + 2), tile: `${i},${j}` };
     };
     /** @param {boolean} stroke @param {number} lv @param {Piece} pc */
     const keyOf = (stroke, lv, pc) =>
-      `${look}|${ems(stroke ? (outline?.width ?? 0) : 0)}|${lv}|${linesKey}${pc.tile ? `|tile ${pc.tile}` : ""}`;
+      `${reach === REACH[0] ? "" : `r${reach}|`}${look}|${ems(stroke ? (outline?.width ?? 0) : 0)}|${lv}|${linesKey}${pc.tile ? `|tile ${pc.tile}` : ""}`;
     /** @param {boolean} stroke @param {number} sc @param {Piece} pc */
     const drawAt = (stroke, sc, pc) => (/** @type {CanvasRenderingContext2D} */ c) => {
       c.translate(pc.pad, pc.pad);
@@ -744,7 +759,7 @@ export function createTypesetter(p, options) {
       /** @param {number} lv @param {boolean} now */
       const at = (lv, now) => {
         const [w, h] = size(lv);
-        return got(lv, stamp(keyAt(lv), w, h, drawAt(stroke, scaleFor(lv), pcAt(lv)), lv / 8, now));
+        return got(lv, stamp(keyAt(lv), w, h, drawAt(stroke, scaleFor(lv), pcAt(lv)), lv * reach, now));
       };
       if (preparing) {
         at(level, false);
@@ -899,7 +914,7 @@ export function createTypesetter(p, options) {
               y0 + r1 * s,
               (r2 - r0) * s,
               (r3 - r1) * s,
-              0,
+              (sc * st.size * reach) / A,
               0,
               1,
               u(r0),
