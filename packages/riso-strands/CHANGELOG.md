@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Small artwork type on 1× screens keeps its dots and hairlines: glyphs are stamped at least twice
+  their size on screen (up to 128 px per em; from 64 on screen, MTSDF), line stamps below 32 device
+  px per em at least their size. Since #144 both were stamped at or below their size and enlarged,
+  and at 8 px per em a dot or a hairline is a texel ("(n.)" printed as "(r1.)").
 - The artwork build loads where type isn't set: HarfBuzz, bidi-js and the WOFF2 decoder start on
   first use (a typesetter made), still inside the one file, so `riso.artwork.parse` works in a bare
   Node `vm` context (no `TextDecoder`).
