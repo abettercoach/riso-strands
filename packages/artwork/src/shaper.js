@@ -96,7 +96,7 @@ export function runsOf(text) {
 
 /**
  * @typedef {{gid: number, ax: number, dx: number, dy: number}} Glyph Advance and offsets in ems.
- * @typedef {{key: string, font: any, upem: number, paths: Map<number, Path2D | null>, boxes: Map<number, number[] | null>}} Font
+ * @typedef {{key: string, font: any, upem: number, paths: Map<number, Path2D | null>, boxes: Map<number, number[] | null>, outlines?: Map<number, [string, number[]][]>}} Font
  * @typedef {{key: string, face: any, upem: number, axes: Record<string, {min: number, max: number}>, instances: Map<string, Font>}} Face
  */
 
@@ -212,6 +212,26 @@ export function createShaper() {
         f.paths.set(gid, p);
       }
       return p;
+    },
+    /**
+     * A glyph's outline as commands in ems, y up: M, L, Q, C (absolute) and Z.
+     * @param {Font} f @param {number} gid
+     * @returns {[string, number[]][]}
+     */
+    outline(f, gid) {
+      f.outlines ??= new Map();
+      let o = f.outlines.get(gid);
+      if (!o) {
+        o = [];
+        const re = /([MLQCZ])([^MLQCZ]*)/g;
+        const d = f.font.glyphToPath(gid);
+        for (const m of d.matchAll(re)) {
+          const t = m[2].trim();
+          o.push([m[1], t ? t.split(/[\s,]+/).map((/** @type {string} */ v) => Number(v) / f.upem) : []]);
+        }
+        f.outlines.set(gid, o);
+      }
+      return o;
     },
     /**
      * A glyph's ink box in ems, y up (x0, y0, x1, y1); null for a glyph with no ink (a space).

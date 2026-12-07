@@ -7,8 +7,9 @@
 // smaller on screen than `redactedBelow` prints as gray bars, redacted.
 
 import { createAtlas } from "./atlas.js";
-import { imageOf } from "./distance.js";
+import { rgbaOf } from "./distance.js";
 import { createFields } from "./fields.js";
+import { mtsdfOf } from "./mtsdf.js";
 import { apply, KIND, solidStyle } from "./scene.js";
 import { DEFAULTS } from "./schema.js";
 import { createShaper, sfnt } from "./shaper.js";
@@ -37,6 +38,8 @@ const TILE = 512;
  * up to its edge (a pixel's field only needs the letters within a pixel or two to do that).
  */
 const TILE_PAD = 4;
+/** Glyphs at this level and above are stamped as MTSDF at this level (ADR-0018). */
+const MTSDF_LEVEL = 128;
 /**
  * A field's reach each side of the type's edge, in ems: ⅛ unless the edge moves further (a paper
  * gap, overlap or holdback), then the smallest step past the move, so moving it is a shift of the
@@ -297,6 +300,7 @@ export function createTypesetter(p, options) {
     softer: 0,
     /** Glyphs set this frame (ADR-0017). */
     glyphs: 0,
+    mtsdf: 0,
     /** Time spent setting stamps this frame. */
     ms: 0,
     /** Stamps that found no room at their level: set a level below until fonts change or they leave. */
@@ -345,16 +349,43 @@ export function createTypesetter(p, options) {
       }
     }
     const f = /** @type {import("./fields.js").Field} */ (fields.get(key));
-    const e = atlas.add(
-      key,
-      w,
-      h,
-      () => {},
-      (c, x, y) => c.putImageData(imageOf(f.data, f.w, f.h), x, y),
-    );
+    const e = atlas.add(key, w, h, rgbaOf(/** @type {Uint8ClampedArray} */ (f.data), f.w, f.h), f.w, f.h);
     state.ms += performance.now() - t0;
     if (e) state.budget--;
     return e;
+  }
+
+  /**
+   * A big glyph's MTSDF stamp (ADR-0018) for `key`: in the atlas, copied in from the fields kept, or
+   * made now within the frame's budget (`must`: whatever the budget). Null while waiting, or with no
+   * room; not made ahead.
+   * @param {string} key
+   * @param {() => import("./mtsdf.js").MtsdfField | null} make
+   * @param {boolean} must
+   * @returns {{e: import("./atlas.js").Stamp, box: number[]} | null}
+   */
+  function stampMtsdf(key, make, must) {
+    if (preparing) return null;
+    const hit = atlas.get(key);
+    const kept = fields.get(key);
+    if (hit && kept?.box) return { e: hit, box: kept.box };
+    const t0 = performance.now();
+    let f = kept;
+    if (!f) {
+      if (!((state.budget > 0 && state.ms < BUDGET_MS) || must)) {
+        state.pending = true;
+        return null;
+      }
+      const made = make();
+      state.ms += performance.now() - t0;
+      state.budget--;
+      if (!made) return null;
+      fields.set(key, made);
+      f = made;
+    }
+    const e = atlas.add(key, f.w, f.h, f.data, f.w, f.h);
+    state.ms += performance.now() - t0;
+    return e && f.box ? { e, box: f.box } : null;
   }
 
   /**
@@ -366,9 +397,22 @@ export function createTypesetter(p, options) {
    * @param {number} gid
    * @param {number} level
    * @param {number} reach The field's reach each side of the edge, in ems (see `reachOf`).
+   * @returns {{e: import("./atlas.js").Stamp, box: number[], reachPx: number, mtsdf: boolean} | null}
+   *   `box`: the stamp's edges in ems, y up (left, bottom, right, top); `reachPx`: its distance's
+   *   reach in texels.
    */
   function glyphStamp(f, gid, level, reach) {
     const b = /** @type {number[]} */ (shaper.box(f, gid));
+    // Big glyphs: an MTSDF at 128 px per em, sharp at any size above (ADR-0018).
+    if (level >= MTSDF_LEVEL) {
+      const m = stampMtsdf(
+        `m|${f.key}|${gid}|${reach}`,
+        () => mtsdfOf(shaper.outline(f, gid), MTSDF_LEVEL, reach),
+        false,
+      );
+      if (m) return { e: m.e, box: m.box, reachPx: MTSDF_LEVEL * reach, mtsdf: true };
+      if (preparing) return null;
+    }
     const r = reach === REACH[0] ? "" : `|r${reach}`;
     /** @param {number} lv */
     const keyAt = (lv) => `g|${f.key}|${gid}|${lv}${r}`;
@@ -392,16 +436,21 @@ export function createTypesetter(p, options) {
         lv * reach,
         now,
       );
-      return e ? { e, padE: pad / lv, reachPx: lv * reach } : null;
+      return e ? { e, box: boxOf(lv), reachPx: lv * reach, mtsdf: false } : null;
     };
-    const own = at(level, false);
+    /** @param {number} lv */
+    const boxOf = (lv) => {
+      const pE = padOf(lv) / lv;
+      return [b[0] - pE, b[1] - pE, b[2] + pE, b[3] + pE];
+    };
+    const own = level >= MTSDF_LEVEL ? null : at(level, false);
     if (own || preparing) return own;
     const near = LEVELS.filter((l) => l !== level).sort(
       (p, q) => Math.abs(Math.log2(p / level)) - Math.abs(Math.log2(q / level)) || p - q,
     );
     for (const lv of near) {
       const hit = atlas.get(keyAt(lv));
-      if (hit) return { e: hit, padE: padOf(lv) / lv, reachPx: lv * reach };
+      if (hit) return { e: hit, box: boxOf(lv), reachPx: lv * reach, mtsdf: false };
     }
     for (const lv of near) if (lv < level && fields.has(keyAt(lv))) return at(lv, true);
     return at(LEVELS[0], true);
@@ -421,6 +470,7 @@ export function createTypesetter(p, options) {
     state.bars = 0;
     state.softer = 0;
     state.glyphs = 0;
+    state.mtsdf = 0;
     state.ms = 0;
   }
 
@@ -633,15 +683,17 @@ export function createTypesetter(p, options) {
               continue;
             const got = glyphStamp(gf, g.gid, level, gReach);
             if (!got) continue;
-            const { e, padE, reachPx } = got;
+            const { e, box: bx, reachPx, mtsdf } = got;
             quads.push({
-              x: g.px + (g.b[0] - padE) * ux,
-              y: g.py - (g.b[3] + padE) * uy,
-              w: (g.b[2] - g.b[0] + 2 * padE) * ux,
-              h: (g.b[3] - g.b[1] + 2 * padE) * uy,
+              x: g.px + bx[0] * ux,
+              y: g.py - bx[3] * uy,
+              w: (bx[2] - bx[0]) * ux,
+              h: (bx[3] - bx[1]) * uy,
               e,
-              reachPx,
+              // An MTSDF's reach goes to the shader negative (its edge is a median, cut hard).
+              reachPx: mtsdf ? -reachPx : reachPx,
             });
+            if (mtsdf) state.mtsdf++;
           }
         };
         for (const g of shaper.shape(gf, l.text)) {
@@ -979,7 +1031,8 @@ export function createTypesetter(p, options) {
     /**
      * Readouts for measuring and tests, not settings (not documented, may change): `bars`, texts
      * drawn as gray bars in the last frame for want of a stamp; `softer`, stamps set a level smaller
-     * in the last frame for want of room; `distributed`, shelves of the atlas handed back for reuse
+     * in the last frame for want of room; `glyphs`, glyphs set in the last frame, `mtsdf` of them from
+     * MTSDF stamps (ADR-0018); `distributed`, shelves of the atlas handed back for reuse
      * so far; `fields`, distance fields made on the main thread, off it, and bytes kept.
      */
     get stats() {
@@ -987,6 +1040,7 @@ export function createTypesetter(p, options) {
         bars: state.bars,
         softer: state.softer,
         glyphs: state.glyphs,
+        mtsdf: state.mtsdf,
         distributed: atlas.stats.distributed,
         fields: { made: fields.stats.made, madeOff: fields.stats.madeOff, kept: fields.bytes },
       };

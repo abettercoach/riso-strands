@@ -45,6 +45,9 @@ importers:
       harfbuzzjs:
         specifier: 1.6.4
         version: 1.6.4
+      msdfgen-ts:
+        specifier: 0.3.0
+        version: 0.3.0
       wawoff2:
         specifier: 2.0.1
         version: 2.0.1

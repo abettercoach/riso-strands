@@ -233,7 +233,18 @@ function objectShader() {
   const uvA = p.vec2(g2.x, g2.y);
   const uvB = p.vec2(g2.z, g2.w);
   const guv = p.mix(uvA, uvB, p.clamp((wp - A) / p.max(B, p.vec2(0.000001, 0.000001)), 0, 1));
-  const gl0 = p.getTexture(atlas, guv).r;
+  // A stamp's edge is the median of red, green and blue (an MTSDF's sharp corners; a gray stamp's
+  // value), its alpha the distance for moving the edge (ADR-0018). Slot 5 is the alpha's reach,
+  // negative for an MTSDF.
+  const tx = p.getTexture(atlas, guv);
+  // p5's getTexture divides colour by alpha when alpha is above 0 (it takes textures as
+  // premultiplied); the atlas isn't, so multiply it back.
+  const rgb = p.mix(tx.rgb, tx.rgb * tx.a, p.step(0.000001, tx.a));
+  const med = p.max(p.min(rgb.r, rgb.g), p.min(p.max(rgb.r, rgb.g), rgb.b));
+  const band = g1.z;
+  const moves = p.step(0.000001, p.abs(spread + grow) + band);
+  const gl0 = p.mix(med, tx.a, moves);
+  const isMtsdf = 1 - p.step(0, g1.y);
   // Type stamps are distance fields (edge at 0.5; at the usual reach of ⅛ em, the distance changes by
   // 4 / (device px per em) per device px at every level): coverage is the distance across one device px. Type bigger than 24
   // device px per em is cut hard, as on a master; smaller keeps its antialiased edge. Ink spread
@@ -242,17 +253,17 @@ function objectShader() {
   // atlas units), exact as far as the field reaches (text.js makes it reach past the move).
   const gfw = p.max(p.fwidth(gl0), 0.00001);
   const duv = p.abs(uvB - uvA) / p.max(B, p.vec2(0.000001, 0.000001));
-  const reachUV = p.max(g1.y, 0.0000001);
+  const reachUV = p.max(p.abs(g1.y), 0.0000001);
   // Field units per drawing px. Never past the field's reach: there the field is flat, and the whole
   // stamp would pass the cut. An outline (slot 6: half its width, drawing px) is the band within
   // that distance of the letters' edge, moved the same way.
   const perPx = p.sqrt(duv.x * duv.y) / (2 * reachUV);
-  const band = g1.z;
   const shift = p.clamp((spread + grow) * perPx, -0.49, 0.49);
   const bandReach = p.clamp((band + spread + grow) * perPx, -0.49, 0.49);
   const gl = p.mix(gl0 + shift, 0.5 + bandReach - p.abs(gl0 - 0.5), p.step(0.000001, band));
   const glyphCov = p.clamp((gl - 0.5) / gfw + 0.5, 0, 1);
-  const glyphCut = p.mix(glyphCov, p.step(0.5, gl), p.step(gfw, 4 / 24));
+  // An MTSDF is only for type at 128 device px per em and up: always cut hard.
+  const glyphCut = p.mix(glyphCov, p.step(0.5, gl), p.max(p.step(gfw, 4 / 24), isMtsdf));
   let m = p.mix(hard, soft, thin);
   m = p.mix(m, glyphCut, sel(4)) * g1.w;
 

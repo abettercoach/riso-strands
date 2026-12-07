@@ -83,7 +83,10 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   amount; the 14 cut patterns set the coverage; frames clip (turned, round corners); a group's
   masks (rect, ellipse, triangle) clip to their union from a second packed texture.
 - Type in a font the app supplies (ADR-0017): shaped glyphs (`shaper.js`). Glyphs at 128 px per em or more on
-  screen are to be stamped as MTSDF at 128 (ADR-0018, accepted, being built). Lines are split into runs by bidi
+  screen are stamped once at 128 as an MTSDF (ADR-0018, `mtsdf.js`): an MSDF of the outline for the
+  edge (its median keeps corners sharp) and the exact distance in alpha for moving it. The atlas is a
+  texture written directly (RGBA, not premultiplied; the shader multiplies back what p5's
+  `getTexture` divides by alpha). Stamps are made on the main thread for now; the worker is next. Lines are split into runs by bidi
   level (bidi-js) and script and shaped by HarfBuzz (harfbuzzjs); each glyph is stamped once per
   font, glyph and level as a distance field and shared by every text, its quad placed from the
   shaped advances; line breaks measure with the shaped advances. Each word is tested against the

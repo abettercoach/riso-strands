@@ -1,5 +1,6 @@
-// The type atlas (ADR-0016): one 2D canvas of stamps, packed in shelves and uploaded when a stamp is
-// added. It holds what's on screen: room is made by distributing the shelf used longest ago (never
+// The type atlas (ADR-0016): one texture of stamps, packed in shelves, each written straight into
+// it when added. RGBA, not premultiplied (ADR-0018: an MTSDF stamp's alpha is a distance, which a
+// canvas's premultiplied alpha would eat into its colour); a gray stamp has all four equal. It holds what's on screen: room is made by distributing the shelf used longest ago (never
 // one used this frame) — as a compositor distributes used type back to the case — and the whole
 // atlas is cleared only when fonts change.
 
@@ -28,8 +29,47 @@
  * @param {number} A The atlas's size in pixels.
  */
 export function createAtlas(p, A) {
-  const img = p.createImage(A, A);
-  const ctx = /** @type {CanvasRenderingContext2D} */ (img.drawingContext ?? img.canvas.getContext("2d"));
+  const fb = p.createFramebuffer({
+    width: A,
+    height: A,
+    density: 1,
+    antialias: false,
+    depth: false,
+    textureFiltering: p.LINEAR,
+  });
+  const gl = /** @type {WebGL2RenderingContext} */ (p.drawingContext);
+  /** Writes RGBA bytes at (x, y), w × h, into the texture, leaving GL as it was. */
+  function put(
+    /** @type {number} */ x,
+    /** @type {number} */ y,
+    /** @type {number} */ w,
+    /** @type {number} */ h,
+    /** @type {Uint8Array | Uint8ClampedArray} */ data,
+  ) {
+    const was = gl.getParameter(gl.TEXTURE_BINDING_2D);
+    const pre = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL);
+    const flip = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+    const align = gl.getParameter(gl.UNPACK_ALIGNMENT);
+    gl.bindTexture(gl.TEXTURE_2D, fb.color.rawTexture().texture);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage2D(
+      gl.TEXTURE_2D,
+      0,
+      x,
+      y,
+      w,
+      h,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      new Uint8Array(data.buffer, data.byteOffset, w * h * 4),
+    );
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pre);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, align);
+    gl.bindTexture(gl.TEXTURE_2D, was);
+  }
   /** @type {Map<string, Stamp>} */
   const map = new Map();
   /** @type {Shelf[]} */
@@ -43,9 +83,7 @@ export function createAtlas(p, A) {
     for (const sh of shelves) sh.epoch++;
     shelves = [];
     top = 0;
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, 0, A, A);
-    img.setModified(true);
+    put(0, 0, A, A, new Uint8Array(A * A * 4));
   }
   clear();
 
@@ -82,14 +120,14 @@ export function createAtlas(p, A) {
     old.keys = [];
     old.x = 0;
     old.epoch++;
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, old.y, A, old.h);
+    put(0, old.y, A, Math.min(old.h, A - old.y), new Uint8Array(A * Math.min(old.h, A - old.y) * 4));
     stats.distributed++;
     return old;
   }
 
   return {
-    img,
+    /** The texture, for the shader. */
+    img: fb,
     size: A,
     stats,
     /** Starts a frame: shelves used from here on are kept until the next. */
@@ -108,16 +146,17 @@ export function createAtlas(p, A) {
       return e;
     },
     /**
-     * Adds a stamp drawn white on black by `draw`, at `w` × `h` pixels, then `finish` on its pixels
-     * (x, y, width, height in the atlas); null when no room can be made.
+     * Adds a stamp `w` × `h` px (its texture coordinates; it may end within a pixel) from `dw` × `dh`
+     * RGBA bytes, rows top first, with a pixel of nothing around it; null when no room can be made.
      * @param {string} key
      * @param {number} w
      * @param {number} h
-     * @param {(c: CanvasRenderingContext2D) => void} draw
-     * @param {(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) => void} [finish]
+     * @param {Uint8Array | Uint8ClampedArray} rgba
+     * @param {number} dw
+     * @param {number} dh
      * @returns {Stamp | null}
      */
-    add(key, w, h, draw, finish) {
+    add(key, w, h, rgba, dw, dh) {
       const pw = Math.min(A, Math.ceil(w) + 2);
       const ph = Math.min(A, Math.ceil(h) + 2);
       const shelf = shelfFor(pw, ph);
@@ -127,19 +166,12 @@ export function createAtlas(p, A) {
       shelf.x += pw;
       shelf.last = frameNo;
       shelf.keys.push(key);
-      ctx.save();
-      ctx.fillStyle = "#000";
-      ctx.fillRect(x - 1, y - 1, pw, ph);
-      ctx.beginPath();
-      ctx.rect(x, y, pw - 2, ph - 2);
-      ctx.clip();
-      ctx.translate(x, y);
-      ctx.fillStyle = "#fff";
-      ctx.strokeStyle = "#fff";
-      draw(ctx);
-      ctx.restore();
-      finish?.(ctx, x, y, pw - 2, ph - 2);
-      img.setModified(true);
+      // The stamp in a block of nothing a pixel wider each side (what was there may show otherwise).
+      const block = new Uint8Array(pw * ph * 4);
+      const cw = Math.min(dw, pw - 2);
+      for (let r = 0; r < Math.min(dh, ph - 2); r++)
+        block.set(rgba.subarray(r * dw * 4, (r * dw + cw) * 4), ((r + 1) * pw + 1) * 4);
+      put(x - 1, y - 1, pw, ph, block);
       const e = {
         u0: x / A,
         v0: y / A,
