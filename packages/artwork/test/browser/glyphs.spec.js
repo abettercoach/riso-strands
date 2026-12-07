@@ -3,7 +3,7 @@
 import { expect, test } from "@playwright/test";
 import { sketch } from "./helpers.js";
 
-const FONTS = `[{ family: "Space Grotesk", url: "https://fonts.test/SpaceGrotesk-400.ttf" }, { family: "Noto Sans Arabic", url: "https://fonts.test/NotoSansArabic-400.ttf" }, { family: "Space Grotesk WOFF2", url: "https://fonts.test/SpaceGrotesk-400.woff2" }, { family: "Fraunces VF", weight: 400, url: "https://fonts.test/Fraunces-VF.ttf" }, { family: "Fraunces VF", weight: 900, url: "https://fonts.test/Fraunces-VF.ttf" }]`;
+const FONTS = `[{ family: "Space Grotesk", url: "https://fonts.test/SpaceGrotesk-400.ttf" }, { family: "Noto Sans Arabic", url: "https://fonts.test/NotoSansArabic-400.ttf" }, { family: "Space Grotesk WOFF2", url: "https://fonts.test/SpaceGrotesk-400.woff2" }, { family: "Fraunces VF", weight: 400, url: "https://fonts.test/Fraunces-VF.ttf" }, { family: "Fraunces VF", weight: 900, url: "https://fonts.test/Fraunces-VF.ttf" }, { family: "Fraunces VF", weight: 100, url: "https://fonts.test/Fraunces-VF.ttf" }, { family: "Noto Sans Hebrew", url: "https://fonts.test/NotoSansHebrew-400.ttf" }, { family: "Noto Sans Devanagari", url: "https://fonts.test/NotoSansDevanagari-400.ttf" }, { family: "Noto Sans Thai", url: "https://fonts.test/NotoSansThai-400.ttf" }]`;
 
 /**
  * Prints one line with the library and draws it with the browser's canvas at the same place;
@@ -477,4 +477,49 @@ test("big glyphs' MTSDF stamps are made in the worker, or on the main thread wit
   expect(main.mtsdf).toBe(6);
   expect(main.off).toBe(0);
   expect(main.pending).toBe(false);
+});
+
+/**
+ * `compare` at a big size, on a canvas to fit: glyphs from MTSDF stamps, and the overlap.
+ * @param {string} font @param {string} text @param {number} weight @param {number} size
+ */
+const bigCompare = (font, text, weight = 400, size = 300) =>
+  compare(font, text, 0, weight, size)
+    .replace(
+      "const glyphs = art.type.stats.glyphs;",
+      "const glyphs = [art.type.stats.mtsdf, art.type.stats.glyphs];",
+    )
+    .replace(
+      /p\.resizeCanvas\(\d+, \d+\)/,
+      `p.resizeCanvas(${Math.round(size * 0.75 * [...text].length)}, ${Math.round(size * 1.8)})`,
+    )
+    .replace(
+      /w: \d+, h: \d+, text/,
+      `w: ${Math.round(size * 0.75 * [...text].length)}, h: ${Math.round(size * 1.8)}, text`,
+    );
+
+test("big glyphs as MTSDF: hairlines, overlapping contours and other scripts, as the browser draws them", async ({
+  page,
+}) => {
+  // At 300 px the browser draws text as its exact outline. Hairline serifs (Fraunces at weight 100,
+  // display optical size), accented letters and symbols built from overlapping contours (variable
+  // fonts keep them), and scripts with joins, marks and stacked vowels. Measured when written, MTSDF
+  // against today's distance fields: 0.952 / 0.935, 0.973 / 0.968, 0.995 / 0.984, 0.994 / 0.984,
+  // 0.993 / 0.988, 0.997 / 0.990, 0.996 / 0.984. Fraunces falls short with either: the browser
+  // instances the variable font a little differently from HarfBuzz, not the stamps.
+  for (const [font, text, weight, least] of /** @type {[string, string, number, number][]} */ ([
+    ["Fraunces VF", "Hamburgefonstiv", 100, 0.945],
+    ["Fraunces VF", "ÅÉÑØçß&@", 400, 0.97],
+    ["Space Grotesk", "ÅÉÑØçß&@", 400, 0.99],
+    ["Noto Sans Arabic", "مرحبا بكم", 400, 0.99],
+    ["Noto Sans Hebrew", "שָׁלוֹם עוֹלָם", 400, 0.99],
+    ["Noto Sans Devanagari", "नमस्ते क्षत्रिय", 400, 0.99],
+    ["Noto Sans Thai", "สวัสดีชาวโลก", 400, 0.99],
+  ])) {
+    const r = await sketch(page, bigCompare(font, text, weight));
+    const [mtsdf, glyphs] = r.glyphs;
+    expect(mtsdf, `${font} ${text}: from MTSDF`).toBe(glyphs);
+    expect(glyphs, `${font} ${text}: set as glyphs`).toBeGreaterThan(4);
+    expect(r.iou, `${font} ${text}`).toBeGreaterThan(least);
+  }
 });
