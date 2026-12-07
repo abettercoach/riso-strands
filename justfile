@@ -64,6 +64,7 @@ pack: check
     cp {{lib}}/NOTICE.md {{lib}}/CHANGELOG.md "$out/"
     cp README.md "$out/README.md"
     cp {{art}}/README.md "$out/ARTWORK.md"
+    cp {{art}}/NOTICE.md "$out/ARTWORK-NOTICE.md"
     cp docs/artwork-schema.md "$out/ARTWORK-SCHEMA.md"
     (cd release && zip -qr "riso-strands-$v.zip" "riso-strands-$v")
     echo "$out.zip"
