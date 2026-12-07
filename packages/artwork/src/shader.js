@@ -82,7 +82,11 @@ function objectShader() {
   const hiSeg = p.max(a, b) + t1.z;
   const loTri = p.min(p.min(a, b), c3);
   const hiTri = p.max(p.max(a, b), c3);
-  const pad = 1.5 * px + p.max(grow, 0);
+  // Shapes reach out for their antialiasing and grow. Type doesn't: its stamps hold their margin and
+  // a field reaching past the grow, and a tile's quad must end where its neighbour's begins (past
+  // its edge its field would be smeared from the edge).
+  const isType = 1 - p.step(0.5, p.abs(kind - 4));
+  const pad = (1.5 * px + p.max(grow, 0)) * (1 - isType);
   const lo = loSeg * isSeg + loTri * isTri + a * isBox - pad;
   const hi = hiSeg * isSeg + hiTri * isTri + (a + b) * isBox + pad;
   const corner = p.vec2(p.objectInputs.position.x + 0.5, p.objectInputs.position.y + 0.5);
@@ -228,46 +232,20 @@ function objectShader() {
   // Type: a distance field from the atlas (below).
   const uvA = p.vec2(g2.x, g2.y);
   const uvB = p.vec2(g2.z, g2.w);
-  const uvLo = p.min(uvA, uvB);
-  const uvHi = p.max(uvA, uvB);
   const guv = p.mix(uvA, uvB, p.clamp((wp - A) / p.max(B, p.vec2(0.000001, 0.000001)), 0, 1));
-  let gl = p.getTexture(atlas, guv).r;
-  if (k > 3.5 && k < 4.5 && p.abs(grow) > 0.0001) {
-    // Overlap and holdback on type: the max (grow) or min (shrink) over a disc at the distance,
-    // sampled in rings about 2 device pixels apart (up to 6 rings, 8 to 48 directions each), so
-    // the grown edge stays round instead of starred however large the distance looks.
-    const du = ((uvB - uvA) / p.max(B, p.vec2(0.000001, 0.000001))) * p.abs(grow);
-    const rpx = p.abs(grow) / px;
-    const rings = p.clamp(p.ceil(rpx / 2), 1, 6);
-    const dirs = p.clamp(p.ceil(3.1416 * rpx), 8, 48);
-    let lo = gl;
-    let hi = gl;
-    for (let j = 1; j < 7; j++) {
-      if (j < rings + 0.5) {
-        const rr = j / rings;
-        const nd = p.max(8, p.ceil(dirs * rr));
-        for (let i = 0; i < 48; i++) {
-          if (i < nd) {
-            const an = (i + 0.5 * p.mod(j, 2)) * (6.2831853 / nd);
-            const v8 = p.getTexture(
-              atlas,
-              p.clamp(guv + du * rr * p.vec2(p.cos(an), p.sin(an)), uvLo, uvHi),
-            ).r;
-            lo = p.min(lo, v8);
-            hi = p.max(hi, v8);
-          }
-        }
-      }
-    }
-    gl = p.mix(lo, hi, p.step(0, grow));
-  }
-  // Type stamps are distance fields (edge at 0.5; the distance changes by 4 / (device px per em) per
-  // device px at every level): coverage is the distance across one device px. Type bigger than 24
+  const gl0 = p.getTexture(atlas, guv).r;
+  // Type stamps are distance fields (edge at 0.5; at the usual reach of ⅛ em, the distance changes by
+  // 4 / (device px per em) per device px at every level): coverage is the distance across one device px. Type bigger than 24
   // device px per em is cut hard, as on a master; smaller keeps its antialiased edge. Ink spread
-  // moves the edge out by its distance in device px (as far as the field reaches, 1/8 em), along
-  // the field's slope (its gradient's length: fwidth overstates it by up to √2 on diagonals).
-  const gfw = p.max(p.fwidth(gl), 0.00001);
-  gl = gl + (spread / px) * p.length(p.vec2(p.dFdx(gl), p.dFdy(gl)));
+  // moves the edge out by its distance, and overlap and holdback (grow) move it out or in: each a
+  // shift of the cut by the distance in the field's own units (0.5 over its reach, slot 5, in
+  // atlas units), exact as far as the field reaches (text.js makes it reach past the move).
+  const gfw = p.max(p.fwidth(gl0), 0.00001);
+  const duv = p.abs(uvB - uvA) / p.max(B, p.vec2(0.000001, 0.000001));
+  const reachUV = p.max(g1.y, 0.0000001);
+  // Never past the field's reach: there the field is flat, and the whole stamp would pass the cut.
+  const shift = p.clamp(((spread + grow) * p.sqrt(duv.x * duv.y)) / (2 * reachUV), -0.49, 0.49);
+  const gl = gl0 + shift;
   const glyphCov = p.clamp((gl - 0.5) / gfw + 0.5, 0, 1);
   const glyphCut = p.mix(glyphCov, p.step(0.5, gl), p.step(gfw, 4 / 24));
   let m = p.mix(hard, soft, thin);
