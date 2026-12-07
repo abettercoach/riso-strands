@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.0-beta.5 (2026-12-07)
 
+- Artwork draws each drum's ink and its marks layer in one pass (two outputs, each blended its own
+  way), where the browser allows it (WebGL 2 with `OES_draw_buffers_indexed`: Chrome and other
+  Chromium browsers); elsewhere in two passes, as before. Same pixels; on a recorded session with a
+  heavy deck, frames over 33 ms went from 7.7% to 2.8% and the 99th percentile from 76 to 48 ms.
 - Artwork type the browser would slant or embolden (italic with no italic face, a bold style with
   only lighter faces) is set as glyphs, slanted and emboldened as the browser does (Blink: a skew
   of a quarter; Skia's bold stroke, size × 1/24 to 1/32), instead of line stamps: sharp at any zoom,
