@@ -1,10 +1,13 @@
 // Distance fields, made and kept (ADR-0016). Every field made is kept here, one byte a pixel, the
 // least recently used dropped past a cap, so a stamp taken out of the atlas comes back without being
 // made again. Fields are made in a worker when the browser allows one (the main thread draws a line's
-// coverage, which needs the page's fonts, and the worker runs the distance transform); otherwise, or
-// when one is needed at once, on the main thread.
+// coverage, which needs the page's fonts, and the worker runs the distance transform; a big glyph's
+// MTSDF is made there from its outline, ADR-0018); otherwise, or when one is needed at once, on the
+// main thread.
 
-import { coverageOf, field, workerSource } from "./distance.js";
+import { coverageOf, field } from "./distance.js";
+import { mtsdfOf } from "./mtsdf.js";
+import workerCode from "./worker-code.js";
 
 /**
  * @typedef {{w: number, h: number, data: Uint8ClampedArray | Uint8Array, rgba?: boolean, box?: number[]}} Field
@@ -24,9 +27,11 @@ export function createFields(options = {}) {
   const sent = new Map();
   /** @type {Set<string>} */
   const busy = new Set();
+  /** @type {Set<string>} MTSDFs of glyphs with nothing to draw. */
+  const none = new Set();
   /** @type {Worker | null} */
   let worker = null;
-  let noWorker = typeof Worker === "undefined" || typeof Blob === "undefined";
+  let noWorker = !workerCode || typeof Worker === "undefined" || typeof Blob === "undefined";
   let nextId = 0;
   const stats = { made: 0, madeOff: 0 };
 
@@ -49,16 +54,19 @@ export function createFields(options = {}) {
   function startWorker() {
     if (worker || noWorker) return worker;
     try {
-      const url = URL.createObjectURL(new Blob([workerSource()], { type: "text/javascript" }));
+      const url = URL.createObjectURL(new Blob([workerCode], { type: "text/javascript" }));
       worker = new Worker(url);
       URL.revokeObjectURL(url);
       worker.onmessage = (e) => {
-        const { id, out, w, h } = e.data;
+        const { id, out, w, h, f } = e.data;
         const key = sent.get(id);
         sent.delete(id);
         if (key === undefined) return; // cleared meanwhile (fonts changed)
         busy.delete(key);
-        keep(key, { w, h, data: out });
+        if ("f" in e.data) {
+          if (f) keep(key, f);
+          else none.add(key);
+        } else keep(key, { w, h, data: out });
         stats.madeOff++;
         options.onReady?.();
       };
@@ -132,12 +140,29 @@ export function createFields(options = {}) {
       return true;
     },
     /**
-     * Keeps a field made elsewhere (an MTSDF).
-     * @param {string} key @param {Field} f
+     * Makes a big glyph's MTSDF from its outline (ADR-0018): off the main thread if it can (false: it
+     * arrives later, `onReady`), or now (true: kept already, unless the glyph has nothing to draw).
+     * @param {string} key
+     * @param {[string, number[]][]} commands The outline in ems, y up.
+     * @param {number} ppem
+     * @param {number} reach
+     * @param {boolean} now
      */
-    set(key, f) {
-      keep(key, f);
+    makeMtsdf(key, commands, ppem, reach, now) {
+      if (none.has(key)) return true;
+      if (!now && startWorker()) {
+        if (busy.has(key)) return false;
+        const id = nextId++;
+        sent.set(id, key);
+        busy.add(key);
+        /** @type {Worker} */ (worker).postMessage({ kind: "mtsdf", id, commands, ppem, reach });
+        return false;
+      }
+      const f = mtsdfOf(commands, ppem, reach);
+      if (f) keep(key, f);
+      else none.add(key);
       stats.made++;
+      return true;
     },
     /** Forgets every field (fonts changed); fields on their way are dropped when they arrive. */
     clear() {
@@ -145,6 +170,7 @@ export function createFields(options = {}) {
       bytes = 0;
       sent.clear();
       busy.clear();
+      none.clear();
     },
     /** Stops the worker. */
     remove() {

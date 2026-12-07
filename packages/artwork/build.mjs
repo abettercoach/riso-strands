@@ -29,12 +29,32 @@ const harfbuzz = {
     });
   },
 };
+// The worker (src/worker.js), bundled on its own and embedded as a string in src/worker-code.js: a
+// worker started from a blob can't import the library's modules.
+/** @type {import("esbuild").Plugin} */
+const worker = {
+  name: "worker",
+  setup(b) {
+    b.onLoad({ filter: /src[\\/]worker-code\.js$/ }, async () => {
+      const r = await build({
+        entryPoints: ["src/worker.js"],
+        bundle: true,
+        write: false,
+        format: "iife",
+        target: "es2022",
+        minifyWhitespace: true,
+        minifyIdentifiers: true,
+      });
+      return { contents: `export default ${JSON.stringify(r.outputFiles[0].text)};`, loader: "js" };
+    });
+  },
+};
 const common = {
   entryPoints: ["src/index.js"],
   bundle: true,
   target: "es2022",
   logLevel: "info",
-  plugins: [harfbuzz],
+  plugins: [harfbuzz, worker],
   loader: { ".wasm": "binary" },
   // Only HarfBuzz's loader for Node asks for these; never reached in a browser.
   external: ["module", "fs", "path", "url"],
