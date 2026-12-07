@@ -344,3 +344,39 @@ test("a paper gap on type big enough to be set in tiles has no seams", async ({ 
     expect(r.stray, `${kind}: stray pixels`).toBeLessThan(50);
   }
 });
+
+test("up close, only the glyphs that show are set, not the whole word", async ({ page }) => {
+  // A 300-px word on a 400 × 300 canvas: its first letters show, the rest are off the canvas.
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(400, 300);
+     const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const art = riso.artwork(press, { fonts: ${FONTS} });
+     const o = { type: "text", x: 0, y: 0, w: 2400, h: 300, text: "Hamburgefonstiv", font: "Space Grotesk", size: 240, inset: 10, wrap: false, inks: { 0: 1 } };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     return (async () => {
+       await art.type.fontsReady;
+       art.place({ schema: "riso-artwork", version: 1, units: "px", items: [o] });
+       for (let i = 0; i < 300 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+       art.draw();
+       const glyphs = art.type.stats.glyphs;
+       const fb = press.drum(0).framebuffer;
+       fb.loadPixels();
+       const W = fb.width * fb.density, H = fb.height * fb.density;
+       const c = document.createElement("canvas"); c.width = W; c.height = H;
+       const g = c.getContext("2d");
+       g.scale(fb.density, fb.density);
+       g.font = '400 240px "Space Grotesk"';
+       const [l] = art.layoutText(o);
+       g.fillText(l.text, l.x, l.y);
+       const b = g.getImageData(0, 0, W, H).data;
+       let both = 0, either = 0;
+       for (let i = 0; i < W * H; i++) { const a = fb.pixels[i * 4] > 127, n = b[i * 4 + 3] > 127; if (a && n) both++; if (a || n) either++; }
+       return { glyphs, iou: both / either, ink: either };
+     })();`,
+  );
+  expect(r.glyphs).toBeGreaterThan(0);
+  expect(r.glyphs).toBeLessThanOrEqual(3);
+  expect(r.ink).toBeGreaterThan(5000);
+  expect(r.iou).toBeGreaterThan(0.85);
+});
