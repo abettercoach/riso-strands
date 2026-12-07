@@ -3,7 +3,9 @@
 // bidi level (the Unicode bidirectional algorithm) and script; each run is shaped by HarfBuzz with
 // its own direction and script, and the runs are put in visual order. Outlines and ink boxes are
 // read once per glyph. Fonts come as bytes: TrueType or OpenType, or WOFF2, decompressed first
-// (HarfBuzz doesn't read WOFF2) with wawoff2, Google's reference decoder.
+// (HarfBuzz doesn't read WOFF2) with wawoff2, Google's reference decoder. A variable font is set at
+// the text's weight and, if it has the axis, its optical size from the text's size, as browsers do
+// (font-optical-sizing: auto); its other axes stay at their defaults.
 
 import bidiFactory from "bidi-js";
 import * as hb from "harfbuzzjs";
@@ -95,6 +97,7 @@ export function runsOf(text) {
 /**
  * @typedef {{gid: number, ax: number, dx: number, dy: number}} Glyph Advance and offsets in ems.
  * @typedef {{key: string, font: any, upem: number, paths: Map<number, Path2D | null>, boxes: Map<number, number[] | null>}} Font
+ * @typedef {{key: string, face: any, upem: number, axes: Record<string, {min: number, max: number}>, instances: Map<string, Font>}} Face
  */
 
 /** Whether bytes are a font HarfBuzz reads (TrueType, OpenType, a collection), not WOFF or WOFF2. */
@@ -124,7 +127,7 @@ export async function sfnt(bytes) {
 export function createShaper() {
   /** HarfBuzz started (the build loads its WebAssembly; unbundled, it's ready on import). */
   const ready = Promise.resolve(/** @type {any} */ (hb).ready);
-  /** @type {Map<string, Font>} */
+  /** @type {Map<string, Face>} */
   const fonts = new Map();
   /** @type {Map<string, Glyph[]>} */
   const shaped = new Map();
@@ -140,16 +143,34 @@ export function createShaper() {
       if (!shapeable(bytes)) return false;
       const face = new hb.Face(new hb.Blob(bytes), 0);
       const key = keyOf(family, weight, italic);
-      fonts.set(key, { key, font: new hb.Font(face), upem: face.upem, paths: new Map(), boxes: new Map() });
+      fonts.set(key, { key, face, upem: face.upem, axes: face.getAxisInfos() ?? {}, instances: new Map() });
       for (const k of shaped.keys()) if (k.startsWith(`${key}\u0000`)) shaped.delete(k);
       return true;
     },
     /**
-     * The font for a style, if the shaper has its bytes.
-     * @param {{family: string, weight: number, italic: boolean}} st
+     * The font for a style, if the shaper has its bytes: for a variable font, the instance at the
+     * style's weight and optical size (its size in artwork units, whole), made on first use.
+     * @param {{family: string, weight: number, italic: boolean, size: number}} st
      */
     fontFor(st) {
-      return fonts.get(keyOf(st.family, st.weight, st.italic)) ?? null;
+      const fc = fonts.get(keyOf(st.family, st.weight, st.italic));
+      if (!fc) return null;
+      const at = (/** @type {string} */ tag, /** @type {number} */ v) =>
+        Math.min(fc.axes[tag].max, Math.max(fc.axes[tag].min, v));
+      /** @type {[string, number][]} */
+      const vars = [];
+      if (fc.axes.wght) vars.push(["wght", at("wght", st.weight)]);
+      if (fc.axes.opsz) vars.push(["opsz", at("opsz", Math.round(st.size))]);
+      if (fc.axes.ital && st.italic) vars.push(["ital", at("ital", 1)]);
+      const key = vars.length ? `${fc.key}|${vars.map(([t, v]) => t + v).join(",")}` : fc.key;
+      let f = fc.instances.get(key);
+      if (!f) {
+        const font = new hb.Font(fc.face);
+        if (vars.length) font.setVariations(vars.map(([t, v]) => new hb.Variation(t, v)));
+        f = { key, font, upem: fc.upem, paths: new Map(), boxes: new Map() };
+        fc.instances.set(key, f);
+      }
+      return f;
     },
     /**
      * A line shaped: its glyphs in visual order.
