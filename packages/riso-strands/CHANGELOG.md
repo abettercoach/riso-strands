@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Artwork type up close: each glyph of a word bigger than the screen is checked on its own, so
+  only the letters that show (with their paper gap) are set; a word's letters off the canvas or under
+  a card no longer take the atlas.
 - Artwork type with a paper gap, overlap or holdback: the edge moves exactly by its distance, at any
   zoom. A stamp's field reaches past its text's largest move (⅛, ¼ or ½ em), and moving the edge is
   a shift of the cut, as ink spread is; it was found by sampling a disc of the field, which left

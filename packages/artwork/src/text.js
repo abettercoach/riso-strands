@@ -590,6 +590,19 @@ export function createTypesetter(p, options) {
       };
       const ux = st.size * st.sx;
       const uy = st.size * st.sy;
+      // Whether ink of the box (artwork units, from the box's top-left) shows: on the canvas and not
+      // under a later placement's paper. Grown by how far the type's edge moves (a paper gap reaches
+      // past the letters) and its antialiasing.
+      const grow = move + st.size / 16;
+      /** @param {number} bx0 @param {number} by0 @param {number} bx1 @param {number} by1 */
+      const shows = (bx0, by0, bx1, by1) => {
+        const [x0g, y0g, x1g, y1g] = [bx0 - grow, by0 - grow, bx1 + grow, by1 + grow];
+        const [mx, my] = gat((x0g + x1g) / 2, (y0g + y1g) / 2);
+        return (
+          env.visible(mx, my, ((x1g - x0g) / 2) * s, ((y1g - y0g) / 2) * s, angle) &&
+          !env.covered?.([...gat(x0g, y0g), ...gat(x1g, y0g), ...gat(x1g, y1g), ...gat(x0g, y1g)])
+        );
+      };
       /** @type {{x: number, y: number, w: number, h: number, e: import("./atlas.js").Stamp, reachPx: number}[]} */
       const quads = [];
       for (const l of lines) {
@@ -605,14 +618,16 @@ export function createTypesetter(p, options) {
             wy0 = Math.min(wy0, g.py - g.b[3] * uy);
             wy1 = Math.max(wy1, g.py - g.b[1] * uy);
           }
-          const [wcx, wcy] = gat((wx0 + wx1) / 2, (wy0 + wy1) / 2);
-          const shows =
-            env.visible(wcx, wcy, ((wx1 - wx0) / 2) * s, ((wy1 - wy0) / 2) * s, angle) &&
-            !env.covered?.([...gat(wx0, wy0), ...gat(wx1, wy0), ...gat(wx1, wy1), ...gat(wx0, wy1)]);
           const set = word;
           word = [];
-          if (!shows) return;
+          if (!shows(wx0, wy0, wx1, wy1)) return;
+          // Up close a word is bigger than the screen: each glyph is checked too.
           for (const g of set) {
+            if (
+              set.length > 1 &&
+              !shows(g.px + g.b[0] * ux, g.py - g.b[3] * uy, g.px + g.b[2] * ux, g.py - g.b[1] * uy)
+            )
+              continue;
             const got = glyphStamp(gf, g.gid, level, reach);
             if (!got) continue;
             const { e, padE, reachPx } = got;
