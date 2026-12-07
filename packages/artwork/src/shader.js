@@ -242,7 +242,9 @@ function objectShader() {
   const rgb = p.mix(tx.rgb, tx.rgb * tx.a, p.step(0.000001, tx.a));
   const med = p.max(p.min(rgb.r, rgb.g), p.min(p.max(rgb.r, rgb.g), rgb.b));
   const band = g1.z;
-  const moves = p.step(0.000001, p.abs(spread + grow) + band);
+  // Slot 6 negative: a synthesized bold, moving the edge out by its size (drawing px).
+  const bold = p.max(-band, 0);
+  const moves = p.step(0.000001, p.abs(spread + grow) + p.abs(band));
   const gl0 = p.mix(med, tx.a, moves);
   const isMtsdf = 1 - p.step(0, g1.y);
   // Type stamps are distance fields (edge at 0.5; at the usual reach of ⅛ em, the distance changes by
@@ -258,7 +260,7 @@ function objectShader() {
   // stamp would pass the cut. An outline (slot 6: half its width, drawing px) is the band within
   // that distance of the letters' edge, moved the same way.
   const perPx = p.sqrt(duv.x * duv.y) / (2 * reachUV);
-  const shift = p.clamp((spread + grow) * perPx, -0.49, 0.49);
+  const shift = p.clamp((spread + grow + bold) * perPx, -0.49, 0.49);
   const bandReach = p.clamp((band + spread + grow) * perPx, -0.49, 0.49);
   const gl = p.mix(gl0 + shift, 0.5 + bandReach - p.abs(gl0 - 0.5), p.step(0.000001, band));
   const glyphCov = p.clamp((gl - 0.5) / gfw + 0.5, 0, 1);

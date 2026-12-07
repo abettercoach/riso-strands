@@ -575,7 +575,7 @@ test("small type at 1× device pixels keeps its dots and hairlines, as glyphs an
     }
 });
 
-test("a weight or style the app didn't supply uses the face the browser picks, or line stamps where it would synthesize", async ({
+test("a weight or style the app didn't supply uses the face the browser picks, slanted and emboldened as it would", async ({
   page,
 }) => {
   // As compare(), with the warnings said and the text's style.
@@ -600,18 +600,29 @@ test("a weight or style the app didn't supply uses the face the browser picks, o
   const s500 = await run("Space Grotesk", 500);
   expect(s500.glyphs).toBeGreaterThan(10);
   expect(s500.iou).toBeGreaterThan(0.85);
-  // 700: the browser emboldens the 400 face, which glyphs can't: line stamps, and a warning.
+  // 700: the browser emboldens the 400 face (Skia strokes it, size × 1/32 at 48 px); glyphs do too.
   const s700 = await run("Space Grotesk", 700);
   const s400 = await run("Space Grotesk", 400);
-  expect(s700.glyphs).toBe(0);
+  expect(s700.glyphs).toBeGreaterThan(10);
   expect(s700.ink).toBeGreaterThan(s400.ink * 1.05); // the browser did embolden it
-  // Line stamps at 48 px (stamped at 32) overlap the browser's text less than glyphs: 0.80 measured
-  // for plain 400 when written, 0.74 for this bold, 0.81 for the italic below.
-  expect(s700.iou).toBeGreaterThan(0.7);
-  expect(s700.said.some((w) => w.includes("emboldens"))).toBe(true);
-  // Italic with no italic face: the browser slants the upright one: line stamps, and a warning.
+  expect(s700.iou).toBeGreaterThan(0.85);
+  expect(s700.said.some((w) => w.includes("emboldened"))).toBe(true);
+  // Italic with no italic face: the browser slants the upright one (a skew of a quarter); glyphs too.
   const si = await run("Space Grotesk", 400, true);
-  expect(si.glyphs).toBe(0);
-  expect(si.iou).toBeGreaterThan(0.75);
-  expect(si.said.some((w) => w.includes("slants"))).toBe(true);
+  expect(si.glyphs).toBeGreaterThan(10);
+  expect(si.iou).toBeGreaterThan(0.82); // 0.841 measured; upright 400, the real face, 0.870 at 48 px
+  expect(si.said.some((w) => w.includes("slanted"))).toBe(true);
+  // At 300 px, where the browser draws text as its outline: upright 400 0.996, synthesized bold
+  // 0.988, synthesized italic 0.996, both 0.990 (measured when written).
+  for (const italic of [false, true])
+    for (const weight of [400, 700]) {
+      const big = await sketch(
+        page,
+        bigCompare("Space Grotesk", "Hamburgefonstiv", weight, 300)
+          .replace("wrap: false,", `wrap: false, italic: ${italic},`)
+          .replace(`g.font = '${weight} 300px`, `g.font = '${italic ? "italic " : ""}${weight} 300px`),
+      );
+      expect(big.glyphs[1], `${italic ? "italic" : "upright"} ${weight}: glyphs`).toBe(15);
+      expect(big.iou, `${italic ? "italic" : "upright"} ${weight} at 300 px`).toBeGreaterThan(0.98);
+    }
 });
