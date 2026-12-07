@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Outlined artwork type in a font the app supplies is set as glyphs: the outline is the band of the
+  glyph's distance field within half its width of the letters, from the same stamps (it was a second
+  line stamp, in tiles up close).
 - Artwork type up close: each glyph of a word bigger than the screen is checked on its own, so
   only the letters that show (with their paper gap) are set; a word's letters off the canvas or under
   a card no longer take the atlas.

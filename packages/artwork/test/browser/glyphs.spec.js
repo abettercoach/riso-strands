@@ -319,7 +319,8 @@ const gapCase = (
 for (const [font, outlineEm, kind] of /** @type {[string, number, string][]} */ ([
   ["Space Grotesk", 0, "glyphs"],
   ["SG Page", 0, "line stamps"],
-  ["Space Grotesk", 0.075, "outlined line stamps"],
+  ["Space Grotesk", 0.075, "outlined glyphs"],
+  ["SG Page", 0.075, "outlined line stamps"],
 ]))
   test(`a paper gap grows the hole by its distance, cleanly, past the usual field reach (${kind})`, async ({
     page,
@@ -327,7 +328,7 @@ for (const [font, outlineEm, kind] of /** @type {[string, number, string][]} */ 
     for (const gapEm of [0.08, 0.15, 0.3]) {
       const r = await sketch(page, gapCase(font, outlineEm, gapEm));
       expect(r.holes, `${kind}, gap ${gapEm} em: a hole`).toBeGreaterThan(20000);
-      expect(r.glyphs > 0, `${kind}: set as glyphs`).toBe(kind === "glyphs");
+      expect(r.glyphs > 0, `${kind}: set as glyphs`).toBe(kind.endsWith("glyphs"));
       expect(r.stray, `${kind}, gap ${gapEm} em: stray pixels`).toBeLessThan(50);
     }
   });
@@ -337,7 +338,7 @@ test("a paper gap on type big enough to be set in tiles has no seams", async ({ 
   // default atlas holds at once, so it gets a bigger one (else some are set softer, by design).
   for (const [font, outlineEm, atlas, kind] of /** @type {[string, number, number, string][]} */ ([
     ["SG Page", 0, 2048, "line stamps"],
-    ["Space Grotesk", 0.075, 4096, "outlined line stamps"],
+    ["SG Page", 0.075, 4096, "outlined line stamps"],
   ])) {
     const r = await sketch(page, gapCase(font, outlineEm, 0.095, { S0: 900, W0: 1900, H0: 1200, atlas }));
     expect(r.holes, `${kind}: a hole`).toBeGreaterThan(200000);
@@ -379,4 +380,45 @@ test("up close, only the glyphs that show are set, not the whole word", async ({
   expect(r.glyphs).toBeLessThanOrEqual(3);
   expect(r.ink).toBeGreaterThan(5000);
   expect(r.iou).toBeGreaterThan(0.85);
+});
+
+test("an outline is drawn from the glyph stamps, as the browser strokes it", async ({ page }) => {
+  // Filled and outlined, and the outline alone, against fillText and strokeText (round joins).
+  const run = (/** @type {boolean} */ only) =>
+    sketch(
+      page,
+      `p.resizeCanvas(700, 160);
+     const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+     const art = riso.artwork(press, { fonts: ${FONTS} });
+     const o = { type: "text", x: 0, y: 0, w: 700, h: 160, text: "Hamburgefonstiv", font: "Space Grotesk", size: 90, inset: 10, wrap: false, inks: { 0: 1 }, outline: { width: 6${only ? ", only: true" : ""} } };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     return (async () => {
+       await art.type.fontsReady;
+       art.place({ schema: "riso-artwork", version: 1, units: "px", items: [o] });
+       for (let i = 0; i < 300 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+       art.draw();
+       const glyphs = art.type.stats.glyphs;
+       const fb = press.drum(0).framebuffer;
+       fb.loadPixels();
+       const W = fb.width * fb.density, H = fb.height * fb.density;
+       const c = document.createElement("canvas"); c.width = W; c.height = H;
+       const g = c.getContext("2d");
+       g.scale(fb.density, fb.density);
+       g.font = '400 90px "Space Grotesk"';
+       const [l] = art.layoutText(o);
+       ${only ? "" : "g.fillText(l.text, l.x, l.y);"}
+       g.lineJoin = "round"; g.lineWidth = 6; g.strokeText(l.text, l.x, l.y);
+       const b = g.getImageData(0, 0, W, H).data;
+       let both = 0, either = 0;
+       for (let i = 0; i < W * H; i++) { const a = fb.pixels[i * 4] > 127, n = b[i * 4 + 3] > 127; if (a && n) both++; if (a || n) either++; }
+       return { glyphs, iou: both / either, ink: either };
+     })();`,
+    );
+  const filled = await run(false);
+  expect(filled.glyphs).toBeGreaterThan(10);
+  expect(filled.iou).toBeGreaterThan(0.85);
+  const only = await run(true);
+  expect(only.glyphs).toBeGreaterThan(10);
+  expect(only.ink).toBeGreaterThan(5000);
+  expect(only.iou).toBeGreaterThan(0.8);
 });
