@@ -87,7 +87,10 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   edge (its median keeps corners sharp) and the exact distance in alpha for moving it. The atlas is a
   texture written directly (RGBA, not premultiplied; the shader multiplies back what p5's
   `getTexture` divides by alpha). MTSDFs are made in the worker (src/worker.js, bundled into the builds as a string
-  with the distance transform), the main thread without one; something stands in meanwhile. Lines are split into runs by bidi
+  with the distance transform), the main thread without one; something stands in meanwhile.
+  Known issue (#163): the library lays out and draws supplied fonts itself, and some differ slightly
+  from the browser's own text (Fraunces' variable instance, Noto Sans KR's space); apps should
+  measure with `art.layoutText`, not the browser. Lines are split into runs by bidi
   level (bidi-js) and script and shaped by HarfBuzz (harfbuzzjs); each glyph is stamped once per
   font, glyph and level as a distance field and shared by every text, its quad placed from the
   shaped advances; line breaks measure with the shaped advances. Each word is tested against the
