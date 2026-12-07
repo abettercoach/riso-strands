@@ -641,7 +641,9 @@ export function createTypesetter(p, options) {
     const gf = glyphFont(st, lines.map((l) => l.text).join("\n"));
     if (gf) {
       const devEm = st.size * dev;
-      const level = LEVELS.filter((lv) => lv <= devEm).pop() ?? LEVELS[0];
+      // Small glyphs at the smallest level at least twice their size on screen (at 8 px per em a dot
+      // or a hairline is a texel, and it breaks up); from 64 px per em, MTSDF at 128 (ADR-0018).
+      const level = Math.min(MTSDF_LEVEL, LEVELS.find((lv) => lv >= 2 * devEm) ?? MTSDF_LEVEL);
       const gc = Math.cos(angle);
       const gs = Math.sin(angle);
       /** @param {number} px @param {number} py */
@@ -752,8 +754,13 @@ export function createTypesetter(p, options) {
     /** Device px per artwork unit at `lv` px per em. @param {number} lv */
     const scaleFor = (lv) => lv / st.size;
     const devEm = st.size * dev;
-    // The level at or below its size on screen (a distance field enlarges cleanly up to twice).
-    const level = LEVELS.filter((lv) => lv <= devEm).pop() ?? LEVELS[0];
+    // Tiny type at the smallest level at or above its size on screen (below it, at 8 or 16 px per em,
+    // its dots and hairlines break up; glyphs, shared and small, take twice that); from 32 device px
+    // per em, the level at or below it, so a screen's lines fit the atlas.
+    const level =
+      devEm < 32
+        ? (LEVELS.find((lv) => lv >= devEm) ?? LEVELS[LEVELS.length - 1])
+        : (LEVELS.filter((lv) => lv <= devEm).pop() ?? LEVELS[0]);
     // A stamp's key is what it shows, in ems: each line's text and where it sits in the stamp. The
     // same type at another size, in a box of another size or padding, or moved, turned or zoomed
     // within a step shares it.

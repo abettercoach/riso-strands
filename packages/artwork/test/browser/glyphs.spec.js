@@ -523,3 +523,54 @@ test("big glyphs as MTSDF: hairlines, overlapping contours and other scripts, as
     expect(r.iou, `${font} ${text}`).toBeGreaterThan(least);
   }
 });
+
+test("small type at 1× device pixels keeps its dots and hairlines, as glyphs and as line stamps", async ({
+  page,
+}) => {
+  // At 13.5 px per em on a 1× screen a stamp at or below the size on screen is 8 px per em, where a
+  // dot or a hairline is a texel: "(n.)" read "(r1.)", "order" "orcler". Small glyphs are stamped
+  // at least twice their size on screen, small line stamps at least their size. Measured when fixed,
+  // glyphs 0.53 → 0.73 at 13.5 px and 0.84 → 0.91 at 27, line stamps 0.33 → 0.70 and 0.71 → 0.82.
+  for (const [font, kind, at13, at27] of /** @type {[string, string, number, number][]} */ ([
+    ["Space Grotesk", "glyphs", 0.66, 0.88],
+    ["SG Page", "line stamps", 0.62, 0.78],
+  ]))
+    for (const [size, least] of [
+      [13.5, at13],
+      [27, at27],
+    ]) {
+      const r = await sketch(
+        page,
+        `p.resizeCanvas(420, 60);
+       p.pixelDensity(1);
+       const pageFont = new FontFace("SG Page", "url(https://fonts.test/SpaceGrotesk-400.ttf)");
+       document.fonts.add(pageFont);
+       const warn = console.warn;
+       console.warn = () => {};
+       const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+       const art = riso.artwork(press, { fonts: ${FONTS} });
+       const o = { type: "text", x: 0, y: 0, w: 420, h: 60, text: "values (n.) sort (v.) order clarify i; j:", font: ${JSON.stringify(font)}, size: ${size}, inset: 4, wrap: false, inks: { 0: 1 } };
+       const tick = () => new Promise((r) => setTimeout(r, 0));
+       return (async () => {
+         await pageFont.load();
+         await art.type.fontsReady;
+         art.place({ schema: "riso-artwork", version: 1, units: "px", items: [o] });
+         for (let i = 0; i < 300 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+         art.draw();
+         console.warn = warn;
+         const fb = press.drum(0).framebuffer; fb.loadPixels();
+         const W = fb.width * fb.density, H = fb.height * fb.density;
+         const c = document.createElement("canvas"); c.width = W; c.height = H;
+         const g = c.getContext("2d"); g.font = '400 ${size}px "${font}"';
+         const [l] = art.layoutText(o); g.fillText(l.text, l.x, l.y);
+         const ref = g.getImageData(0, 0, W, H).data;
+         let both = 0, either = 0;
+         for (let i = 0; i < W * H; i++) { const a = fb.pixels[i*4] > 127, n = ref[i*4+3] > 127; if (a&&n) both++; if (a||n) either++; }
+         return { iou: both / either, glyphs: art.type.stats.glyphs, density: fb.density };
+       })();`,
+      );
+      expect(r.density, "1× device pixels").toBe(1);
+      expect(r.glyphs > 0, `${kind}: set as glyphs`).toBe(kind === "glyphs");
+      expect(r.iou, `${kind} at ${size} px`).toBeGreaterThan(/** @type {number} */ (least));
+    }
+});
