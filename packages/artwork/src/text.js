@@ -173,10 +173,27 @@ export function createTypesetter(p, options) {
    */
   function glyphFont(st, text) {
     const f = shaper.fontFor(st);
+    const m = shaper.match(st);
+    /** @param {{weight: number, italic: boolean}} x */
+    const name = (x) => `${st.family} ${x.weight}${x.italic ? " italic" : ""}`;
+    const once = (/** @type {string} */ message) => {
+      const k = `${st.family}|${st.weight}|${st.italic}`;
+      if (warned.has(k)) return;
+      warned.add(k);
+      console.warn(`riso.artwork: ${message} (ADR-0017)`);
+    };
     if (!f) {
-      unsupplied(st.family);
+      if (!m) unsupplied(st.family);
+      else if (m.synthetic)
+        once(
+          `type in ${name(st)} is set as lines, not glyphs: the app supplies no ${m.synthetic === "italic" ? "italic" : "bold weight"} of ${st.family}, so the browser ${m.synthetic === "italic" ? "slants" : "emboldens"} ${name(m)}; pass the face in fonts`,
+        );
       return null;
     }
+    if (m && (m.weight !== st.weight || m.italic !== st.italic))
+      once(
+        `type in ${name(st)} is set in ${name(m)}, the nearest face supplied (as the browser does); pass ${name(st)} in fonts for its own`,
+      );
     for (const para of text.split("\n")) if (shaper.shape(f, para).some((g) => g.gid === 0)) return null;
     return f;
   }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Artwork type in a weight or style the app didn't supply uses the face the browser would (CSS font
+  matching: nearest weight in the spec's order, an italic face before an upright one), as glyphs,
+  with a warning once naming the face used; a variable font is set at that face's weight. Where the
+  browser would embolden (a bold style, only lighter faces) or slant (italic, no italic face), the
+  text keeps line stamps, which the browser draws, with a warning. It fell to line stamps silently.
 - Small artwork type on 1× screens keeps its dots and hairlines: glyphs are stamped at least twice
   their size on screen (up to 128 px per em; from 64 on screen, MTSDF), line stamps below 32 device
   px per em at least their size. Since #144 both were stamped at or below their size and enlarged,
