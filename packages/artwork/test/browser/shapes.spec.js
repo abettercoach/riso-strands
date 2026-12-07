@@ -294,3 +294,44 @@ test("moving to the same place or keeping the same order changes nothing: the dr
   );
   expect(r).toEqual({ skipped: true, moved: true, reordered: true });
 });
+
+test("ink and marks drawn in one pass come out the same as in two", async ({ page }) => {
+  // Every blend mode (cover, add, invert), knockouts with a gap, a pattern, type, a hairline and a
+  // pinned rect, over two drums.
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(400, 240);
+     const press = riso.createPress(p, { inks: ["black", "blue"], screens: "dot", effects: false, units: "px" });
+     const art = riso.artwork(press);
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     art.place(doc([
+       { type: "rect", x: 0, y: 0, w: 400, h: 240, inks: { 0: 0.3, 1: 0.2 } },
+       { type: "ellipse", x: 20, y: 20, w: 160, h: 120, inks: { 1: 0.8 }, mode: "add" },
+       { type: "rect", x: 120, y: 60, w: 160, h: 120, inks: { 0: 1 }, mode: "invert" },
+       { type: "rect", x: 220, y: 20, w: 160, h: 90, inks: { 1: 0.7 }, pattern: { kind: "lines", angle: 45, spacing: 8, weight: 0.4 } },
+       { type: "text", x: 10, y: 150, w: 220, h: 60, text: "One pass", size: 36, inks: { 0: 1 } },
+       { type: "text", x: 200, y: 150, w: 200, h: 60, text: "Gap", size: 40, inks: { 1: 1 }, knockout: true, overlap: -3 },
+       { type: "line", points: [10, 230, 390, 230], weight: 0.5, inks: { 0: 1 } },
+       { type: "rect", x: 300, y: 120, w: 60, h: 40, swatch: "paper", knockout: true },
+     ]));
+     art.place(doc([{ type: "rect", x: 0, y: 0, w: 60, h: 30, inks: { 1: 1 } }]), { x: 20, y: 200, pinned: true });
+     const tick = () => new Promise((res) => setTimeout(res, 0));
+     const layers = () => press.drums.flatMap((d) => [d.framebuffer, d.marks].map((fb) => { fb.loadPixels(); return Array.from(fb.pixels); }));
+     return (async () => {
+       for (let i = 0; i < 200 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+       art.lastKey = ""; art.draw();
+       const one = { px: layers(), onePass: art.stats.onePass };
+       art.renderer.twoPasses = true;
+       art.lastKey = ""; art.draw();
+       const two = { px: layers(), onePass: art.stats.onePass };
+       let diff = 0, maxd = 0, marked = 0;
+       for (let l = 0; l < one.px.length; l++) for (let i = 0; i < one.px[l].length; i++) { const d = Math.abs(one.px[l][i] - two.px[l][i]); if (d) diff++; maxd = Math.max(maxd, d); }
+       for (let l = 1; l < two.px.length; l += 2) for (let i = 0; i < two.px[l].length; i += 4) if (two.px[l][i] > 0 || two.px[l][i + 1] > 0) marked++;
+       return { diff, maxd, marked, onePass: one.onePass, twoPass: two.onePass, drums: press.drums.length };
+     })();`,
+  );
+  expect(r.onePass).toBe(r.drums); // one pass was used for every drum
+  expect(r.twoPass).toBe(0);
+  expect(r.marked).toBeGreaterThan(1000);
+  expect(r.diff, `differing bytes (max ${r.maxd})`).toBe(0);
+});

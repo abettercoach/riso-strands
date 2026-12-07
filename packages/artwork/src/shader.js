@@ -22,7 +22,20 @@ export function buildObjectShader(p, st) {
   // Only free names (p, st) survive minifying, so constants travel on st.
   st.stride = STRIDE;
   st.maskFloats = MASK_FLOATS;
-  return p.buildColorShader(objectShader, { p, st });
+  const shader = p.buildColorShader(objectShader, { p, st });
+  // A second output, the marks layer, written in the same pass as the ink where the renderer can
+  // (two colour attachments): p5.strands declares one output, so its source gets a second, and
+  // writes `risoMarks` to it, premultiplied as p5 writes the first. `marksTwo` says whether it took.
+  const src = shader._fragSrc;
+  const out = "out vec4 outColor;";
+  const end = /HOOK_afterFragment\(\);\s*\}\s*$/;
+  if (typeof src === "string" && src.split(out).length === 2 && end.test(src)) {
+    shader._fragSrc = src
+      .replace(out, "layout(location = 0) out vec4 outColor;\nlayout(location = 1) out vec4 outMarks;")
+      .replace(end, "HOOK_afterFragment();\n  outMarks = vec4(risoMarks.rgb * risoMarks.a, risoMarks.a);\n}");
+    shader.marksTwo = true;
+  } else shader.marksTwo = false;
+  return shader;
 }
 
 // The p5.strands callback: it sees only `p` and `st` (its scope). The
@@ -52,6 +65,8 @@ function objectShader() {
   let c0 = p.sharedVec4(); // clip: center, half size
   let c1 = p.sharedVec4(); // clip: angle, corner, masks first, count
   let sm = p.sharedVec2(); // stencil
+  // The marks layer's colour, the second output where the ink and marks are drawn in one pass.
+  let risoMarks = p.sharedVec4("risoMarks");
 
   p.objectInputs.begin();
   const v = (p.instanceIndex + first + 0.5) / rows;
@@ -293,9 +308,9 @@ function objectShader() {
   // The stencil: cut or screened as the object says, else type and hairlines cut.
   const cutMark = p.mix(p.clamp(sel(4) + thin, 0, 1), sm.x, p.step(-0.5, sm.x));
   const ink = amount * ramp;
-  p.finalColor.set(
-    p.mix(p.vec4(ink, ink, ink, m * p.mix(1, ramp, ko)), p.vec4(cutMark, pin, 0.0, m), marksPass),
-  );
+  const marksColor = p.vec4(cutMark, pin, 0.0, m);
+  risoMarks = marksColor;
+  p.finalColor.set(p.mix(p.vec4(ink, ink, ink, m * p.mix(1, ramp, ko)), marksColor, marksPass));
   p.finalColor.end();
 
   // Cut patterns, in the shape's own frame (they turn with it), wobbling a little as if cut by

@@ -95,6 +95,14 @@ export function createRenderer(p, press) {
     marks: 0,
   };
   const shader = buildObjectShader(p, st);
+  // Ink and marks in one pass (#169): the marks layer's texture as a second colour attachment of the
+  // drum's framebuffer, the shader's second output, and that output always blended as cover while
+  // the ink blends by its mode (OES_draw_buffers_indexed). Where any of that isn't there, two passes.
+  const gl = /** @type {WebGL2RenderingContext} */ (p.drawingContext);
+  const indexed = typeof gl.drawBuffers === "function" ? gl.getExtension("OES_draw_buffers_indexed") : null;
+  const oneIsPossible = !!(indexed && /** @type {any} */ (shader).marksTwo && p._renderer?._applyBlendMode);
+  /** Ink textures known to make a complete framebuffer with a marks texture (the check waits on the GPU). */
+  const complete = new WeakMap();
   const quad = p.buildGeometry(() => p.plane(1, 1));
   let dataFb = /** @type {any} */ (null);
   let maskFb = /** @type {any} */ (null);
@@ -176,8 +184,34 @@ export function createRenderer(p, press) {
     const zoom = press.view.zoom;
     const dd = press.drumDensity();
     /** One pass of every batch inking a drum, into its ink or (`marks`) its marks layer. */
-    const pass = (/** @type {any} */ drum, /** @type {any} */ fb, /** @type {boolean} */ marks) => {
+    /**
+     * A pass of every batch inking a drum into its ink, its marks (`marks`), or both at once
+     * (`both`: false if the framebuffer won't take the second attachment, and nothing was drawn).
+     */
+    const pass = (
+      /** @type {any} */ drum,
+      /** @type {any} */ fb,
+      /** @type {boolean} */ marks,
+      /** @type {boolean} */ both = false,
+    ) => {
       fb.begin();
+      if (both) {
+        const mk = drum.marks;
+        const ok = mk.width === fb.width && mk.height === fb.height && mk.density === fb.density;
+        if (ok)
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, mk.colorTexture, 0);
+        let good = ok && complete.get(fb.colorTexture) === mk.colorTexture;
+        if (ok && !good) {
+          good = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+          if (good) complete.set(fb.colorTexture, mk.colorTexture);
+        }
+        if (!good) {
+          if (ok) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, null, 0);
+          fb.end();
+          return false;
+        }
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      }
       p.push();
       p.background(0);
       p.noStroke();
@@ -210,21 +244,36 @@ export function createRenderer(p, press) {
         st.first = ranges[bi].start;
         // p5 reads the uniforms' values when the shader is set, so set it again per batch.
         p.shader(shader);
+        if (both) {
+          // p5 sets one blend state for every output: issue it now, then the marks output's own.
+          p._renderer._applyBlendMode();
+          /** @type {any} */ (indexed).blendEquationiOES(1, gl.FUNC_ADD);
+          /** @type {any} */ (indexed).blendFunciOES(1, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        }
         p.model(quad, ranges[bi].count);
       });
       p.pop();
+      if (both) {
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, null, 0);
+      }
       fb.end();
+      return true;
     };
     // The print reads the cut mark from here on (type is cut by default), and the pinned mark once
     // anything is pinned.
     press.cutUsed = true;
     if (batches.some((b) => b.ink.pinned)) press.pinnedUsed = true;
+    let onePass = 0;
     for (const drum of press.drums) {
-      pass(drum, drum.framebuffer, false);
-      pass(drum, drum.marks, true);
+      if (oneIsPossible && !renderer.twoPasses && pass(drum, drum.framebuffer, false, true)) onePass++;
+      else {
+        pass(drum, drum.framebuffer, false);
+        pass(drum, drum.marks, true);
+      }
       drum.touch();
     }
-    return { batches: batches.length, instances: n };
+    return { batches: batches.length, instances: n, onePass };
   }
 
   function remove() {
@@ -233,5 +282,12 @@ export function createRenderer(p, press) {
     blank.remove();
   }
 
-  return { draw, remove, shader };
+  const renderer = {
+    draw,
+    remove,
+    shader,
+    /** For tests: draw ink and marks in two passes, as where one isn't possible. */
+    twoPasses: false,
+  };
+  return renderer;
 }
