@@ -93,7 +93,7 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   top-level await for a promise. WOFF2 files are decompressed for HarfBuzz with wawoff2 (Google's
   decoder compiled to WebAssembly, bundled always: owner, 2026-12-06; the build makes it export
   itself in a browser). Type in a named font the app didn't supply warns once. Type in other
-  fonts, outlined type, and text with a character its font lacks keep line stamps, below. Small type keeps the exact outline; `inkSpread` (the press's units, owner 2026-12-06, live as
+  fonts and text with a character its font lacks keep line stamps (an outline on glyphs is a band of their field), below. Small type keeps the exact outline; `inkSpread` (the press's units, owner 2026-12-06, live as
   `art.inkSpread`) moves the cut of every type stamp out by that distance. Overlap, a paper gap and
   holdback move type's edge the same way: a shift of the cut in the field's own units, exact
   because a stamp's field reaches past its text's largest move (⅛, ¼ or ½ em, part of its key; tiles

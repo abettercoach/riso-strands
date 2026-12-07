@@ -575,8 +575,8 @@ export function createTypesetter(p, options) {
     }
     // Glyph stamps (ADR-0017): the lines shaped into glyphs, each stamped once per font, glyph and
     // level and shared by every text. A word off the canvas, or under a later placement's paper,
-    // isn't set. Outlined type keeps line stamps.
-    const gf = !outline && glyphFont(st, lines.map((l) => l.text).join("\n"));
+    // isn't set. An outline is drawn from the same stamps (a band of their field).
+    const gf = glyphFont(st, lines.map((l) => l.text).join("\n"));
     if (gf) {
       const devEm = st.size * dev;
       const level = LEVELS.filter((lv) => lv <= devEm).pop() ?? LEVELS[0];
@@ -593,7 +593,10 @@ export function createTypesetter(p, options) {
       // Whether ink of the box (artwork units, from the box's top-left) shows: on the canvas and not
       // under a later placement's paper. Grown by how far the type's edge moves (a paper gap reaches
       // past the letters) and its antialiasing.
-      const grow = move + st.size / 16;
+      // An outline is the band within half its width of the letters' edge, from the same stamps.
+      const halfW = outline ? outline.width / 2 : 0;
+      const gReach = reachOf(moveEm + halfW / (st.size * Math.min(st.sx, st.sy)));
+      const grow = move + halfW + st.size / 16;
       /** @param {number} bx0 @param {number} by0 @param {number} bx1 @param {number} by1 */
       const shows = (bx0, by0, bx1, by1) => {
         const [x0g, y0g, x1g, y1g] = [bx0 - grow, by0 - grow, bx1 + grow, by1 + grow];
@@ -628,7 +631,7 @@ export function createTypesetter(p, options) {
               !shows(g.px + g.b[0] * ux, g.py - g.b[3] * uy, g.px + g.b[2] * ux, g.py - g.b[1] * uy)
             )
               continue;
-            const got = glyphStamp(gf, g.gid, level, reach);
+            const got = glyphStamp(gf, g.gid, level, gReach);
             if (!got) continue;
             const { e, padE, reachPx } = got;
             quads.push({
@@ -651,26 +654,30 @@ export function createTypesetter(p, options) {
       }
       if (preparing || !quads.length) return;
       state.glyphs += quads.length;
-      for (const part of fillParts) {
-        emit.style = styleOf(part);
-        emit.item(part.ink, box, () => {
-          for (const q of quads)
-            emit.push(
-              KIND.glyph,
-              x0 + q.x * s,
-              y0 + q.y * s,
-              q.w * s,
-              q.h * s,
-              q.reachPx / A,
-              0,
-              1,
-              q.e.u0,
-              q.e.v0,
-              q.e.u1,
-              q.e.v1,
-            );
-        });
-      }
+      for (const [parts, band] of /** @type {[typeof fillParts, number][]} */ ([
+        [fillParts, 0],
+        [outlineParts, halfW * s],
+      ]))
+        for (const part of parts) {
+          emit.style = styleOf(part);
+          emit.item(part.ink, box, () => {
+            for (const q of quads)
+              emit.push(
+                KIND.glyph,
+                x0 + q.x * s,
+                y0 + q.y * s,
+                q.w * s,
+                q.h * s,
+                q.reachPx / A,
+                band,
+                1,
+                q.e.u0,
+                q.e.v0,
+                q.e.u1,
+                q.e.v1,
+              );
+          });
+        }
       return;
     }
     // The lines' area, not the whole box: a word in a big box would otherwise take the box's worth
