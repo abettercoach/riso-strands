@@ -101,7 +101,9 @@ void main() {
   vec4 marks = vec4(b.b * mine, uPinned * c, 0.0, c);
   // Tint: less ink, the coverage (paper) unchanged.
   v *= uRunTint;
-  outColor = uPart < 0.5 ? vec4(v, v, v, c) : marks;
+  // The drum carries its marks too (cut in green, pinned in blue): a print of runs reads them there
+  // and binds one marks layer instead of one a drum (GPUs have 16 texture units).
+  outColor = uPart < 0.5 ? vec4(v, marks.r, marks.g, c) : marks;
   outMarks = marks;
 }`;
 
@@ -118,7 +120,7 @@ void main() {
   if (texture(tA, vUv).a < 0.5) discard;
   outColor = vec4(0.0, 0.0, uRow / 255.0, 0.0);
 }`;
-/** Rows the runs table holds (the owner mark is 8 bits, 0 for none). */
+/** Rows the runs table holds (the owner mark is 8 bits, 0 for none); three texels a row. */
 const ROWS = 255;
 
 /** FNV-1a of a string, for keying content. @param {string} s */
@@ -593,13 +595,47 @@ export function createBoard(art, options = {}) {
         }
         drum.touch();
       }
-      // Placements printed on their own sheet: their frames into the runs table, and every
-      // placement's owner row into the first drum's marks, in drawing order.
+      // Placements printed as their own runs (on their own sheet, or in their own inks): their
+      // frames into the runs table, their ink sets for the print, and every card's owner row into
+      // the first drum's marks, in drawing order.
       const pd = press.density();
       /** @type {number[]} */
       const rows = [];
+      /** @type {Map<string, {inks: (string | undefined)[], boxes: number[][]}>} */
+      const sets = new Map();
       const rowOf = plan.map(({ pl, lay }) => {
-        if (!pl.run?.ownSheet || rows.length >= ROWS * 8) return 0;
+        const inks = pl.run?.inks;
+        const ownInks =
+          Array.isArray(inks) && inks.some((n, i) => n && n !== (press.drums[i]?.inkName ?? null));
+        if ((!pl.run?.ownSheet && !ownInks) || rows.length >= ROWS * 12) return 0;
+        let set = 0;
+        if (ownInks) {
+          const key = JSON.stringify(
+            press.drums.map((/** @type {any} */ _d, /** @type {number} */ i) => inks[i] ?? null),
+          );
+          if (!sets.has(key))
+            sets.set(key, {
+              inks: press.drums.map((/** @type {any} */ _d, /** @type {number} */ i) => inks[i] ?? undefined),
+              boxes: [],
+            });
+          set = [...sets.keys()].indexOf(key) + 1;
+          // Where it is on the canvas: its visible tiles' bounds (css px).
+          const xs = lay.tiles.flatMap((/** @type {any} */ t) =>
+            t.cs.map((/** @type {number[]} */ c) => c[0] / dd),
+          );
+          const ys = lay.tiles.flatMap((/** @type {any} */ t) =>
+            t.cs.map((/** @type {number[]} */ c) => c[1] / dd),
+          );
+          if (xs.length)
+            sets
+              .get(key)
+              ?.boxes.push([
+                Math.min(...xs) - 1,
+                Math.min(...ys) - 1,
+                Math.max(...xs) + 1,
+                Math.max(...ys) + 1,
+              ]);
+        }
         const o = lay.toDrum(0, 0);
         const e = lay.toDrum(1, 0);
         const k = pd / dd;
@@ -609,11 +645,12 @@ export function createBoard(art, options = {}) {
         const perUnit = INCHES[/** @type {keyof typeof INCHES} */ (pl.artwork.units ?? "px")] / INCHES.px;
         // Colour only, alpha 1: p5 keeps framebuffer colour premultiplied by its alpha.
         rows.push(o[0] * k, o[1] * k, len / (pd * perUnit), 1, dx / len, dy / len, 0, 1);
-        return rows.length / 8;
+        rows.push(set, pl.run?.ownSheet ? 1 : 0, 0, 1);
+        return rows.length / 12;
       });
       if (rows.length && !table) {
         table = p.createFramebuffer({
-          width: ROWS * 2,
+          width: ROWS * 3,
           height: 1,
           density: 1,
           format: p.FLOAT,
@@ -623,8 +660,9 @@ export function createBoard(art, options = {}) {
         });
         press.runs = { table };
       }
+      if (press.runs && press.runs.table === table) press.runs.sets = [...sets.values()];
       if (table) {
-        const px = new Float32Array(ROWS * 2 * 4);
+        const px = new Float32Array(ROWS * 3 * 4);
         px.set(rows.slice(0, px.length));
         table.pixels = px;
         table.updatePixels();

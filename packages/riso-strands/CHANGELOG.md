@@ -1,5 +1,17 @@
 # Changelog
 
+## Side line: 0.3.0-runs.5 (unreleased)
+
+- A run in its own inks (#175, board only): `run: { inks: ["blue", "yellow"] }`, `inks[i]` on drum
+  i (the press's where it names none). The same separations print in that set's measured overprint
+  colours: the print draws one pass per ink set on screen, over its cards, each pixel printed in the
+  inks of the top card covering it. Changing a run's inks makes nothing new.
+- Fix: with runs (own sheets, own inks) the print bound one marks layer per drum plus the runs
+  table, over the 16 texture units Apple GPUs allow in Chrome on a five-drum press: the shader
+  failed to link and nothing printed. The board now also writes each drum's cut and pinned marks
+  into the drum's own green and blue, and the print reads them there, binding only the first drum's
+  marks (16 samplers at most: five drums, three lookup screens, every effect).
+
 ## 0.3.0-runs.4 (2026-12-08), side line (#173): not a beta
 
 - Fix: on the board, a placement covered every drum wherever it covered anything, so an overlay in

@@ -240,3 +240,108 @@ test("a shape covers only the drums it inks or knocks out: an overlay in one ink
       expect(Math.abs(r[k].got[i] - v)).toBeLessThan(3);
     });
 });
+
+test("a run in its own inks prints as a press with those inks; its neighbours keep the press's", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(360, 200);
+     const off = Object.fromEntries(["edges", "tooth", "paperTexture", "pinholes", "streaks", "drift", "mottle"].map((e) => [e, false]));
+     const make = (inks) => {
+       const press = riso.createPress(p, { inks, screens: "dot", lpi: 20, units: "px", seed: 3 });
+       press.effects = off;
+       press.boil.rate = 0;
+       press.boil.registration = 0;
+       for (const d of press.drums) d.offset = [0, 0];
+       return press;
+     };
+     const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 140, h: 140, items: [
+       { type: "rect", x: 0, y: 0, w: 140, h: 140, swatch: "paper", knockout: true },
+       { type: "ellipse", x: 10, y: 10, w: 120, h: 120, inks: { 0: 0.6 } },
+       { type: "rect", x: 30, y: 50, w: 80, h: 70, inks: { 1: 0.8 } } ] }], swatches: {} };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const W = p.width, H = p.height;
+     const shot = async (press, art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const at = (a, x, y) => { const k = ((H - 1 - y) * W + x) * 4; return [a[k], a[k + 1], a[k + 2]]; };
+     const cut = (a, x0) => { const o = []; for (let y = 40; y < 150; y++) for (let x = x0; x < x0 + 110; x++) o.push(...at(a, x, y)); return o; };
+     const diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
+     return (async () => {
+       // References: both cards on a black-pink press, and both on a blue-yellow one.
+       const refs = {};
+       for (const inks of [["black", "fluorescentPink"], ["blue", "yellow"]]) {
+         const press = make(inks);
+         const art = riso.artwork(press);
+         art.place(card, { x: 20, y: 20, pinned: true });
+         art.place(card, { x: 200, y: 20, pinned: true });
+         refs[inks[0]] = await shot(press, art);
+         art.remove(); press.remove();
+       }
+       const press = make(["black", "fluorescentPink"]);
+       const art = riso.artwork(press, { board: true });
+       art.place(card, { x: 20, y: 20, pinned: true });
+       const b = art.place(card, { x: 200, y: 20, pinned: true, run: { inks: ["blue", "yellow"] } });
+       const got = await shot(press, art);
+       const made = art.board.stats.made;
+       b.move({ run: { inks: ["blue", "fluorescentPink"] } });
+       await shot(press, art);
+       const out = {
+         left: diff(cut(got, 30), cut(refs.black, 30)),
+         right: diff(cut(got, 210), cut(refs.blue, 210)),
+         rightAsPress: diff(cut(got, 210), cut(refs.black, 210)),
+         newTiles: art.board.stats.made - made,
+         sets: press.runs.sets.length,
+       };
+       art.remove();
+       return out;
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  expect(r.left).toBeLessThan(1);
+  expect(r.right).toBeLessThan(1);
+  expect(r.rightAsPress).toBeGreaterThan(10);
+  expect(r.newTiles).toBe(0);
+  expect(r.sets).toBe(1);
+});
+
+test("runs on a five-drum press with every effect, lookup screens, cut type and pinned cards fit the GPU's texture units", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("console", (m) => {
+    if (/texture image units|linking shader|Error/i.test(m.text())) errors.push(m.text().slice(0, 200));
+  });
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(300, 200);
+     const gl = p.drawingContext;
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue", "yellow", "green"],
+       screens: ["elliptical", "bayer", "grain", "dot", "line"], units: "px",
+       effects: { edges: true, tooth: true, paperTexture: true, pinholes: true, streaks: true, drift: true, mottle: true } });
+     const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 120, h: 120, items: [
+       { type: "rect", x: 0, y: 0, w: 120, h: 120, swatch: "paper", knockout: true },
+       { type: "rect", x: 10, y: 10, w: 100, h: 100, inks: { 0: 0.5, 2: 0.4, 4: 0.6 } },
+       { type: "text", x: 10, y: 40, w: 100, h: 30, text: "Cut", size: 24, inks: { 1: 1 } } ] }], swatches: {} };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     return (async () => {
+       const art = riso.artwork(press, { board: true });
+       art.place(card, { x: 20, y: 20, pinned: true, run: { ownSheet: true } });
+       art.place(card, { x: 160, y: 40, rotate: 8, pinned: true, run: { ownSheet: true, inks: ["blue", "yellow"] } });
+       for (let i = 0; i < 300 && (i < 3 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); press.print(); await tick(); }
+       const a = new Uint8Array(4);
+       gl.readPixels(80, 120, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, a);
+       // The print's samplers in use, as linked (unused ones are dropped by the compiler).
+       const prog = press.printer.shader._glProgram;
+       let samplers = 0;
+       for (let k = 0; k < gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); k++) if (gl.getActiveUniform(prog, k).type === gl.SAMPLER_2D) samplers++;
+       return { units: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), samplers, key: press.printerKey, px: Array.from(a) };
+     })();`,
+  );
+  console.log(JSON.stringify({ ...r, errors }));
+  expect(r.key).toContain("|true");
+  expect(errors).toEqual([]);
+  // Apple GPUs in Chrome allow 16, whatever this browser allows.
+  expect(r.samplers).toBeLessThanOrEqual(16);
+  // Printed: not the canvas's clear black.
+  expect(r.px[0] + r.px[1] + r.px[2]).toBeGreaterThan(30);
+});

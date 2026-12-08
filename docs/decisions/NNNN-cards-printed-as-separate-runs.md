@@ -69,12 +69,17 @@ what the measurements below are for.
    angle per slot), `run.registration` (each slot's shift and turn, as a drum's offset and rotation)
    and `run.tint`, 0–1, every ink amount multiplied (a fade: on a riso, less ink, never opacity;
    owner, 2026-12-08: fades as data, so apps stop rebuilding artwork per step). Unnamed fields take
-   the press's. All are data: changing them makes no new separation. Inks: the print reads each ink set's
-   overprint colours (the measured model, per set, made on the CPU when a set first appears) from a
-   uniform array of the sets on screen (up to 8), indexed by the pixel's row. Screens: one print
-   variant per screen set in use (kinds compiled in, as today), each drawn over its own placements'
-   area, a pixel shaded only by the variant of the placement that owns it; variants compile once per
-   device (the driver keeps them), ahead of need, with a stand-in until ready.
+   the press's. All are data: changing them makes no new separation. Inks (owner, 2026-12-08, revised: p5.strands
+   has no uniform arrays, and colours from a texture cost +80% on a phone): **a print pass per ink
+   set on screen**, the same shader with that set's overprint colours (the measured model, per set,
+   made on the CPU when a set first appears), clipped to its placements' boxes and keeping only the
+   pixels whose owner (the top card covering at least half the pixel, marked by the board) prints in
+   that set. The shader doesn't grow; the cost grows with the sets on screen, not the cards (a pass's
+   overhead, and pixels shaded twice where boxes overlap or under the press's own pass: to measure on
+   a phone, and to cut with a depth test if it matters). Screens: the same rule, one pass per
+   (inks, screens) set in use (screen kinds compiled in, as today; variants compile once per
+   device, the driver keeps them, ahead of need, with a stand-in until ready). Registration: per pass
+   as uniforms when grouped by it, or per pixel from the owner's row.
 3. **Separations are kept within a budget.** Only tiles on screen are made; tiles under a later
    placement's paper are skipped (cards are opaque); a cache keyed by content (not by object) keeps
    them, least recently used out, to a byte budget (`display` option; default to be set by measuring

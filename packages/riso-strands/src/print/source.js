@@ -58,8 +58,8 @@ export const EFFECTS = /** @type {const} */ ([
  *   pinned mark and anchor those pixels' screen and texture to the canvas.
  * @property {boolean} [cut] Some drawing is cut by the stencil (ADR-0016): read the drums' cut
  *   mark, and there screen the tint and take the edge from the drawing's own coverage.
- * @property {boolean} [runs] Some placements are printed on their own sheet (the artwork's board,
- *   side line #173): read each pixel's owner from the first drum's marks (blue, a row of
+ * @property {boolean} [runs] Some placements are printed as their own runs (the artwork's board,
+ *   side line #173; the drums then carry their cut and pinned marks in green and blue): read each pixel's owner from the first drum's marks (blue, a row of
  *   `state.runs.table`), and there put the screens on that placement's sheet: they move, turn and
  *   scale with it.
  */
@@ -171,8 +171,7 @@ function drumSource(i, screen, fx, baked, pinned = false, cut = false, runs = fa
   const mr${i} = p.uniformVector4(() => ${d}.misregister);
   const vis${i} = p.uniformFloat(() => ${d}.visible);
   const inv${i} = p.uniformFloat(() => ${d}.invert);
-  const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
-`;
+${runs ? "" : `  const drum${i} = p.uniformTexture(() => ${d}.framebuffer);\n`}`;
   if (screen !== "solid") s += anchored(pinned, `scr${i}`, "Float", `${d}.screenShown`, `${d}.screenPin`);
   if (screen !== "grain" && screen !== "solid") {
     if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);\n`;
@@ -195,7 +194,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   if (cut)
     // Cut by the stencil: the marks' red is the cut drawing's coverage, so the drum's value over it
     // is the tint, screened below; the edge is then the coverage itself (mixed in after the screen).
-    s += `  const cutw${i} = p.getTexture(mk${i}, uv${i}).r * in${i};
+    s += `  const cutw${i} = p.getTexture(${runs ? `drum${i}, uv${i}).g` : `mk${i}, uv${i}).r`} * in${i};
   const isCut${i} = p.step(0.02, cutw${i});
   v${i} = p.mix(v${i}, p.clamp(v${i} / p.max(cutw${i}, 0.02), 0.0, 1.0), isCut${i});
 `;
@@ -226,14 +225,14 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   // no phase; coarsened or faded by its own size. Grain stays on the sheet.
   const own = runs && screen !== "solid" && screen !== "grain";
   if (own) {
-    s += `  const cb${i} = p.uniformFloat(() => ${d}.cell);
-  const sq${i} = sp${i} - [rA.x, rA.y];
-  const spr${i} = p.mix(sp${i}, [rB.x * sq${i}.x + rB.y * sq${i}.y, rB.x * sq${i}.y - rB.y * sq${i}.x], own);
-  let co${i} = p.max(cb${i} * rA.z, 0.01);
-  co${i} = co${i} * p.mix(1.0, p.exp2(p.max(p.ceil(p.log2(runMin / co${i})), 0.0)), runCoarsen);
-  const cellr${i} = p.mix(cell${i}, co${i}, own);
+    s += `  const owncell${i} = p.uniformFloat(() => ${d}.cell);
+  const ownq${i} = sp${i} - [rA.x, rA.y];
+  const spr${i} = p.mix(sp${i}, [rB.x * ownq${i}.x + rB.y * ownq${i}.y, rB.x * ownq${i}.y - rB.y * ownq${i}.x], own);
+  let ownco${i} = p.max(owncell${i} * rA.z, 0.01);
+  ownco${i} = ownco${i} * p.mix(1.0, p.exp2(p.max(p.ceil(p.log2(runMin / ownco${i})), 0.0)), runCoarsen);
+  const cellr${i} = p.mix(cell${i}, ownco${i}, own);
   const phr${i} = ph${i} * (1.0 - own);
-  const scrr${i} = p.mix(scr${i}, p.mix(1.0, p.smoothstep(runMin * 0.55, runMin * 1.1, co${i}), runFade), own);
+  const scrr${i} = p.mix(scr${i}, p.mix(1.0, p.smoothstep(runMin * 0.55, runMin * 1.1, ownco${i}), runFade), own);
 `;
   }
   const screenStart = s.length;
@@ -440,28 +439,41 @@ export function printSource(config) {
   const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
   // Each drum's marks layer, one sampler for both of its marks: a GPU has 16 texture units, and
-  // five drums with their marks and the print's own textures come close.
-  if (pinned || config.cut || config.runs)
+  // five drums with their marks and the print's own textures come close. The artwork's board
+  // (runs) also writes each drum's cut and pinned marks into the drum's own green and blue, so the
+  // print reads them there and binds only the first drum's marks (its blue holds the owner).
+  if (config.runs) {
+    for (let i = 0; i < drums; i++)
+      s += `  const drum${i} = p.uniformTexture(() => state.drums[${i}].framebuffer);\n`;
+    s += "  const mk0 = p.uniformTexture(() => state.drums[0].marks);\n";
+  } else if (pinned || config.cut)
     for (let i = 0; i < drums; i++)
       s += `  const mk${i} = p.uniformTexture(() => state.drums[${i}].marks);\n`;
   if (pinned) {
     // Pinned where any drum's last drawing at this pixel was pinned: its marks layer's green.
     s += "  let pin = 0.0;\n";
-    for (let i = 0; i < drums; i++) s += `  pin = p.max(pin, p.getTexture(mk${i}, px / size).g);\n`;
+    for (let i = 0; i < drums; i++)
+      s += `  pin = p.max(pin, p.getTexture(${config.runs ? `drum${i}, px / size).b` : `mk${i}, px / size).g`});\n`;
     s += "  pin = p.step(0.5, pin);\n";
   }
   if (config.runs) {
-    // The owner: a row of the runs table (two texels: origin x, y and size; turn cos, sin), 0 for none.
+    // The owner: a row of the runs table (three texels: origin x, y and size; the turn's cos, sin;
+    // its ink set and whether it's on its own sheet), 0 for none. This pass prints only the pixels
+    // whose owner's ink set is this pass's (0: the press's inks).
     s += `  const runs = p.uniformTexture(() => state.runs.table);
+  const runSet = p.uniformFloat(() => state.runSet ?? 0);
   const runW = p.uniformFloat(() => state.runs.table.width);
   const runMin = p.uniformFloat(() => state.runs.min);
   const runFade = p.uniformFloat(() => state.runs.fade);
   const runCoarsen = p.uniformFloat(() => state.runs.coarsen);
   const row = p.floor(p.getTexture(mk0, px / size).b * 255.0 + 0.5);
-  const own = p.step(0.5, row);
-  const rowAt = p.max(row, 1.0) * 2.0 - 2.0;
+  const owned = p.step(0.5, row);
+  const rowAt = p.max(row, 1.0) * 3.0 - 3.0;
   const rA = p.getTexture(runs, [(rowAt + 0.5) / runW, 0.5]);
   const rB = p.getTexture(runs, [(rowAt + 1.5) / runW, 0.5]);
+  const rC = p.getTexture(runs, [(rowAt + 2.5) / runW, 0.5]);
+  const own = owned * rC.y;
+  const mine = 1.0 - p.step(0.5, p.abs(rC.x * owned - runSet));
 `;
   }
   // Where the print is anchored: the sheet through the view, or (pinned) the canvas.
@@ -512,7 +524,7 @@ export function printSource(config) {
   }
   s += `  const lo = lin * 12.92;
   const hi = p.pow(p.max(lin, [0.0, 0.0, 0.0]), [${lit(1 / 2.4)}, ${lit(1 / 2.4)}, ${lit(1 / 2.4)}]) * 1.055 - 0.055;
-  p.filterColor.set([p.mix(lo, hi, p.step([0.0031308, 0.0031308, 0.0031308], lin)), 1.0]);
+  p.filterColor.set([p.mix(lo, hi, p.step([0.0031308, 0.0031308, 0.0031308], lin)), ${config.runs ? "mine" : "1.0"}]);
   p.filterColor.end();
 }`;
   return s;

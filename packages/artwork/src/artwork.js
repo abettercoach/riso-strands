@@ -25,6 +25,10 @@ import { createTypesetter } from "./text.js";
  * @typedef {object} Run
  * @property {number} [tint] 0–1: every ink amount multiplied, as printing it with less ink (a
  *   fade; never opacity: the paper stays). Default 1. On the board, changing it makes nothing new.
+ * @property {string[]} [inks] Printed in its own inks: `inks[i]` on drum i, by name (the press's
+ *   where it names none). The same separations, printed in these inks: changing them makes nothing
+ *   new. Where it meets other placements, a pixel is printed in the inks of the top one covering
+ *   at least half of it. With the board only, for now.
  * @property {boolean} [ownSheet] Printed on its own sheet: the screens sit on it, so its dots move,
  *   turn and scale with it (dragged, turned or zoomed), as a card printed on its own would. With
  *   the board only, for now. Default false: the press's screens.
@@ -85,7 +89,7 @@ export class Placed {
     }
     if (options.run)
       for (const [k, v] of Object.entries(options.run))
-        if (/** @type {any} */ (this.run)[k] !== v) {
+        if (JSON.stringify(/** @type {any} */ (this.run)[k]) !== JSON.stringify(v)) {
           /** @type {any} */ (this.run)[k] = v;
           moved = true;
         }
