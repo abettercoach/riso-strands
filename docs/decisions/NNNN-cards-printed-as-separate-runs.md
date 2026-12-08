@@ -136,8 +136,12 @@ what the measurements below are for.
   phone (a bench page, results saved for reading back).
 - **Overprint across cards:** the top card covers (cards are paper); real overprints between
   placements with different ink sets are left out.
-- **Names** of the settings in decision 6 and of `registration` (rule 11), checked against what
-  printers call them, in the build's PR.
+- **Names** (owner, 2026-12-08): `run` with `inks`, `screens` (`kind`, `lpi`, `angle`),
+  `registration` (`offset`, `rotation`) and `paper`, as the press's own; `tint`; `ownSheet` (a card
+  printed separately is printed on its own sheet, its screen burned into that sheet's master);
+  `display.texture: "sheet" | "canvas"` ("canvas" as pinned drawing says, ADR-0009; not "screen",
+  which means the halftone); `board` for the option that turns the board on; `art.addFonts([...])`
+  for faces added to a running artwork (#180).
 
 ## Consequences
 - Moving, zooming within a level, dragging, fading and restyling cards cost the print pass and a
