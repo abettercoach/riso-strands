@@ -155,3 +155,12 @@ today's real print), and neither change costs it alone: what costs is losing the
 specialisation (today's shader is unrolled with each slot's screen known). Options if it matters on
 phones: variants compiled for the screen sets in use; colours from the table only where rows
 differ.
+
+**On a phone** (`phonebench.html`, published as a private page, results saved for reading back;
+iPhone, iOS 18.7, in the Claude app, 1179 × 2556): today's shape 6.08 ms; per-card inks from a
+uniform array of the ink sets on screen 6.83 (+12%); per-card screens chosen per pixel, written out
+per slot, 6.67 (+10%); both in one shader 10.5 (+73%; on the Mac +10%); colours from a texture table
+11.0; the first try (a loop over slots, colours from a texture) 15.9; the board's composite, 25
+cards, 1.53. The first compile took 494 ms, the next run 11 (the driver's cache). The first split in
+this README ("neither change costs it alone") was wrong: both variants kept the loop over slots,
+which the compiler couldn't write out; written out, each change alone is cheap.

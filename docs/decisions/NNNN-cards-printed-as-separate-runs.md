@@ -65,9 +65,12 @@ what the measurements below are for.
      reading per pixel the row's inks, screens and amounts.
 2. **Print settings per placement, as data.** A placement may name its own inks (an ink set, up to
    the press's slot count), screens (kind, ruling, angle per slot), registration and an amount
-   multiplier (a fade); unnamed ones take the press's. Colours come from a table of each ink set's
-   overprint colours (the measured model, per set, made on the CPU when a set first appears); all
-   screen kinds are compiled into the print and chosen per pixel.
+   multiplier (a fade); unnamed ones take the press's. Inks: the print reads each ink set's
+   overprint colours (the measured model, per set, made on the CPU when a set first appears) from a
+   uniform array of the sets on screen (up to 8), indexed by the pixel's row. Screens: one print
+   variant per screen set in use (kinds compiled in, as today), each drawn over its own placements'
+   area, a pixel shaded only by the variant of the placement that owns it; variants compile once per
+   device (the driver keeps them), ahead of need, with a stand-in until ready.
 3. **Separations are kept within a budget.** Only tiles on screen are made; tiles under a later
    placement's paper are skipped (cards are opaque); a cache keyed by content (not by object) keeps
    them, least recently used out, to a byte budget (`display` option; default to be set by measuring
@@ -81,9 +84,22 @@ what the measurements below are for.
    package's path; `drum.draw`, swatches and `drum.framebuffer` work as now.
 
 ## Open, to settle before acceptance
-- **The real print pass** per card: measured on stand-ins at about twice today's print pass
-  (+0.5 to +1.3 ms a frame on the M5 Pro, from losing compile-time screen specialisation, not from
-  the colour table); to confirm in the real shader, on phones, and with six slots (texture units).
+- **The real print pass** per card, measured on stand-ins (today's print's work, every effect)
+  at full screen on an iPhone (1179 × 2556) and the M5 Pro, ms a frame:
+
+  | | iPhone | Mac |
+  |---|---|---|
+  | today's shape | 6.08 | 1.55 |
+  | per-card inks (uniform sets) | 6.83 (+12%) | 1.58 |
+  | per-card screens chosen per pixel | 6.67 (+10%) | 1.70 |
+  | both in one shader | 10.5 (+73%) | 1.70 |
+  | inks from a texture table | 11.0 | 2.40 |
+  | board composite, 25 cards | 1.53 | 0.68 |
+
+  Each alone is cheap; together, on the phone, the shader likely needs more registers than run
+  well (not verified). Hence decision 2: inks in the one shader, screens as variants. To confirm in
+  the real shader with variants, and with six slots (texture units). First compile on the phone
+  took 494 ms, then 11 ms (the driver's cache).
 - **Screen overlays**, settled by the trace: 4–5 a frame, their shapes' boxes 1.4 screens (median;
   2.4 at the 90th), new content in 36% of frames (654 in 44 s: labels rebuilt, screen parts rebuilt
   per zoom, fades). Tiled, a change costs O(D·1.4·P), about 1/12 of today's frame; drawn every frame
