@@ -118,3 +118,40 @@ skipping what later cards cover, nearest levels, a content-keyed cache with a bu
 app's side, fades as data rather than rebuilt artwork (otherwise the 90th percentile doubles). Not
 measured yet: the real print pass with measured colour per ink set (a 32-row table of 2^N primaries),
 non-card overlays drawn as today instead of tiled, edges between cards at 1×, and phones (memory).
+
+## Third part: the print pass, and frame times measured on the GPU
+
+**A correction first.** Every frame time above was taken around `gl.finish()`, which in Chromium
+returns without waiting for the GPU: they measured the CPU's side only (commands issued, not drawn).
+Measured again with a one-pixel read-back after each frame (which does wait), same session and page:
+
+| | median | 90th | 99th | over 33 ms |
+|---|---|---|---|---|
+| today's press | 19.9 | 37.7 | 63.6 | 15.6% |
+| board, fades as data, 384 MB (cold / warm) | 5.3 / 4.6 | 18.2 / 17.5 | 41.7 / 37.6 | 3.9% / 3.4% |
+| board, app as it is, 384 MB (cold / warm) | 5.3 / 4.9 | 28.2 / 28.9 | 43.5 / 45 | 7.8% / 6.7% |
+
+The board still takes slow frames from 15.6% to 3–4% (with fades as data; 7–8% without), and the
+median from 20 to 5 ms; the board's print here is still the stand-in. The in-page replays of #169
+(`timing.mjs`) used `gl.finish()` too: their CPU/GPU split is unreliable; the owner's in-app
+recordings (frame intervals) are not affected.
+
+**The print pass per card** (`printbench.js`, `printmeasure.mjs`): two stand-in prints with the
+work of today's print with every effect on (wobble, raggedness, streaks, drift, mottle's eight
+reads, the sheet's tooth and texture, Yule–Nielsen Neugebauer over 2^5 colours), at 3008 × 1618 on
+the M5 Pro, one draw per measurement (an Apple GPU skips repeated opaque full-screen draws), each
+then waited for; a bare wait costs 0.28 ms:
+
+| print | ms a frame |
+|---|---|
+| today's real print (five drums, every effect) | 0.82 |
+| stand-in, today's shape: kinds compiled in, colours as uniforms | 1.57 |
+| stand-in, per card: kinds chosen per pixel, colours from a table (32 reads) | 2.85 |
+| per card, colours from the table only | 2.91 |
+| per card, kinds chosen only | 2.60 |
+
+Per card costs about twice the print pass (here +1.3 ms over the stand-in; about +0.5 to +1.3 ms over
+today's real print), and neither change costs it alone: what costs is losing the compile-time
+specialisation (today's shader is unrolled with each slot's screen known). Options if it matters on
+phones: variants compiled for the screen sets in use; colours from the table only where rows
+differ.

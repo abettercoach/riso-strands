@@ -49,6 +49,8 @@ for (const mode of (opt.modes ?? "today,board").split(",")) {
         });
       });
       const gl = p.drawingContext;
+      // gl.finish() doesn't wait for the GPU in Chromium: reading back a pixel of the canvas does.
+      const px1 = new Uint8Array(4); const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1);
       if (opt_log) globalThis.__log = true;
       const tick = () => new Promise((r) => setTimeout(r, 0));
       // Ink sets and screens: row 0 is the press's own inks with dot screens; each card gets a row of
@@ -90,13 +92,13 @@ for (const mode of (opt.modes ?? "today,board").split(",")) {
         for (let i = 0; i < frames.length; i++) {
           const fr = frames[i];
           const made0 = board ? board.stats.made ?? board.stats.draws : 0, ms0 = board ? board.stats.makeMs : 0;
-          gl.finish();
+          sync();
           const t = performance.now();
           job = mode === "today"
-            ? () => { place(fr); art.lastKey = ""; art.draw(); gl.finish(); const tp = performance.now(); press.print(); gl.finish(); printMs.push(performance.now() - tp); }
+            ? () => { place(fr); art.lastKey = ""; art.draw(); sync(); const tp = performance.now(); press.print(); sync(); printMs.push(performance.now() - tp); }
             : () => board.frame(fr, artworks);
           await p.redraw();
-          gl.finish();
+          sync();
           const ms = performance.now() - t;
           rows2.push([ms, board ? (board.stats.made ?? board.stats.draws) - made0 : 0, board ? board.stats.makeMs - ms0 : 0]);
           if (label === "warm" && i === shotAt) shot = p.canvas.toDataURL("image/png");

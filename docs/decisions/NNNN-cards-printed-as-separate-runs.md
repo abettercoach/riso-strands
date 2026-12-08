@@ -26,8 +26,9 @@ Spike 17 split the engine into three layers and replayed the app's session (44 s
   reading each placement's inks and screens from a table.
 - Each card printed in its own inks, screens and misregistration; the frame matched today's card
   for card.
-- Frames over 33 ms: **2.2% when cards first appear, 0.6% after** (today 8.4% on the same page);
-  90th percentile 10–14 ms, 99th 31–35 ms.
+- Frames over 33 ms, timed on the GPU: **3.9% when cards first appear, 3.4% after**, against
+  **15.6%** for today's press on the same page; median 5 ms against 20 (board with fades as data and
+  a stand-in print; 7–8% with fades rebuilt as artwork).
 - Memory, the hard part: naive caching took 9.6 GB (670 MB in one frame). Bounded by tiles made
   only where on screen, skipping what later cards cover, the nearest zoom level, a content-keyed
   cache and a byte budget: 159 MB a frame at most, within a 192–384 MB budget.
@@ -65,8 +66,9 @@ Spike 17 split the engine into three layers and replayed the app's session (44 s
    package's path; `drum.draw`, swatches and `drum.framebuffer` work as now.
 
 ## Open, to settle before acceptance
-- **The real print pass** with per-set overprint colours and all screens compiled in: its cost
-  (the spike's stand-in print was a simple multiply), and texture units with six slots.
+- **The real print pass** per card: measured on stand-ins at about twice today's print pass
+  (+0.5 to +1.3 ms a frame on the M5 Pro, from losing compile-time screen specialisation, not from
+  the colour table); to confirm in the real shader, on phones, and with six slots (texture units).
 - **Screen overlays** (the app's full-screen pinned frames, mostly empty): tiled like cards, or
   drawn each frame as today into the board.
 - **Edges where cards meet** at 1× and 2× (coverage is cut at 0.5; no antialiasing between cards).
