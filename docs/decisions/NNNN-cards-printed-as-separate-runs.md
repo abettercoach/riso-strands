@@ -84,9 +84,17 @@ what the measurements below are for.
 - **The real print pass** per card: measured on stand-ins at about twice today's print pass
   (+0.5 to +1.3 ms a frame on the M5 Pro, from losing compile-time screen specialisation, not from
   the colour table); to confirm in the real shader, on phones, and with six slots (texture units).
-- **Screen overlays** (the app's full-screen pinned frames, mostly empty): tiled like cards, or
-  drawn each frame as today into the board.
-- **Edges where cards meet** at 1× and 2× (coverage is cut at 0.5; no antialiasing between cards).
+- **Screen overlays**, settled by the trace: 4–5 a frame, their shapes' boxes 1.4 screens (median;
+  2.4 at the 90th), new content in 36% of frames (654 in 44 s: labels rebuilt, screen parts rebuilt
+  per zoom, fades). Tiled, a change costs O(D·1.4·P), about 1/12 of today's frame; drawn every frame
+  it costs that always. They're tiled like cards; their churn is the app's to remove (labels moved,
+  screen parts built once, fades as amounts), which the app has offered.
+- **Edges where cards meet**, settled on paper: ink blends by coverage (slot = c·card + (1−c)·under,
+  exact for coverage), with premultiplied blending, coverage in both tile textures (slots 0–2 +
+  coverage; slots 3–4, cut, coverage: still 8 bytes a pixel); the row (ink set) can't blend, so it
+  is the top card's where c ≥ 0.5, in a separate cut pass. A pixel straddling two cards reads both
+  inks through one ink set: a sub-pixel colour error. Misregistered ink is clipped at the card's
+  edge by its coverage, as ink can't leave the paper. To check by eye at 1× and 2× in the build.
 - **Phones:** memory budget and tile size.
 - **Overprint across cards:** the top card covers (cards are paper); real overprints between
   placements with different ink sets are left out.
