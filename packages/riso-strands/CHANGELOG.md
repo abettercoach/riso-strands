@@ -1,6 +1,6 @@
 # Changelog
 
-## Side line: 0.3.0-runs.2 (unreleased)
+## 0.3.0-runs.2 (2026-12-08), side line (#173): not a beta
 
 - A placement can be printed as its own run (#175, first part): `art.place(artwork, { run: { tint } })`
   and `placed.move({ run: { tint } })`. `tint`, 0–1, multiplies every ink amount, as printing with
