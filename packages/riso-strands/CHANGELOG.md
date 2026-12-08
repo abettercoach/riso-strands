@@ -1,6 +1,6 @@
 # Changelog
 
-## Side line: 0.3.0-runs.6 (unreleased)
+## 0.3.0-runs.6 (2026-12-08), side line (#173): not a beta
 
 - A run's own registration (#175, board only): `run: { registration: [{ offset: [x, y], rotation }] }`,
   per drum, as a drum's misregistration (offset in the press's units, rotation in degrees, about the
