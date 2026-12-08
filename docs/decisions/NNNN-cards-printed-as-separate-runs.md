@@ -1,0 +1,89 @@
+# ADR-NNNN: Artwork printed as separate runs on one board
+
+- **Status:** Proposed
+- **Deciders:** Owner
+- **Replaces:** the draft "Artwork reuses what's printed while the view moves" (never accepted)
+- **Builds on:** ADR-0003 (how a frame works), ADR-0011 (artwork), ADR-0013 (display), ADR-0016–0019
+  (type and stamps); ADR-0015's lessons (masters set aside)
+- **Evidence:** `spikes/17-card-prints/` (both parts); #169 (an app's recorded sessions, area and
+  ablations); the app's own measurements of its placements (2026-12-07)
+
+## Context
+Today one press prints everything: every frame that moves, the artwork draws every shape of every
+placement into every drum, then prints. On an app's deck that is ~410 Mpx shaded per moving frame;
+#170 (ink and marks in one pass) took frames over 33 ms from 7.7% to 2.8%, but the cost still grows
+with everything on screen, every frame. And one press means one set of inks and screens for the whole
+canvas, while an app with cards wants each card to be its own print: its own inks, screens and
+registration, as a card printed on its own run would be.
+
+The app places everything pinned, in screen pixels, moving cards itself (so reuse built on
+`press.view` would do nothing for it), fades by rebuilding artwork per step, and will spread a whole
+deck at once.
+
+Spike 17 split the engine into three layers and replayed the app's session (44 s) on them:
+- **Separations per artwork, cached** (the library's own artwork drawing, one artwork at a time,
+  at its size on screen, unturned), **a board** compositing them as quads, **one print pass**
+  reading each placement's inks and screens from a table.
+- Each card printed in its own inks, screens and misregistration; the frame matched today's card
+  for card.
+- Frames over 33 ms: **2.2% when cards first appear, 0.6% after** (today 8.4% on the same page);
+  90th percentile 10–14 ms, 99th 31–35 ms.
+- Memory, the hard part: naive caching took 9.6 GB (670 MB in one frame). Bounded by tiles made
+  only where on screen, skipping what later cards cover, the nearest zoom level, a content-keyed
+  cache and a byte budget: 159 MB a frame at most, within a 192–384 MB budget.
+- Fades are ~90% of the cards' churn (325 different card artworks, 37 once ink amounts are set
+  aside); as data instead of rebuilt artwork they halve the 90th percentile.
+- First appearances are what's left of the slow frames: a card's separation costs ~2.6 ms.
+
+## Decision (proposed)
+1. **Three layers.**
+   - *Separations:* each placed artwork is drawn (by today's artwork renderer, into the drums as
+     scratch) into tiles of 512 × 512 device px at a level near its size on screen (nearest
+     half-octave), and kept. Two textures a tile: up to four slots in one, a fifth slot, the cut
+     mark and coverage in the other (six-ink sets need a third). Type, glyph stamps, patterns,
+     gradients, knockouts and traps are unchanged: they happen inside a separation.
+   - *The board:* every frame, each placement's visible tiles as quads, turned and scaled, each slot
+     shifted by that placement's registration, covering what's under them by their coverage; plus
+     a row number naming the placement's print settings.
+   - *The print:* one full-screen pass, as today's (screens, paper, texture, effects, pinned look),
+     reading per pixel the row's inks, screens and amounts.
+2. **Print settings per placement, as data.** A placement may name its own inks (an ink set, up to
+   the press's slot count), screens (kind, ruling, angle per slot), registration and an amount
+   multiplier (a fade); unnamed ones take the press's. Colours come from a table of each ink set's
+   overprint colours (the measured model, per set, made on the CPU when a set first appears); all
+   screen kinds are compiled into the print and chosen per pixel.
+3. **Separations are kept within a budget.** Only tiles on screen are made; tiles under a later
+   placement's paper are skipped (cards are opaque); a cache keyed by content (not by object) keeps
+   them, least recently used out, to a byte budget (`display` option; default to be set by measuring
+   phones). Changing a placement's position, scale within a level, turn, inks, screens,
+   registration or amount makes nothing new.
+4. **Separations are made ahead and within a frame budget.** Placing artwork queues its separations
+   at the size it's placed, made in idle frames a few milliseconds at a time; past a frame's
+   budget, the nearest level already made stands in, scaled, and is refined in later frames. An app
+   can hint at a size to come (a deck about to spread); `art.ready()` also waits for separations.
+5. **Sketches drawing straight into drums keep today's single press.** The board is the artwork
+   package's path; `drum.draw`, swatches and `drum.framebuffer` work as now.
+
+## Open, to settle before acceptance
+- **The real print pass** with per-set overprint colours and all screens compiled in: its cost
+  (the spike's stand-in print was a simple multiply), and texture units with six slots.
+- **Screen overlays** (the app's full-screen pinned frames, mostly empty): tiled like cards, or
+  drawn each frame as today into the board.
+- **Edges where cards meet** at 1× and 2× (coverage is cut at 0.5; no antialiasing between cards).
+- **Phones:** memory budget and tile size.
+- **Overprint across cards:** the top card covers (cards are paper); real overprints between
+  placements with different ink sets are left out.
+- **The look:** paper texture anchored to the board (as now) or to each card's own sheet; screens
+  anchored to the screen (the pinned look) or to the card. Owner's call.
+- **Names** (rule 11) for the per-placement settings (a placement printed "as its own run"?).
+
+## Consequences
+- Moving, zooming within a level, dragging, fading and restyling cards cost the print pass and a
+  few quads, whatever the cards hold. The cost moves to making separations (first appearance,
+  edits, zoom levels), which is budgeted and prepared ahead.
+- Per-card inks and screens become possible: colour and screens are data, not shader builds.
+- Memory becomes a managed resource with a budget, a new failure mode on small devices.
+- A large change to the artwork package's renderer and the print shader; the artwork format and the
+  sketch API stay.
+- From the app: fades as an amount on the placement, not rebuilt artwork; equal artworks may stay
+  new objects (the cache keys by content).
