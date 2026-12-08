@@ -578,3 +578,45 @@ test("a run on its own paper prints as a press on that paper; its neighbour keep
   expect(r.board).toBeLessThan(1);
   expect(r.newTiles).toBe(0);
 });
+
+test("at rest, turned, scaled and zoomed cards print as drawn exactly, not resampled", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(420, 320);
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue"], screens: "solid", effects: false, units: "px" });
+     for (const d of press.drums) d.offset = [0, 0];
+     press.view.zoom = 1.3; press.view.x = 20; press.view.y = 10;
+     const small = (tilt) => ({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 150, h: 110, corner: 6, items: [
+       { type: "rect", x: 0, y: 0, w: 150, h: 110, swatch: "paper", knockout: true },
+       { type: "text", x: 8, y: 8, w: 134, h: 94, text: "Small type on a turned card: belonging, beauty, function, power, ambition (" + tilt + ")", size: 9, inks: { 0: 1 } },
+       { type: "ellipse", x: 90, y: 60, w: 50, h: 40, inks: { 1: 0.6, 2: 0.5 } } ] }] });
+     const placeAll = (art) => {
+       art.place(small(7), { x: 20, y: 20, rotate: 7, pinned: true });
+       art.place(small(-12), { x: 200, y: 30.4, rotate: -12, scale: 1.15, pinned: true });
+       art.place(small(3), { x: 130, y: 150, rotate: 3 });
+     };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const read = () => press.drums.map((d) => { d.framebuffer.loadPixels(); return Array.from(d.framebuffer.pixels); });
+     const printed = () => { press.print(); const gl = p.drawingContext; const W = p.width * p.pixelDensity(), H = p.height * p.pixelDensity(); const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const run = async (art) => { placeAll(art); for (let i = 0; i < 300 && (i < 4 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } return printed(); };
+     return (async () => {
+       const classic = riso.artwork(press);
+       const want = await run(classic);
+       classic.remove();
+       const cmp = (got) => { let sum = 0, far = 0, n = 0; for (let i = 0; i < want.length; i += 4) for (let c = 0; c < 3; c++) { const d = Math.abs(want[i + c] - got[i + c]); sum += d; if (d > 32) far++; n++; } return { mean: +(sum / n).toFixed(3), far: +(100 * far / n).toFixed(3) }; };
+       const out = {};
+       for (const [name, o] of [["resampled", { exact: false }], ["exact", {}]]) {
+         const boarded = riso.artwork(press, { board: o });
+         out[name] = { ...cmp(await run(boarded)), exact: boarded.board.stats.exact };
+         boarded.remove();
+       }
+       return out;
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  expect(r.exact.exact).toBeGreaterThan(0);
+  // Drawn exactly at rest: well below resampled. (What's left is small type set as line stamps,
+  // which the board draws a little differently even unturned on whole pixels: #177.)
+  expect(r.exact.mean).toBeLessThan(r.resampled.mean * 0.75);
+  expect(r.exact.far).toBeLessThan(r.resampled.far);
+});
