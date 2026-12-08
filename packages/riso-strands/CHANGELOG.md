@@ -1,6 +1,6 @@
 # Changelog
 
-## Side line: 0.3.0-runs.7 (unreleased)
+## 0.3.0-runs.7 (2026-12-08), side line (#173): not a beta
 
 - A run's own screens (#176, board only): `run: { screens: [{ kind: "line", lpi: 30, angle: 45 }] }`,
   per drum (the press's where it names none). Each combination of screen kinds in use is a print
