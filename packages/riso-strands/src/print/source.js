@@ -183,12 +183,18 @@ ${runs ? "" : `  const drum${i} = p.uniformTexture(() => ${d}.framebuffer);\n`}`
   // Misregistration: this pass's sheet sits rotated about the sheet's center and shifted. A rotation
   // is a shift that grows with the distance from the center, (R − I)(S − C): outside the sheet it
   // keeps the shift it has at the edge, so a board with no edge doesn't drift apart far out.
-  s += `  const mq${i} = p.clamp(sheetQ + px / zoom, sheetH * -1.0, sheetH);
+  // A run with its own registration turns about its own corner (its row's origin), not the sheet's center.
+  s += `  const mq${i} = ${runs ? `p.mix(p.clamp(sheetQ + px / zoom, sheetH * -1.0, sheetH), (px - [rA.x, rA.y]) / zoom, runReg * owned)` : "p.clamp(sheetQ + px / zoom, sheetH * -1.0, sheetH)"};
   const sp${i} = px + ([mr${i}.x * mq${i}.x - mr${i}.y * mq${i}.y, mr${i}.y * mq${i}.x + mr${i}.x * mq${i}.y] - [mr${i}.z, mr${i}.w]) * zoom;
   const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, size.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, size.y);
 ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i} + wob${i})` : `sp${i}`} / size;
-  const raw${i} = p.getTexture(drum${i}, uv${i}).r;
-  // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
+  const raw${i} = p.getTexture(drum${i}, uv${i}).r${runs ? ` * (1.0 - p.step(0.5, p.abs(p.floor(p.getTexture(mk0, uv${i}).b * 255.0 + 0.5) - row)))` : ""};
+${
+  runs
+    ? `  // Ink stays on its own paper: a drum read only where the shifted spot has this pixel's owner.
+`
+    : ""
+}  // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
 `;
   if (cut)
@@ -462,6 +468,7 @@ export function printSource(config) {
     // whose owner's ink set is this pass's (0: the press's inks).
     s += `  const runs = p.uniformTexture(() => state.runs.table);
   const runSet = p.uniformFloat(() => state.runSet ?? 0);
+  const runReg = p.uniformFloat(() => state.runReg ?? 0);
   const runW = p.uniformFloat(() => state.runs.table.width);
   const runMin = p.uniformFloat(() => state.runs.min);
   const runFade = p.uniformFloat(() => state.runs.fade);

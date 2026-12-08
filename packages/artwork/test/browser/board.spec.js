@@ -345,3 +345,77 @@ test("runs on a five-drum press with every effect, lookup screens, cut type and 
   // Printed: not the canvas's clear black.
   expect(r.px[0] + r.px[1] + r.px[2]).toBeGreaterThan(30);
 });
+
+test("a run's own registration shifts its inks as a press's drums would, kept on its own paper", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(360, 200);
+     const off = Object.fromEntries(["edges", "tooth", "paperTexture", "pinholes", "streaks", "drift", "mottle"].map((e) => [e, false]));
+     const make = (offsets) => {
+       const press = riso.createPress(p, { inks: ["black", "fluorescentPink"], screens: "solid", units: "px", seed: 3 });
+       press.effects = off;
+       press.boil.rate = 0;
+       press.boil.registration = 0;
+       press.drums.forEach((d, i) => { d.offset = offsets[i]; d.rotation = 0; });
+       return press;
+     };
+     // Ink right to the card's edge, so a shift would carry it past.
+     const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 140, h: 140, items: [
+       { type: "rect", x: 0, y: 0, w: 140, h: 140, swatch: "paper", knockout: true },
+       { type: "rect", x: 0, y: 0, w: 140, h: 70, inks: { 0: 0.7 } },
+       { type: "rect", x: 20, y: 60, w: 120, h: 80, inks: { 1: 0.8 } } ] }], swatches: {} };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const W = p.width, H = p.height;
+     const shot = async (press, art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const at = (a, x, y) => { const k = ((H - 1 - y) * W + x) * 4; return [a[k], a[k + 1], a[k + 2]]; };
+     const cut = (a, x0, y0, w, h) => { const o = []; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) o.push(...at(a, x, y)); return o; };
+     const diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
+     return (async () => {
+       const shifted = [[3, 0], [0, -2]];
+       const refs = {};
+       for (const [name, offs] of [["still", [[0, 0], [0, 0]]], ["shifted", shifted]]) {
+         const press = make(offs);
+         const art = riso.artwork(press);
+         art.place(card, { x: 20, y: 20, pinned: true });
+         art.place(card, { x: 200, y: 20, pinned: true });
+         refs[name] = await shot(press, art);
+         art.remove(); press.remove();
+       }
+       const press = make([[0, 0], [0, 0]]);
+       const art = riso.artwork(press, { board: true });
+       art.place(card, { x: 20, y: 20, pinned: true });
+       const b = art.place(card, { x: 200, y: 20, pinned: true, run: { registration: shifted.map((o) => ({ offset: o, rotation: 0 })) } });
+       const got = await shot(press, art);
+       const made = art.board.stats.made;
+       b.move({ run: { registration: [{ offset: [-2, 1] }, { offset: [1, 1], rotation: 0.5 }] } });
+       const moved = await shot(press, art);
+       const out = {
+         // Inside, away from the edges: as the shifted press.
+         inside: diff(cut(got, 210, 30, 120, 120), cut(refs.shifted, 210, 30, 120, 120)),
+         insideStill: diff(cut(got, 210, 30, 120, 120), cut(refs.still, 210, 30, 120, 120)),
+         // The neighbour: as the press, unshifted.
+         left: diff(cut(got, 25, 25, 130, 130), cut(refs.still, 25, 25, 130, 130)),
+         // Just past the card's right edge (x 340–342) at the black band's height: the shifted press
+         // carries black there; the run's ink stays on its paper.
+         pastEdge: cut(got, 341, 40, 1, 20).reduce((s, v) => s + v, 0) / 60,
+         pastEdgeRef: cut(refs.shifted, 341, 40, 1, 20).reduce((s, v) => s + v, 0) / 60,
+         paper: at(refs.still, 341, 50),
+         changed: diff(cut(got, 210, 30, 120, 120), cut(moved, 210, 30, 120, 120)),
+         newTiles: art.board.stats.made - made,
+       };
+       art.remove();
+       return out;
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  expect(r.inside).toBeLessThan(1);
+  expect(r.insideStill).toBeGreaterThan(0.1);
+  expect(r.left).toBeLessThan(1);
+  // Past the edge: paper, not the shifted black.
+  expect(Math.abs(r.pastEdge - (r.paper[0] + r.paper[1] + r.paper[2]) / 3)).toBeLessThan(3);
+  expect(r.pastEdgeRef).toBeLessThan(r.pastEdge - 20);
+  expect(r.changed).toBeGreaterThan(0.5);
+  expect(r.newTiles).toBe(0);
+});

@@ -29,6 +29,10 @@ import { createTypesetter } from "./text.js";
  *   where it names none). The same separations, printed in these inks: changing them makes nothing
  *   new. Where it meets other placements, a pixel is printed in the inks of the top one covering
  *   at least half of it. With the board only, for now.
+ * @property {{offset?: number[], rotation?: number}[]} [registration] Its own registration, as
+ *   separate prints have: per drum, how far its ink sits off (`offset`, [x, y] in the press's
+ *   units) and turned (`rotation`, degrees, about the placement's corner), the press's drum's where
+ *   it names none. Its ink stays on its own paper. Changing it makes nothing new. Board only, for now.
  * @property {boolean} [ownSheet] Printed on its own sheet: the screens sit on it, so its dots move,
  *   turn and scale with it (dragged, turned or zoomed), as a card printed on its own would. With
  *   the board only, for now. Default false: the press's screens.

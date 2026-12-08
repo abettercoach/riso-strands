@@ -66,12 +66,15 @@ import { bakeSources, printSource } from "./source.js";
  * @property {any} [atPin] Set by the printer: the same for pinned drawing (the canvas at zoom 1).
  * @property {any} [bakeAt] Set by the printer: where the baked fields sit.
  * @property {View} [textureView] Set by the printer: the view the texture is anchored by.
- * @property {{table: any, sets?: {P?: number[][], boxes: number[][]}[], min?: number, fade?: number, coarsen?: number}} [runs]
+ * @property {{table: any, sets?: {P?: number[][], boxes: number[][], misregister?: number[][]}[], min?: number, fade?: number, coarsen?: number}} [runs]
  *   Placements printed as their own runs: a 1-texel-high float table, three texels a row (origin
  *   x, y in device px and device px per sheet px; the turn's cos, sin; the ink set, 1 on its own
  *   sheet), alpha 1; and the ink sets other than the press's, each with its overlap colors and
  *   where its placements are (canvas px).
- * @property {number} [runSet] Set by the printer: the ink set this pass prints (0: the press's). The printer sets how they're zoomed out.
+ * @property {number} [runSet] Set by the printer: the ink set this pass prints (0: the press's).
+ * @property {number} [runReg] Set by the printer: 1 while a pass prints a set with its own
+ *   registration (each drum's [cos − 1, sin, x, y] in `sets[k].misregister`, turning about the
+ *   owner's corner). The printer sets how they're zoomed out.
  */
 
 /** Rulings finer than this many device pixels per line on screen are coarsened (ADR-0009). */
@@ -311,14 +314,23 @@ export function createPrinter(p, config, state) {
     const sets = config.runs && target ? (state.runs?.sets ?? []) : [];
     if (sets.length) {
       const P = state.P;
+      const mis = state.drums.map((d) => d.misregister);
       sets.forEach((set, k) => {
         if (!set.P || !set.boxes.length) return;
         state.P = set.P;
         state.runSet = k + 1;
+        state.runReg = set.misregister ? 1 : 0;
+        state.drums.forEach((d, i) => {
+          d.misregister = set.misregister?.[i] ?? mis[i];
+        });
         drawFilter(p, shader, target, state.drums[0].framebuffer, set.boxes);
       });
       state.P = P;
       state.runSet = 0;
+      state.runReg = 0;
+      state.drums.forEach((d, i) => {
+        d.misregister = mis[i];
+      });
     }
   }
 
