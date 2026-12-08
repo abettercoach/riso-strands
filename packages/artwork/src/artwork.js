@@ -33,6 +33,10 @@ import { createTypesetter } from "./text.js";
  *   separate prints have: per drum, how far its ink sits off (`offset`, [x, y] in the press's
  *   units) and turned (`rotation`, degrees, about the placement's corner), the press's drum's where
  *   it names none. Its ink stays on its own paper. Changing it makes nothing new. Board only, for now.
+ * @property {{kind?: string, lpi?: number, angle?: number}[]} [screens] Its own screens, per drum:
+ *   the kind (as the press's `screens`: "dot", "line", "elliptical", …), ruling (`lpi`) and angle
+ *   (degrees), the press's where it names none. Each kind combination in use is a print variant,
+ *   compiled when it first appears. Changing them makes nothing new. Board only, for now.
  * @property {boolean} [ownSheet] Printed on its own sheet: the screens sit on it, so its dots move,
  *   turn and scale with it (dragged, turned or zoomed), as a card printed on its own would. With
  *   the board only, for now. Default false: the press's screens.

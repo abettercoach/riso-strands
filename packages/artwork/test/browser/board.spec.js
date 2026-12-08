@@ -304,7 +304,7 @@ test("a run in its own inks prints as a press with those inks; its neighbours ke
   expect(r.sets).toBe(1);
 });
 
-test("runs on a five-drum press with every effect, lookup screens, cut type and pinned cards fit the GPU's texture units", async ({
+test("runs on a six-drum press with every effect, lookup screens, cut type and pinned cards fit the GPU's texture units", async ({
   page,
 }) => {
   const errors = [];
@@ -315,8 +315,8 @@ test("runs on a five-drum press with every effect, lookup screens, cut type and 
     page,
     `p.resizeCanvas(300, 200);
      const gl = p.drawingContext;
-     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue", "yellow", "green"],
-       screens: ["elliptical", "bayer", "grain", "dot", "line"], units: "px",
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue", "yellow", "green", "orange"],
+       screens: ["elliptical", "bayer", "grain", "dot", "line", "dot"], units: "px",
        effects: { edges: true, tooth: true, paperTexture: true, pinholes: true, streaks: true, drift: true, mottle: true } });
      const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 120, h: 120, items: [
        { type: "rect", x: 0, y: 0, w: 120, h: 120, swatch: "paper", knockout: true },
@@ -333,8 +333,10 @@ test("runs on a five-drum press with every effect, lookup screens, cut type and 
        // The print's samplers in use, as linked (unused ones are dropped by the compiler).
        const prog = press.printer.shader._glProgram;
        let samplers = 0;
-       for (let k = 0; k < gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); k++) if (gl.getActiveUniform(prog, k).type === gl.SAMPLER_2D) samplers++;
-       return { units: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), samplers, key: press.printerKey, px: Array.from(a) };
+       const names = [];
+       for (let k = 0; k < gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); k++) if (gl.getActiveUniform(prog, k).type === gl.SAMPLER_2D) { samplers++; names.push(gl.getActiveUniform(prog, k).name); }
+       globalThis.__names = names;
+       return { names: globalThis.__names, units: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), samplers, key: press.printerKey, px: Array.from(a) };
      })();`,
   );
   console.log(JSON.stringify({ ...r, errors }));
@@ -417,5 +419,99 @@ test("a run's own registration shifts its inks as a press's drums would, kept on
   expect(Math.abs(r.pastEdge - (r.paper[0] + r.paper[1] + r.paper[2]) / 3)).toBeLessThan(3);
   expect(r.pastEdgeRef).toBeLessThan(r.pastEdge - 20);
   expect(r.changed).toBeGreaterThan(0.5);
+  expect(r.newTiles).toBe(0);
+});
+
+test("a run's own screens print as a press with those screens; its neighbour keeps the press's", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(360, 200);
+     const off = Object.fromEntries(["edges", "tooth", "paperTexture", "pinholes", "streaks", "drift", "mottle"].map((e) => [e, false]));
+     const make = (screens, lpis, angles) => {
+       const press = riso.createPress(p, { inks: ["black", "fluorescentPink"], screens, units: "px", seed: 3 });
+       press.effects = off;
+       press.boil.rate = 0;
+       press.boil.registration = 0;
+       press.drums.forEach((d, i) => { d.offset = [0, 0]; d.rotation = 0; if (lpis) d.screen.lpi = lpis[i]; if (angles) d.screen.angle = angles[i]; });
+       return press;
+     };
+     const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 140, h: 140, items: [
+       { type: "rect", x: 0, y: 0, w: 140, h: 140, swatch: "paper", knockout: true },
+       { type: "ellipse", x: 10, y: 10, w: 120, h: 120, inks: { 0: 0.5 } },
+       { type: "rect", x: 30, y: 50, w: 80, h: 70, inks: { 1: 0.6 } } ] }], swatches: {} };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const W = p.width, H = p.height;
+     const shot = async (press, art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const at = (a, x, y) => { const k = ((H - 1 - y) * W + x) * 4; return [a[k], a[k + 1], a[k + 2]]; };
+     const cut = (a, x0) => { const o = []; for (let y = 25; y < 155; y++) for (let x = x0; x < x0 + 130; x++) o.push(...at(a, x, y)); return o; };
+     const diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
+     return (async () => {
+       const own = [{ kind: "line", lpi: 30, angle: 45 }, { kind: "elliptical", lpi: 25, angle: 15 }];
+       const refs = {};
+       for (const [name, args] of [["press", [["dot", "dot"]]], ["own", [["line", "elliptical"], [30, 25], [45, 15]]]]) {
+         const press = make(...args);
+         const art = riso.artwork(press);
+         art.place(card, { x: 20, y: 20, pinned: true });
+         art.place(card, { x: 200, y: 20, pinned: true });
+         refs[name] = await shot(press, art);
+         art.remove(); press.remove();
+       }
+       const press = make(["dot", "dot"]);
+       const art = riso.artwork(press, { board: true });
+       art.place(card, { x: 20, y: 20, pinned: true });
+       const b = art.place(card, { x: 200, y: 20, pinned: true, run: { screens: own } });
+       const got = await shot(press, art);
+       const made = art.board.stats.made;
+       b.move({ run: { screens: [{ kind: "bayer", lpi: 20 }] } });
+       const changed = await shot(press, art);
+       // Bayer, computed in the print of runs: as the press's bayer from its lookup texture.
+       const bp = make(["bayer", "dot"]);
+       bp.drums[0].screen.lpi = 20;
+       const ba = riso.artwork(bp);
+       ba.place(card, { x: 20, y: 20, pinned: true });
+       ba.place(card, { x: 200, y: 20, pinned: true });
+       const bayerRef = await shot(bp, ba);
+       ba.remove(); bp.remove();
+       const out = {
+         bayer: diff(cut(changed, 205), cut(bayerRef, 205)),
+         right: diff(cut(got, 205), cut(refs.own, 205)),
+         rightAsPress: diff(cut(got, 205), cut(refs.press, 205)),
+         left: diff(cut(got, 25), cut(refs.press, 25)),
+         changed: diff(cut(got, 205), cut(changed, 205)),
+         newTiles: art.board.stats.made - made,
+       };
+       art.remove();
+       // Overlapping: B over A. On a press with B's screens, B's whole card (and the overlap) is as
+       // there; A's uncovered part is as on the dot press: no seam, nothing shaded twice.
+       const over = {};
+       for (const [name, args] of [["press", [["dot", "dot"]]], ["own", [["line", "elliptical"], [30, 25], [45, 15]]]]) {
+         const pr = make(...args);
+         const a2 = riso.artwork(pr);
+         a2.place(card, { x: 20, y: 20, pinned: true });
+         a2.place(card, { x: 110, y: 40, pinned: true });
+         over[name] = await shot(pr, a2);
+         a2.remove(); pr.remove();
+       }
+       const a3 = riso.artwork(press, { board: true });
+       a3.place(card, { x: 20, y: 20, pinned: true });
+       a3.place(card, { x: 110, y: 40, pinned: true, run: { screens: own } });
+       const both = await shot(press, a3);
+       const box = (a, x0, y0, w, h) => { const o = []; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) o.push(...at(a, x, y)); return o; };
+       out.overB = diff(box(both, 111, 41, 138, 138), box(over.own, 111, 41, 138, 138));
+       out.overA = diff(box(both, 21, 21, 88, 138), box(over.press, 21, 21, 88, 138));
+       a3.remove();
+       return out;
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  expect(r.bayer).toBeLessThan(1);
+  expect(r.overB).toBeLessThan(1);
+  expect(r.overA).toBeLessThan(1);
+  expect(r.right).toBeLessThan(1);
+  expect(r.rightAsPress).toBeGreaterThan(5);
+  expect(r.left).toBeLessThan(1);
+  expect(r.changed).toBeGreaterThan(5);
   expect(r.newTiles).toBe(0);
 });

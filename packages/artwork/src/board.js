@@ -108,7 +108,7 @@ void main() {
 }`;
 
 /**
- * Each pixel's owner into the first drum's marks (blue only, no blending): the top placement where
+ * Each pixel's owner into the first drum's marks (blue, with alpha 1; no blending): the top placement where
  * it covers at least half the pixel, as a row of the runs table (0: on the press's sheet).
  */
 const OWNER = `#version 300 es
@@ -118,7 +118,7 @@ uniform sampler2D tA; uniform float uRow;
 out vec4 outColor;
 void main() {
   if (texture(tA, vUv).a < 0.5) discard;
-  outColor = vec4(0.0, 0.0, uRow / 255.0, 0.0);
+  outColor = vec4(0.0, 0.0, uRow / 255.0, 1.0);
 }`;
 /** Rows the runs table holds (the owner mark is 8 bits, 0 for none); three texels a row. */
 const ROWS = 255;
@@ -601,23 +601,30 @@ export function createBoard(art, options = {}) {
       const pd = press.density();
       /** @type {number[]} */
       const rows = [];
-      /** @type {Map<string, {inks: (string | undefined)[], registration?: any[], boxes: number[][]}>} */
+      /** @type {Map<string, {inks: (string | undefined)[], registration?: any[], screenSpec?: any[], boxes: number[][]}>} */
       const sets = new Map();
       const rowOf = plan.map(({ pl, lay }) => {
         /** @type {any[]} */
         const inks = pl.run?.inks ?? [];
         const reg = pl.run?.registration;
+        const scr = pl.run?.screens;
+        const ownScr = Array.isArray(scr) && scr.length > 0;
         const ownInks = inks.some((n, i) => n && n !== (press.drums[i]?.inkName ?? null));
         const ownReg = Array.isArray(reg) && reg.length > 0;
-        if ((!pl.run?.ownSheet && !ownInks && !ownReg) || rows.length >= ROWS * 12) return 0;
+        if ((!pl.run?.ownSheet && !ownInks && !ownReg && !ownScr) || rows.length >= ROWS * 12) return 0;
         let set = 0;
-        if (ownInks || ownReg) {
+        if (ownInks || ownReg || ownScr) {
           const named = press.drums.map(
             (/** @type {any} */ _d, /** @type {number} */ i) => inks[i] ?? undefined,
           );
-          const key = JSON.stringify([named, ownReg ? reg : null]);
+          const key = JSON.stringify([named, ownReg ? reg : null, ownScr ? scr : null]);
           if (!sets.has(key))
-            sets.set(key, { inks: named, ...(ownReg ? { registration: reg } : {}), boxes: [] });
+            sets.set(key, {
+              inks: named,
+              ...(ownReg ? { registration: reg } : {}),
+              ...(ownScr ? { screenSpec: scr } : {}),
+              boxes: [],
+            });
           set = [...sets.keys()].indexOf(key) + 1;
           // Where it is on the canvas: its visible tiles' bounds (css px).
           const xs = lay.tiles.flatMap((/** @type {any} */ t) =>
@@ -667,6 +674,8 @@ export function createBoard(art, options = {}) {
         table.pixels = px;
         table.updatePixels();
       }
+      // The owner goes in the first drum's marks (blue, alpha 1: p5's getTexture divides colour by
+      // alpha). Where no card covers, it's 0 (the marks were cleared by the composite).
       if (rows.length) {
         const m = press.drums[0].marks;
         m.begin();
@@ -676,7 +685,7 @@ export function createBoard(art, options = {}) {
         p.blendMode(p.REPLACE);
         p._renderer._applyBlendMode();
         gl.disable(gl.BLEND);
-        gl.colorMask(false, false, true, false);
+        gl.colorMask(false, false, true, true);
         // Cards and own sheets own what they cover; an overlay (a label, a veil) leaves the owner.
         plan.forEach(({ pl, lay }, n) => {
           if (!rowOf[n] && !opaque(pl.artwork)) return;

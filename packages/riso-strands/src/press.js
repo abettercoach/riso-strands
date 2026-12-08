@@ -259,7 +259,7 @@ export class Press {
      * `{ table, sets }`, its placements' frames and the ink sets other than the press's (`inks`,
      * `boxes` in canvas px); the print then reads each pixel's owner from the first drum's marks
      * (blue), puts the screens on the owner's sheet if it has its own, and prints it in its inks.
-     * @type {{table: any, sets?: {inks: (string | undefined)[], registration?: {offset?: number[], rotation?: number}[], boxes: number[][], P?: number[][], misregister?: number[][]}[]} | null}
+     * @type {{table: any, sets?: {inks: (string | undefined)[], registration?: {offset?: number[], rotation?: number}[], screenSpec?: {kind?: string, lpi?: number, angle?: number}[], boxes: number[][], P?: number[][], misregister?: number[][], screens?: {kinds: string[], cells: number[], angles: number[]}}[]} | null}
      */
     this.runs = null;
     /**
@@ -663,6 +663,26 @@ export class Press {
     if (show === "print") {
       this.updateColors();
       for (const set of this.runs?.sets ?? []) set.P = this.overlapColorsFor(set.inks);
+      // A run's own screens: kind, ruling (lpi) and angle per drum, the press's where it names none.
+      for (const set of this.runs?.sets ?? []) {
+        if (!set.screenSpec) {
+          delete set.screens;
+          continue;
+        }
+        const spec = set.screenSpec;
+        const kinds = this.drums.map((_, i) => spec[i]?.kind ?? this.screens[i]);
+        for (const kind of kinds) {
+          if (!SCREENS.includes(/** @type {any} */ (kind))) throw new Error(`riso: unknown screen "${kind}"`);
+          if (kind === "grain") this.state.blue ??= blueNoiseTexture(p);
+          if (kind === "elliptical") this.state.elliptical ??= ellipticalTexture(p);
+          if (kind === "bayer") this.state.bayer ??= bayerTexture(p);
+        }
+        set.screens = {
+          kinds,
+          cells: this.drums.map((d, i) => (this.display.ppi * pd) / (spec[i]?.lpi ?? d.screen.lpi)),
+          angles: this.drums.map((d, i) => ((spec[i]?.angle ?? d.screen.angle) * Math.PI) / 180),
+        };
+      }
       // A run's own registration, as a drum's: offset in units, rotation in degrees (no jitter).
       for (const set of this.runs?.sets ?? []) {
         if (!set.registration) {
@@ -687,7 +707,7 @@ export class Press {
       this.state.view,
       this.state.sheet,
       this.state.P,
-      this.runs?.sets?.map((s) => [s.P, s.boxes]),
+      this.runs?.sets?.map((s) => [s.P, s.boxes, s.screens, s.misregister]),
       this.state.fx,
       this.state.fields,
       this.state.pins,

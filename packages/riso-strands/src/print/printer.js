@@ -66,7 +66,7 @@ import { bakeSources, printSource } from "./source.js";
  * @property {any} [atPin] Set by the printer: the same for pinned drawing (the canvas at zoom 1).
  * @property {any} [bakeAt] Set by the printer: where the baked fields sit.
  * @property {View} [textureView] Set by the printer: the view the texture is anchored by.
- * @property {{table: any, sets?: {P?: number[][], boxes: number[][], misregister?: number[][]}[], min?: number, fade?: number, coarsen?: number}} [runs]
+ * @property {{table: any, sets?: {P?: number[][], boxes: number[][], misregister?: number[][], screens?: {kinds: string[], cells: number[], angles: number[]}}[], min?: number, fade?: number, coarsen?: number}} [runs]
  *   Placements printed as their own runs: a 1-texel-high float table, three texels a row (origin
  *   x, y in device px and device px per sheet px; the turn's cos, sin; the ink set, 1 on its own
  *   sheet), alpha 1; and the ink sets other than the press's, each with its overlap colors and
@@ -295,6 +295,19 @@ export function createPrinter(p, config, state) {
   );
   /** @type {{key: string, zb: number, from: number[], w: number, h: number} | null} */
   let baked = null;
+  /** Print variants for runs with other screen kinds (the bakes don't depend on screens, so shared). */
+  const variants = new Map([[config.screens.join(), { shader, config }]]);
+  /** @param {string[]} screens */
+  const variantFor = (screens) => {
+    const key = screens.join();
+    let v = variants.get(key);
+    if (!v) {
+      const cfg = { ...config, screens: /** @type {any} */ (screens) };
+      v = { shader: p.buildFilterShader(printSource(cfg), { p, state }), config: cfg };
+      variants.set(key, v);
+    }
+    return v;
+  };
 
   /**
    * Draws the print into a framebuffer at its density, or onto the canvas.
@@ -314,23 +327,32 @@ export function createPrinter(p, config, state) {
     const sets = config.runs && target ? (state.runs?.sets ?? []) : [];
     if (sets.length) {
       const P = state.P;
-      const mis = state.drums.map((d) => d.misregister);
+      const keep = state.drums.map((d) => [d.cell, d.angle]);
       sets.forEach((set, k) => {
         if (!set.P || !set.boxes.length) return;
+        // Its screens: kinds compiled in (a variant), ruling and angle placed as the press's are.
+        const v = set.screens ? variantFor(set.screens.kinds) : variantFor(config.screens);
+        state.drums.forEach((d, i) => {
+          d.cell = set.screens?.cells[i] ?? keep[i][0];
+          d.angle = set.screens?.angles[i] ?? keep[i][1];
+        });
+        place(state, v.config, size);
         state.P = set.P;
         state.runSet = k + 1;
         state.runReg = set.misregister ? 1 : 0;
-        state.drums.forEach((d, i) => {
-          d.misregister = set.misregister?.[i] ?? mis[i];
-        });
-        drawFilter(p, shader, target, state.drums[0].framebuffer, set.boxes);
+        if (set.misregister)
+          state.drums.forEach((d, i) => {
+            d.misregister = set.misregister?.[i] ?? d.misregister;
+          });
+        drawFilter(p, v.shader, target, state.drums[0].framebuffer, set.boxes);
       });
       state.P = P;
       state.runSet = 0;
       state.runReg = 0;
       state.drums.forEach((d, i) => {
-        d.misregister = mis[i];
+        [d.cell, d.angle] = keep[i];
       });
+      place(state, config, size);
     }
   }
 
@@ -381,6 +403,7 @@ export function createPrinter(p, config, state) {
   function remove() {
     for (const b of bakes) b.remove();
   }
+  // (Variant shaders are freed with the GL context, as the main one is.)
 
   return { shader, source, draw, remove };
 }
