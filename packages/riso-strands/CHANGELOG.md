@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0-runs.13 (2026-12-08), side line (#173): not a beta
+
+- The print does less at every pixel, the same print (every pixel within 1/255 on fixed scenes):
+  the overlap colours raised to 1/n once a frame on the CPU, not at each pixel (16 pows a pixel
+  with four drums, 32 with five); each screen angle's cosine and sine once a frame (16 trig a
+  pixel); and with pinned drawing, a pixel reads its still fields baked or live, not both (7 noise
+  reads a pixel fewer off the pinned parts).
+
 ## 0.3.0-runs.12 (2026-12-08), side line (#173): not a beta
 
 - Runs in their own inks print each pixel once: a mark pass writes each card's ink set into a

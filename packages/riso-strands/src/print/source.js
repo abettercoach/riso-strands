@@ -157,6 +157,22 @@ const wobble = (i) => `  const wq${i} = sp${i} / tu * 0.15 + oWobble${i};
 `;
 
 /**
+ * Statements defining `v` as a baked field. Pinned pixels read the field live instead (the bakes are
+ * in sheet space): only they do, in a branch, so a pixel pays for one or the other, never both.
+ * @param {Map<string, string>} baked @param {string} name @param {string} v
+ */
+const pick = (baked, name, v) => {
+  const alt = /** @type {any} */ (baked).alt?.get(name);
+  return alt
+    ? `  let ${v} = ${baked.get(name)};
+  if (pin > 0.5) {
+    ${v} = ${alt};
+  }
+`
+    : `  const ${v} = ${baked.get(name)};\n`;
+};
+
+/**
  * One drum's coverage, as strands statements that define `a<i>`.
  * @param {number} i
  * @param {(typeof SCREENS)[number]} screen
@@ -174,7 +190,11 @@ function drumSource(i, screen, fx, baked, pinned = false, cut = false, runs = fa
 ${runs ? "" : `  const drum${i} = p.uniformTexture(() => ${d}.framebuffer);\n`}`;
   if (screen !== "solid") s += anchored(pinned, `scr${i}`, "Float", `${d}.screenShown`, `${d}.screenPin`);
   if (screen !== "grain" && screen !== "solid") {
-    if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);\n`;
+    // The screen angle's cosine and sine: constants for the frame, so worked out once, not per pixel.
+    if (screen !== "bayer")
+      s += `  const cosA${i} = p.uniformFloat(() => Math.cos(${d}.angle));
+  const sinA${i} = p.uniformFloat(() => Math.sin(${d}.angle));
+`;
     // The cell on screen, and where the screen's cells fall at this canvas's corner: fractional
     // phase (and for bayer, the whole cell index mod 8). Pinned pixels use the canvas's.
     s += anchored(pinned, `cell${i}`, "Float", `${d}.cellShown`, `${d}.cellPin`);
@@ -212,7 +232,7 @@ ${
     // Is this inside a big solid? Eight reads around the pixel, at a reach that wanders, so the
     // edge of the starved area is ragged rather than a straight inset line at print resolution.
     const tap = (/** @type {string} */ o) => `p.getTexture(drum${i}, uv${i} ${o}).r`;
-    s += `  const reach${i} = (6.0 + 6.0 * ${baked.get(`reach${i}`)}) * tu;
+    s += `${pick(baked, `reach${i}`, `reachv${i}`)}  const reach${i} = (6.0 + 6.0 * reachv${i}) * tu;
   const ox${i} = [reach${i}, 0.0] / size;
   const oy${i} = [0.0, reach${i}] / size;
   const od${i} = [reach${i} * 0.7071, reach${i} * 0.7071] / size;
@@ -225,7 +245,11 @@ ${
   // Fiber-scale raggedness on every edge.
   const rag = (/** @type {number} */ k) => (fx.has("edges") ? ` + rag${i} * ${lit(k)}` : "");
   if (fx.has("edges")) {
-    const n = baked.get(`rag${i}`) ?? nz(`su${i} * 0.45 + oEdges${i}`, "r");
+    let n = nz(`su${i} * 0.45 + oEdges${i}`, "r");
+    if (baked.has(`rag${i}`)) {
+      s += pick(baked, `rag${i}`, `ragv${i}`);
+      n = `ragv${i}`;
+    }
     s += `  const rag${i} = (${n} - 0.5) * fxEdges;\n`;
   }
 
@@ -245,7 +269,7 @@ ${
   }
   const screenStart = s.length;
   const rot = (/** @type {string} */ v) =>
-    `[p.cos(ang${i}) * ${v}.x - p.sin(ang${i}) * ${v}.y, p.sin(ang${i}) * ${v}.x + p.cos(ang${i}) * ${v}.y] / cell${i} + [ph${i}.x, ph${i}.y]`;
+    `[cosA${i} * ${v}.x - sinA${i} * ${v}.y, sinA${i} * ${v}.x + cosA${i} * ${v}.y] / cell${i} + [ph${i}.x, ph${i}.y]`;
   if (screen === "dot") {
     // Euclidean dot: round dots that touch at 50%, then round holes. Each pixel gets its rank:
     // the share of the cell a dot covers when its edge reaches this pixel. Ink goes where rank <
@@ -326,7 +350,7 @@ ${
   let a${i} = p.step(th${i}, v${i}) * p.step(0.004, v${i});
 `;
   } else if (screen === "line") {
-    s += `  const r${i} = (p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y) / cell${i} + ph${i}.x;
+    s += `  const r${i} = (sinA${i} * sp${i}.x + cosA${i} * sp${i}.y) / cell${i} + ph${i}.x;
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const aa${i} = 2.0 / cell${i};
   let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - p.abs(f${i})${rag(0.12)}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
@@ -453,14 +477,13 @@ export function printSource(config) {
       if (name.startsWith("rag")) return nz(`su${i} * 0.45 + oEdges${i}`, "r");
       return nz(`su${i} * 0.02 + oReach${i}`, "g");
     };
-    for (const [name, at] of baked) baked.set(name, `(${at} * (1.0 - pin) + (${alt(name)}) * pin)`);
+    /** @type {any} */ (baked).alt = new Map([...baked.keys()].map((name) => [name, alt(name)]));
   }
   /** @param {string} name @param {string} kind @param {string} path Under state.at / state.atPin. */
   const view = (name, kind, path) => anchored(pinned, name, kind, `state.at.${path}`, `state.atPin.${path}`);
 
   let s = `function () {
   const spread = p.uniformFloat(() => state.spread);
-  const invN = p.uniformFloat(() => 1 / state.yn);
   const nYN = p.uniformFloat(() => state.yn);
 `;
   if (live) s += "  const noise = p.uniformTexture(() => state.noise);\n";
@@ -479,7 +502,10 @@ export function printSource(config) {
   const pinMove = p.uniformFloat(() => state.pins.move);
 `;
   }
-  for (let m = 0; m < 1 << drums; m++) s += `  const P${m} = p.uniformVector3(() => state.P[${m}]);\n`;
+  // Each overlap color raised to 1/n (Yule–Nielsen): constants for the frame, so raised once here,
+  // not at every pixel.
+  for (let m = 0; m < 1 << drums; m++)
+    s += `  const P${m} = p.uniformVector3(() => state.P[${m}].map((c) => c ** (1 / state.yn)));\n`;
   s += `  p.filterColor.begin();
   const size = p.filterColor.canvasSize;
   // Pixel centers, local to the canvas.
@@ -563,20 +589,21 @@ ${[0, 1, 2, 3, 4, 5]
     s += `  const fine = ${nz("pu * 0.6 + [oSheet.x, oSheet.y]", "g")} * 0.5 + ${nz("[pu.x * 0.9, pu.y * 0.09] + [oSheet.z, oSheet.w]", "b")} * 0.5;
 `;
   } else if (sheet) {
-    s += `  const fine = ${baked.get("fine")};\n`;
+    s += pick(baked, "fine", "fine");
   }
   for (let i = 0; i < drums; i++)
     s += drumSource(i, screens[i], fx, baked, pinned, !!config.cut, !!config.runs);
   for (let i = 0; i < drums; i++) s += `  const b${i} = 1.0 - a${i};\n`;
   // Yule–Nielsen modified Neugebauer: Demichel weights over the 2^N overlap colors.
-  s += "  const e = [invN, invN, invN];\n  let acc = [0.0, 0.0, 0.0];\n";
+  s += "  let acc = [0.0, 0.0, 0.0];\n";
   for (let m = 0; m < 1 << drums; m++) {
     const w = Array.from({ length: drums }, (_, i) => (m & (1 << i) ? `a${i}` : `b${i}`)).join(" * ");
-    s += `  acc = acc + p.pow(P${m}, e) * (${w});\n`;
+    s += `  acc = acc + P${m} * (${w});\n`;
   }
   s += "  let lin = p.pow(acc, [nYN, nYN, nYN]);\n";
   if (fx.has("paperTexture")) {
-    const ph = boilsSheet ? `${nz("pu * 0.05 + oSheetPh", "r")} * 0.4 + fine * 0.6` : baked.get("ph");
+    if (!boilsSheet) s += pick(baked, "ph", "phv");
+    const ph = boilsSheet ? `${nz("pu * 0.05 + oSheetPh", "r")} * 0.4 + fine * 0.6` : "phv";
     s += `  const ph = ${ph};
   lin = lin * (1.0 + fxPaperTexture * 0.07 * (ph - 0.5));
 `;
