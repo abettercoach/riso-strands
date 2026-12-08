@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0-runs.9 (2026-12-08), side line (#173): not a beta
+
+- Fix: with runs, ink was clipped by which card owns a pixel, so an overlay drawn over cards (an
+  app's landing veil) lost its ink along every card's edge, leaving light outlines. Now a card's
+  inks stay on its paper only on the drums it prints with: there a drum is read only where the
+  spot it comes from is the same card, so the card under it doesn't bleed in at its edges, and an
+  overlay on another drum is never clipped.
+
 ## 0.3.0-runs.8 (2026-12-08), side line (#173): not a beta
 
 - A run on its own paper (board only): `run: { paper: "kraft" }` (a name from `riso.papers`, or

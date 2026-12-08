@@ -188,10 +188,12 @@ ${runs ? "" : `  const drum${i} = p.uniformTexture(() => ${d}.framebuffer);\n`}`
   const sp${i} = px + ([mr${i}.x * mq${i}.x - mr${i}.y * mq${i}.y, mr${i}.y * mq${i}.x + mr${i}.x * mq${i}.y] - [mr${i}.z, mr${i}.w]) * zoom;
   const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, size.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, size.y);
 ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i} + wob${i})` : `sp${i}`} / size;
-  const raw${i} = p.getTexture(drum${i}, uv${i}).r${runs ? ` * (1.0 - p.step(0.5, p.abs(p.floor(p.getTexture(mk0, uv${i}).b * 255.0 + 0.5) - row)))` : ""};
+  const raw${i} = p.getTexture(drum${i}, uv${i}).r${runs ? ` * (1.0 - p.mod(p.floor(rC.z / ${lit(2 ** i)}), 2.0) * p.step(0.5, p.abs(p.floor(p.getTexture(mk0, uv${i}).b * 255.0 + 0.5) - row)))` : ""};
 ${
   runs
-    ? `  // Ink stays on its own paper: a drum read only where the shifted spot has this pixel's owner.
+    ? `  // A run's inks stay on its own paper: a drum it prints with is read only where the shifted spot
+  // is its own (not the card under it, which would bleed in at its edges). Drums it doesn't print
+  // with read as the press moves them: an overlay on one, such as a veil, isn't the card's.
 `
     : ""
 }  // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
@@ -478,7 +480,7 @@ export function printSource(config) {
   }
   if (config.runs) {
     // The owner: a row of the runs table (three texels: origin x, y and size; the turn's cos, sin;
-    // its ink set and whether it's on its own sheet), 0 for none. This pass prints only the pixels
+    // its ink set, whether it's on its own sheet, and the drums it prints with, a bit each), 0 for none. This pass prints only the pixels
     // whose owner's ink set is this pass's (0: the press's inks).
     s += `  const runs = p.uniformTexture(() => state.runs.table);
   const runSet = p.uniformFloat(() => state.runSet ?? 0);
