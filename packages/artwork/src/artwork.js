@@ -25,6 +25,9 @@ import { createTypesetter } from "./text.js";
  * @typedef {object} Run
  * @property {number} [tint] 0–1: every ink amount multiplied, as printing it with less ink (a
  *   fade; never opacity: the paper stays). Default 1. On the board, changing it makes nothing new.
+ * @property {boolean} [ownSheet] Printed on its own sheet: the screens sit on it, so its dots move,
+ *   turn and scale with it (dragged, turned or zoomed), as a card printed on its own would. With
+ *   the board only, for now. Default false: the press's screens.
  */
 
 /**

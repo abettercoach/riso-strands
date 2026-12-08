@@ -66,6 +66,9 @@ import { bakeSources, printSource } from "./source.js";
  * @property {any} [atPin] Set by the printer: the same for pinned drawing (the canvas at zoom 1).
  * @property {any} [bakeAt] Set by the printer: where the baked fields sit.
  * @property {View} [textureView] Set by the printer: the view the texture is anchored by.
+ * @property {{table: any, min?: number, fade?: number, coarsen?: number}} [runs] Placements printed
+ *   on their own sheet: a 1-texel-high float table, two texels a row (origin x, y in device px and
+ *   device px per sheet px; then the turn's cos, sin), alpha 1. The printer sets how they're zoomed out.
  */
 
 /** Rulings finer than this many device pixels per line on screen are coarsened (ADR-0009). */
@@ -119,6 +122,12 @@ export function place(state, config, size) {
     d.misregister = [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]];
   }
   const view = state.view ?? { at: [0, 0], zoom: 1 };
+  if (state.runs) {
+    const mode = view.zoomedOut ?? "fade";
+    state.runs.min = MIN_CELL;
+    state.runs.fade = mode === "fade" ? 1 : 0;
+    state.runs.coarsen = mode === "coarsen" ? 1 : 0;
+  }
   const sheet = anchor(state, config, size, view, state.sheet ?? size);
   state.at = sheet.at;
   state.textureView = view;

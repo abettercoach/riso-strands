@@ -132,3 +132,66 @@ test("a run's tint: less ink on both paths alike, no new separations, 0 prints p
   });
   expect(r.board.newTiles).toBe(0);
 });
+
+test("on its own sheet, a card's dots move, scale and turn with it; on the press's they stay", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(360, 240);
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink"], screens: "dot", lpi: 20, effects: false, units: "px" });
+     press.effects = Object.fromEntries(["edges", "tooth", "paperTexture", "pinholes", "streaks", "drift", "mottle"].map((e) => [e, false]));
+     for (const d of press.drums) d.offset = [0, 0];
+     press.boil.rate = 0;
+     press.boil.registration = 0;
+     const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 120, h: 100, items: [
+       { type: "rect", x: 0, y: 0, w: 120, h: 100, swatch: "paper", knockout: true },
+       { type: "rect", x: 0, y: 0, w: 120, h: 100, inks: { 0: 0.4, 1: 0.3 } } ] }], swatches: {} };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const W = p.width, H = p.height;
+     const shot = async (art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     // RGB at canvas (x, y), y down (GL rows are bottom-up).
+     const at = (a, x, y) => { const k = ((H - 1 - y) * W + x) * 4; return [a[k], a[k + 1], a[k + 2]]; };
+     const cut = (a, x, y, w, h) => { const o = []; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) o.push(...at(a, x + i, y + j)); return o; };
+     const diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
+     return (async () => {
+       const out = {};
+       for (const own of [false, true]) {
+         const art = riso.artwork(press, { board: true });
+         const pl = art.place(card, { x: 20, y: 20, pinned: true, run: { ownSheet: own } });
+         const a = cut(await shot(art), 30, 30, 90, 70);
+         // Moved by odd amounts: the same dots, moved.
+         pl.move({ x: 33, y: 27 });
+         const b = cut(await shot(art), 43, 37, 90, 70);
+         // Scaled 2×: as the card at 1× with half the ruling (both cells 9.6 px, from the same corner).
+         pl.move({ x: 20, y: 20, scale: 2 });
+         const s2 = cut(await shot(art), 30, 30, 100, 80);
+         for (const d of press.drums) d.screen.lpi = 10;
+         pl.move({ scale: 1 });
+         const q = cut(await shot(art), 30, 30, 100, 80);
+         for (const d of press.drums) d.screen.lpi = 20;
+         // Turned a quarter about its center (160, 110): the pixel at unturned (x, y) is at (269 − y, x − 50).
+         pl.move({ x: 100, y: 60, scale: 1, rotate: 90 });
+         const turned = await shot(art);
+         pl.move({ rotate: 0 });
+         const flat = await shot(art);
+         const ta = [], tb = [];
+         for (let y = 70; y < 150; y++) for (let x = 110; x < 210; x++) { ta.push(...at(flat, x, y)); tb.push(...at(turned, 269 - y, x - 50)); }
+         // Dots, not flat tone: the card's pixels spread far apart.
+         const spread = Math.max(...a) - Math.min(...a);
+         out[own ? "own" : "press"] = { moved: diff(a, b), scaled: diff(q, s2), turned: diff(ta, tb), table: !!press.runs, spread };
+         art.remove();
+       }
+       return out;
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  expect(r.own.table).toBe(true);
+  expect(r.own.spread).toBeGreaterThan(100);
+  expect(r.own.moved).toBeLessThan(1);
+  expect(r.press.moved).toBeGreaterThan(4);
+  expect(r.own.scaled).toBeLessThan(1);
+  expect(r.press.scaled).toBeGreaterThan(4);
+  expect(r.own.turned).toBeLessThan(2);
+  expect(r.press.turned).toBeGreaterThan(4);
+});

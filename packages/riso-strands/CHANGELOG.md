@@ -6,6 +6,11 @@
   mottle, streaks, edges, pinholes) held still on the canvas and sized by the zoom: it doesn't move
   when the view pans or a card is dragged, and grows and shrinks with the zoom (about the canvas's
   center). The screens stay on the sheet. Default `"sheet"`, as before.
+- A run printed on its own sheet (board only, for now): `run: { ownSheet: true }`. Its screens sit
+  on the placement, so its dots move, turn and scale with it when it's dragged, turned or zoomed,
+  as a card printed on its own would; zoomed out they coarsen or fade by their own size. The board
+  marks each pixel's owner (the top placement covering it) and the print reads that placement's
+  frame from a table.
 
 ## 0.3.0-runs.2 (2026-12-08), side line (#173): not a beta
 

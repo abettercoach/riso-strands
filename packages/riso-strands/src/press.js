@@ -255,6 +255,13 @@ export class Press {
     /** Set once anything is drawn cut by the stencil; the print shader then reads the cut mark. */
     this.cutUsed = false;
     /**
+     * Set by the artwork's board (side line, #173) once a placement is printed on its own sheet:
+     * `{ table }`, its placements' frames; the print then reads each pixel's owner from the first
+     * drum's marks (blue) and puts the screens on the owner's sheet.
+     * @type {{table: any} | null}
+     */
+    this.runs = null;
+    /**
      * Effect strengths (0–1), live. `false` leaves an effect out of the shader, so switching it
      * on or off rebuilds the shader.
      * @type {Effects}
@@ -393,7 +400,7 @@ export class Press {
    */
   ensurePrinter(fx, boiling) {
     const effects = EFFECTS.filter((e) => fx[e] !== false);
-    const key = `${effects}|${boiling}|${this.pinnedUsed}|${this.cutUsed}`;
+    const key = `${effects}|${boiling}|${this.pinnedUsed}|${this.cutUsed}|${!!this.runs}`;
     if (this.printer && key === this.printerKey) return;
     if (effects.length > 0) this.state.noise = noiseTexture(this.p);
     this.printer?.remove();
@@ -406,6 +413,7 @@ export class Press {
         boiling,
         pinned: this.pinnedUsed,
         cut: this.cutUsed,
+        runs: !!this.runs,
       },
       this.state,
     );
@@ -614,6 +622,7 @@ export class Press {
       pxPerMm: (this.display.ppi / 25.4) * v.zoom,
     };
     this.state.sheet = this.sheet && [this.sheet[0] * k, this.sheet[1] * k];
+    this.state.runs = this.runs ?? undefined;
     const show = this.display.show;
     const fx = this.effectStrengths();
     // The master view shows the stencil, so no ink or paper texture.
