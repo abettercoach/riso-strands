@@ -1,5 +1,14 @@
 # Changelog
 
+## Side line: 0.3.0-runs.6 (unreleased)
+
+- A run's own registration (#175, board only): `run: { registration: [{ offset: [x, y], rotation }] }`,
+  per drum, as a drum's misregistration (offset in the press's units, rotation in degrees, about the
+  placement's corner; the press's drum's where it names none). Its ink stays on its own paper: a
+  shifted drum is read only where the spot it comes from belongs to the same placement, so ink
+  doesn't spill onto the board or a neighbour (and the board's doesn't onto the card). Changing it
+  makes nothing new.
+
 ## 0.3.0-runs.5 (2026-12-08), side line (#173): not a beta
 
 - A run in its own inks (#175, board only): `run: { inks: ["blue", "yellow"] }`, `inks[i]` on drum

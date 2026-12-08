@@ -601,23 +601,23 @@ export function createBoard(art, options = {}) {
       const pd = press.density();
       /** @type {number[]} */
       const rows = [];
-      /** @type {Map<string, {inks: (string | undefined)[], boxes: number[][]}>} */
+      /** @type {Map<string, {inks: (string | undefined)[], registration?: any[], boxes: number[][]}>} */
       const sets = new Map();
       const rowOf = plan.map(({ pl, lay }) => {
-        const inks = pl.run?.inks;
-        const ownInks =
-          Array.isArray(inks) && inks.some((n, i) => n && n !== (press.drums[i]?.inkName ?? null));
-        if ((!pl.run?.ownSheet && !ownInks) || rows.length >= ROWS * 12) return 0;
+        /** @type {any[]} */
+        const inks = pl.run?.inks ?? [];
+        const reg = pl.run?.registration;
+        const ownInks = inks.some((n, i) => n && n !== (press.drums[i]?.inkName ?? null));
+        const ownReg = Array.isArray(reg) && reg.length > 0;
+        if ((!pl.run?.ownSheet && !ownInks && !ownReg) || rows.length >= ROWS * 12) return 0;
         let set = 0;
-        if (ownInks) {
-          const key = JSON.stringify(
-            press.drums.map((/** @type {any} */ _d, /** @type {number} */ i) => inks[i] ?? null),
+        if (ownInks || ownReg) {
+          const named = press.drums.map(
+            (/** @type {any} */ _d, /** @type {number} */ i) => inks[i] ?? undefined,
           );
+          const key = JSON.stringify([named, ownReg ? reg : null]);
           if (!sets.has(key))
-            sets.set(key, {
-              inks: press.drums.map((/** @type {any} */ _d, /** @type {number} */ i) => inks[i] ?? undefined),
-              boxes: [],
-            });
+            sets.set(key, { inks: named, ...(ownReg ? { registration: reg } : {}), boxes: [] });
           set = [...sets.keys()].indexOf(key) + 1;
           // Where it is on the canvas: its visible tiles' bounds (css px).
           const xs = lay.tiles.flatMap((/** @type {any} */ t) =>
