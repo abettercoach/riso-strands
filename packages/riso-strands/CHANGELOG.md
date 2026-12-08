@@ -5,6 +5,12 @@
 - A run on its own paper (board only): `run: { paper: "kraft" }` (a name from `riso.papers`, or
   [r, g, b] 0–255). Its paper shows where it's bare and its inks' overprints are measured on it;
   around it, the press's paper. Changing it makes nothing new.
+- Exact at rest (#177): a placement still for two draws is drawn again exactly as it is (its turn,
+  size and position to the fraction of a pixel) into tiles square to the pixels, and composited
+  without resampling; in motion the resampled tiles show, as before. `board: { exact: false }`
+  turns it off. On a scene of turned, scaled and zoomed cards, the difference from drawing every
+  shape halves (mean 1.77 → 0.98); shapes match exactly. Small type set as line stamps still
+  differs a little on the board, even unturned on whole pixels (#177).
 
 ## 0.3.0-runs.7 (2026-12-08), side line (#173): not a beta
 

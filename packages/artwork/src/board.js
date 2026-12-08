@@ -217,7 +217,8 @@ function opaque(artwork) {
 
 /**
  * @param {any} art The artwork's `Artwork` (render(), press, p, type).
- * @param {{budgetMB?: number, makeMs?: number, twoPasses?: boolean}} [options]
+ * @param {{budgetMB?: number, makeMs?: number, twoPasses?: boolean, exact?: boolean}} [options] `exact`
+ *   (default true): a placement at rest is shown drawn exactly, not resampled.
  */
 export function createBoard(art, options = {}) {
   const p = art.p;
@@ -250,7 +251,7 @@ export function createBoard(art, options = {}) {
   /** @type {WeakMap<object, string>} */
   const keys = new WeakMap();
   const budget = (options.budgetMB ?? 256) * 1024 * 1024;
-  const stats = { tiles: 0, bytes: 0, made: 0, makeMs: 0, evicted: 0, standIns: 0, hidden: 0 };
+  const stats = { tiles: 0, bytes: 0, made: 0, makeMs: 0, evicted: 0, standIns: 0, hidden: 0, exact: 0 };
   let frameNo = 0;
   let fingerprint = "";
 
@@ -366,6 +367,66 @@ export function createBoard(art, options = {}) {
     return { L, bx, tiles: out, toDrum, DW, DH };
   }
 
+  /**
+   * The placement drawn exactly as it is (its scale, turn and position to the fraction of a pixel),
+   * in tiles square to the drums from a whole pixel: composited without resampling, as drawing
+   * every shape would draw it. Its key holds what decides the pixels: the turn and size, and where
+   * the artwork falls within a pixel.
+   * @param {any} pl @param {ReturnType<typeof layout>} lay0
+   */
+  function exactLayout(pl, lay0) {
+    const { toDrum, bx, DW, DH } = lay0;
+    const cs0 = [toDrum(bx[0], bx[1]), toDrum(bx[2], bx[1]), toDrum(bx[2], bx[3]), toDrum(bx[0], bx[3])];
+    const x0 = Math.floor(Math.min(...cs0.map((c) => c[0])));
+    const y0 = Math.floor(Math.min(...cs0.map((c) => c[1])));
+    const W = Math.ceil(Math.max(...cs0.map((c) => c[0]))) - x0;
+    const H = Math.ceil(Math.max(...cs0.map((c) => c[1]))) - y0;
+    const o = toDrum(0, 0);
+    const e = toDrum(1, 0);
+    const r4 = (/** @type {number} */ v) => Math.round(v * 1e4) / 1e4;
+    const L = `X${JSON.stringify([o[0] - x0, o[1] - y0, e[0] - o[0], e[1] - o[1]].map(r4))}`;
+    const out = [];
+    for (let j = 0; j * T < H; j++)
+      for (let i = 0; i * T < W; i++) {
+        const tw = Math.min(T, W - i * T);
+        const th = Math.min(T, H - j * T);
+        const ax = x0 + i * T;
+        const ay = y0 + j * T;
+        if (ax + tw < 0 || ax > DW || ay + th < 0 || ay > DH) continue;
+        const cs = [
+          [ax, ay],
+          [ax + tw, ay],
+          [ax + tw, ay + th],
+          [ax, ay + th],
+        ];
+        out.push({ i, j, tw, th, cs, e: /** @type {any} */ (null) });
+      }
+    /** The scratch placement for the block at tile (i0, j0): that corner at drum px (1, 1). */
+    const scratchAt = (/** @type {number} */ i0, /** @type {number} */ j0) => {
+      const dd = press.drumDensity();
+      const units = INCHES[/** @type {keyof typeof INCHES} */ (pl.artwork.units ?? "px")] / INCHES.px;
+      const probe = {
+        artwork: pl.artwork,
+        x: 0,
+        y: 0,
+        scale: Math.hypot(e[0] - o[0], e[1] - o[1]) / dd / units,
+        rotate: pl.rotate ?? 0,
+        pinned: true,
+        frame: pl.frame,
+      };
+      const po = placementFrame(/** @type {any} */ (probe), press.units).out(0, 0);
+      return {
+        ...probe,
+        x: (o[0] - (x0 + i0 * T) + 1) / dd - po[0],
+        y: (o[1] - (y0 + j0 * T) + 1) / dd - po[1],
+      };
+    };
+    return { L, bx, tiles: out, toDrum, DW, DH, scratchAt };
+  }
+
+  /** How long each placement has stood still (draws), by what places it. @type {WeakMap<object, {sig: string, n: number}>} */
+  const still = new WeakMap();
+
   /** A card's paper on screen (its root frame, inset past rounded corners), or null. @param {any} pl */
   function paperOf(pl) {
     if (!opaque(pl.artwork)) return null;
@@ -390,9 +451,11 @@ export function createBoard(art, options = {}) {
 
   /**
    * Makes tiles of one placement's artwork at level L: blocks of tiles the drums hold, one draw each.
-   * @param {any} pl @param {string} key @param {number} L @param {number[]} bx @param {any[]} missing
+   * @param {any} pl @param {string} key @param {number | string} L @param {number[]} bx @param {any[]} missing
+   * @param {((i0: number, j0: number) => any) | undefined} [scratchAt] The scratch placement for a block (default:
+   *   unturned at level L); a level isn't recorded for stand-ins when given.
    */
-  function make(pl, key, L, bx, missing) {
+  function make(pl, key, L, bx, missing, scratchAt) {
     const dd = press.drumDensity();
     const DW = p.width * dd;
     const DH = p.height * dd;
@@ -407,16 +470,18 @@ export function createBoard(art, options = {}) {
         (t) => todo.has(`${t.i},${t.j}`) && t.i >= i0 && t.i < i0 + perX && t.j >= j0 && t.j < j0 + perY,
       );
       // The artwork alone, unturned and pinned, the block's corner at drum px (1, 1).
-      const s = L / dd / units;
-      const scratch = {
-        artwork: pl.artwork,
-        x: (1 - (bx[0] * L + i0 * T)) / dd,
-        y: (1 - (bx[1] * L + j0 * T)) / dd,
-        scale: s,
-        rotate: 0,
-        pinned: true,
-        frame: pl.frame,
-      };
+      const Ln = /** @type {number} */ (L);
+      const scratch = scratchAt
+        ? scratchAt(i0, j0)
+        : {
+            artwork: pl.artwork,
+            x: (1 - (bx[0] * Ln + i0 * T)) / dd,
+            y: (1 - (bx[1] * Ln + j0 * T)) / dd,
+            scale: Ln / dd / units,
+            rotate: 0,
+            pinned: true,
+            frame: pl.frame,
+          };
       // Turning about the root frame's center moves nothing when unturned: out(u) = x + u·s·units.
       art.render([scratch], { transparent: true });
       const soft = art.type.pending;
@@ -456,7 +521,8 @@ export function createBoard(art, options = {}) {
         todo.delete(`${t.i},${t.j}`);
       }
       p.pop();
-      (levels.get(key) ?? levels.set(key, new Set()).get(key))?.add(L);
+      if (!scratchAt)
+        (levels.get(key) ?? levels.set(key, new Set()).get(key))?.add(/** @type {number} */ (L));
       stats.makeMs += performance.now() - t0;
     }
   }
@@ -506,13 +572,53 @@ export function createBoard(art, options = {}) {
           stats.hidden += before - lay.tiles.length;
           return lay;
         };
-        let lay = visible(layout(pl));
+        /** @type {any} */
+        let lay = visible(/** @type {any} */ (layout(pl)));
         const has = (/** @type {any} */ ly, soft = true) =>
           ly.tiles.every((/** @type {any} */ t) => {
             const e = tiles.get(`${key}|${ly.L}|${t.i},${t.j}`);
             return e && (soft || !e.soft);
           });
-        if (!has(lay, false)) {
+        // At rest (placed the same for two draws), shown exactly as drawn; in motion, resampled.
+        const v = press.view;
+        const sig = JSON.stringify([
+          pl.x,
+          pl.y,
+          pl.scale,
+          pl.rotate,
+          pl.pinned,
+          pl.pinned ? 0 : [v.x, v.y, v.zoom],
+          key,
+        ]);
+        const st = still.get(pl);
+        const rest = st && st.sig === sig ? st.n + 1 : 0;
+        still.set(pl, { sig, n: rest });
+        let exact = false;
+        if (rest >= 2 && options.exact !== false) {
+          const ex = /** @type {any} */ (visible(/** @type {any} */ (exactLayout(pl, lay))));
+          if (!has(ex, false) && performance.now() - t0 <= budgetMs) {
+            const missing = ex.tiles.filter((/** @type {any} */ t) => {
+              const e = tiles.get(`${key}|${ex.L}|${t.i},${t.j}`);
+              return !e || e.soft;
+            });
+            for (const t of missing) {
+              const old = tiles.get(`${key}|${ex.L}|${t.i},${t.j}`);
+              if (old) {
+                old.a.remove();
+                old.b.remove();
+                stats.bytes -= old.tw * old.th * 8;
+                tiles.delete(`${key}|${ex.L}|${t.i},${t.j}`);
+              }
+            }
+            make(pl, key, ex.L, ex.bx, missing, ex.scratchAt);
+            stats.exact++;
+          }
+          if (has(ex, false)) {
+            lay = ex;
+            exact = true;
+          } else pending = true;
+        } else if (options.exact !== false) pending = true;
+        if (!exact && !has(lay, false)) {
           // Past this frame's budget, a level already made stands in (scaled), refined next frames.
           const over = performance.now() - t0 > budgetMs;
           let stand = null;
