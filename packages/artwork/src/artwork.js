@@ -1,6 +1,7 @@
 // The package's API: place artwork on a press's sheet (or pinned to the screen), move it, and
 // draw everything into the drums. Built on the press's public API (ADR-0011).
 
+import { createBoard } from "./board.js";
 import { boundsOf, hitTest, inside, placementFrame } from "./hit.js";
 import { createRenderer } from "./render.js";
 import { buildScene } from "./scene.js";
@@ -102,6 +103,9 @@ export class Placed {
  *   byte a pixel (default 32); the least recently used go first.
  * @property {number} [redactedBelow] Type smaller than this many device pixels per em on screen prints
  *   as gray bars, redacted, the same at every zoom (default 8).
+ * @property {boolean | {budgetMB?: number, makeMs?: number}} [board] Side line (#173): keep each
+ *   placement as separations and composite them every frame, instead of drawing every shape every
+ *   frame. `budgetMB` (default 256) bounds what's kept; `makeMs` (default 8) what's made a frame.
  * @property {number} [inkSpread] How far ink spreads past the edge of type, in the press's units
  *   (default 0): type is set from the font's exact outline, and this thickens it as ink spreading
  *   into paper does (ADR-0017). Set `art.inkSpread` to change it at any time.
@@ -120,6 +124,7 @@ export class Art {
     this.version = 0;
     this.lastKey = "";
     /** Stats from the last draw. */
+    /** @type {Record<string, any> & {drawn: boolean, pending: boolean}} */
     this.stats = { batches: 0, instances: 0, drawn: false, pending: false };
     this.renderer = createRenderer(this.p, press);
     /** How far ink spreads past the edge of type, in the press's units (0 or more). */
@@ -130,6 +135,46 @@ export class Art {
     this.waiting = [];
     /** The last draw finished everything, and nothing has changed since. */
     this.settled = false;
+    /**
+     * The board (side line, #173): placements kept as separations and composited each frame,
+     * instead of every shape drawn every frame. `board: true` or `{ budgetMB, makeMs }`.
+     */
+    this.board = options.board ? createBoard(this, options.board === true ? {} : options.board) : null;
+  }
+
+  /**
+   * Draws placements into the drums as they are (every shape, every drum): the whole frame, or one
+   * placement into scratch drums for the board (`transparent`: the marks' alpha keeps coverage).
+   * @param {Placed[] | any[]} list
+   * @param {{transparent?: boolean}} [o]
+   */
+  render(list, o = {}) {
+    const press = this.press;
+    const p = this.p;
+    const v = press.view;
+    const darkest = this.darkest();
+    const k = press.pxPerUnit() / press.density();
+    const scene = buildScene(list, {
+      W: p.width,
+      H: p.height,
+      k,
+      units: press.units,
+      view: v,
+      drums: press.drums.length,
+      darkest,
+      drumOf: (/** @type {string} */ name) =>
+        press.drums.find((/** @type {any} */ d) => d.inkName === name)?.index ?? -1,
+      drumDensity: press.drumDensity(),
+      text: (ob, t, emit, env) => this.type.emitText(ob, t, emit, env),
+    });
+    // Drawing is in CSS px at zoom 1, pinned or not.
+    const spread = Math.max(0, Number(this.inkSpread) || 0) * k;
+    return this.renderer.draw(scene, {
+      darkest,
+      atlas: this.type.atlas,
+      inkSpread: spread,
+      transparent: !!o.transparent,
+    });
   }
 
   /**
@@ -281,25 +326,9 @@ export class Art {
       this.stats.drawn = false;
       return;
     }
-    const k = press.pxPerUnit() / press.density();
     this.type.frame();
-    const scene = buildScene(this.placed, {
-      W: p.width,
-      H: p.height,
-      k,
-      units: press.units,
-      view: v,
-      drums: press.drums.length,
-      darkest,
-      drumOf: (/** @type {string} */ name) =>
-        press.drums.find((/** @type {any} */ d) => d.inkName === name)?.index ?? -1,
-      drumDensity: press.drumDensity(),
-      text: (o, t, emit, env) => this.type.emitText(o, t, emit, env),
-    });
-    // Drawing is in CSS px at zoom 1, pinned or not.
-    const spread = Math.max(0, Number(this.inkSpread) || 0) * k;
-    const r = this.renderer.draw(scene, { darkest, atlas: this.type.atlas, inkSpread: spread });
-    const pending = this.type.pending;
+    const r = this.board ? this.board.draw(this.placed) : this.render(this.placed);
+    const pending = this.type.pending || (this.board?.pending ?? false);
     this.settled = !pending;
     this.stats = { ...r, drawn: true, pending };
     // Type still waiting for the atlas: draw again next frame.
@@ -332,6 +361,7 @@ export class Art {
    */
   fontsChanged() {
     this.type.fontsChanged();
+    this.board?.clear();
     this.settled = false;
   }
 
@@ -339,6 +369,7 @@ export class Art {
   remove() {
     this.waiting = [];
     this.type.remove();
+    this.board?.remove();
     this.renderer.remove();
   }
 }
