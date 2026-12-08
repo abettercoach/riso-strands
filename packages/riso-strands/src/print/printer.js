@@ -4,7 +4,7 @@
 
 import { drawFilter, repeat } from "./draw.js";
 import { NOISE_TILE } from "./noise.js";
-import { bakeSources, printSource } from "./source.js";
+import { bakeSources, markSource, printSource } from "./source.js";
 
 /**
  * @typedef {object} DrumState Live per-drum values, in sheet pixels (device pixels at zoom 1) and
@@ -73,6 +73,7 @@ import { bakeSources, printSource } from "./source.js";
  *   And the ink sets other than the press's, each with its overlap colors and where its placements
  *   are (canvas px).
  * @property {number} [runSet] Set by the printer: the ink set this pass prints (0: the press's).
+ * @property {number} [variants] Set by the printer: print variants made so far (a new one: print again).
  * @property {number} [runReg] Set by the printer: 1 while a pass prints a set with its own
  *   registration (each drum's [cos − 1, sin, x, y] in `sets[k].misregister`, turning about the
  *   owner's corner). The printer sets how they're zoomed out.
@@ -296,6 +297,8 @@ export function createPrinter(p, config, state) {
   );
   /** @type {{key: string, zb: number, from: number[], w: number, h: number} | null} */
   let baked = null;
+  /** The mark pass of a print of runs in several ink sets (made when first needed). @type {any} */
+  let markShader = null;
   /** Print variants for runs with other screen kinds (the bakes don't depend on screens, so shared). */
   const variants = new Map([[config.screens.join(), { shader, config }]]);
   /** @param {string[]} screens */
@@ -309,6 +312,35 @@ export function createPrinter(p, config, state) {
     }
     return v;
   };
+  /**
+   * A variant ready to print with, or null while it's being made: compiling a shader takes the
+   * main thread for up to a second on a phone, so a new one is compiled when the page is next
+   * idle (at most half a second on), not in the middle of a frame; meanwhile the press's screens
+   * stand in. `state.variants` counts the ones made, so the print is drawn again when one is.
+   * @param {string[]} screens
+   */
+  const variantSoon = (screens) => {
+    const key = screens.join();
+    if (variants.has(key)) return /** @type {any} */ (variants.get(key));
+    if (!compiling.has(key)) {
+      compiling.add(key);
+      const make = () => {
+        const v = variantFor(screens);
+        // Drawn once into a pixel, which compiles and links it.
+        const fb = p.createFramebuffer({ width: 1, height: 1, density: 1, antialias: false, depth: false });
+        drawFilter(p, v.shader, fb, state.drums[0].framebuffer);
+        fb.remove();
+        compiling.delete(key);
+        state.variants = (state.variants ?? 0) + 1;
+      };
+      const idle = /** @type {any} */ (globalThis).requestIdleCallback;
+      if (idle) idle(make, { timeout: 500 });
+      else setTimeout(make, 0);
+    }
+    return null;
+  };
+  /** Variants waiting to be compiled. */
+  const compiling = new Set();
 
   /**
    * Draws the print into a framebuffer at its density, or onto the canvas.
@@ -320,26 +352,52 @@ export function createPrinter(p, config, state) {
     const size = [(target ? target.width : p.width) * pd, (target ? target.height : p.height) * pd];
     place(state, config, size);
     if (bakes.length > 0) bake(size);
+    // Runs in their own inks: a pass per ink set, over its placements, each pixel kept by its
+    // owner's set (the same print, with that set's overlap colors). With a stencil, each pixel is
+    // shaded once: its set marked first, the press's pass only where no set is.
+    const sets = config.runs && target ? (state.runs?.sets ?? []) : [];
+    const gl = p.drawingContext;
+    const stencil = sets.length > 0 && !!target?.useStencil;
+    if (stencil) {
+      markShader ??= p.buildFilterShader(markSource(), { p, state });
+      target.begin();
+      p.clear();
+      gl.clearStencil(0);
+      gl.clear(gl.STENCIL_BUFFER_BIT);
+      target.end();
+      gl.enable(gl.STENCIL_TEST);
+      gl.colorMask(false, false, false, false);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+      sets.forEach((set, k) => {
+        if (!set.P || !set.boxes.length) return;
+        state.runSet = k + 1;
+        gl.stencilFunc(gl.ALWAYS, k + 1, 0xff);
+        drawFilter(p, markShader, target, state.drums[0].framebuffer, set.boxes);
+      });
+      gl.colorMask(true, true, true, true);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+      gl.stencilFunc(gl.EQUAL, 0, 0xff);
+    }
     // A filter shader expects tex0; ours reads only the drums.
     state.runSet = 0;
-    drawFilter(p, shader, target, state.drums[0].framebuffer);
-    // Runs in their own inks: a pass per ink set, over its placements, each pixel kept by its
-    // owner's set (the same print, with that set's overlap colors).
-    const sets = config.runs && target ? (state.runs?.sets ?? []) : [];
+    drawFilter(p, shader, target, state.drums[0].framebuffer, undefined, { keep: stencil });
     if (sets.length) {
       const P = state.P;
       const keep = state.drums.map((d) => [d.cell, d.angle]);
       sets.forEach((set, k) => {
         if (!set.P || !set.boxes.length) return;
         // Its screens: kinds compiled in (a variant), ruling and angle placed as the press's are.
-        const v = set.screens ? variantFor(set.screens.kinds) : variantFor(config.screens);
+        // Its screens' variant, or (while that's being made) the press's screens standing in.
+        const own = set.screens ? variantSoon(set.screens.kinds) : null;
+        const v = own ?? variantFor(config.screens);
         state.drums.forEach((d, i) => {
-          d.cell = set.screens?.cells[i] ?? keep[i][0];
-          d.angle = set.screens?.angles[i] ?? keep[i][1];
+          d.cell = (own && set.screens?.cells[i]) || keep[i][0];
+          d.angle = own ? (set.screens?.angles[i] ?? keep[i][1]) : keep[i][1];
         });
         place(state, v.config, size);
         state.P = set.P;
         state.runSet = k + 1;
+        if (stencil) gl.stencilFunc(gl.EQUAL, k + 1, 0xff);
         state.runReg = set.misregister ? 1 : 0;
         if (set.misregister)
           state.drums.forEach((d, i) => {
@@ -354,6 +412,7 @@ export function createPrinter(p, config, state) {
         [d.cell, d.angle] = keep[i];
       });
       place(state, config, size);
+      if (stencil) gl.disable(gl.STENCIL_TEST);
     }
   }
 
@@ -406,5 +465,14 @@ export function createPrinter(p, config, state) {
   }
   // (Variant shaders are freed with the GL context, as the main one is.)
 
-  return { shader, source, draw, remove };
+  return {
+    shader,
+    source,
+    draw,
+    remove,
+    /** Print variants still being made (draw again once they are). */
+    get pending() {
+      return compiling.size > 0;
+    },
+  };
 }

@@ -264,7 +264,7 @@ test("a run in its own inks prints as a press with those inks; its neighbours ke
        { type: "rect", x: 30, y: 50, w: 80, h: 70, inks: { 1: 0.8 } } ] }], swatches: {} };
      const tick = () => new Promise((r) => setTimeout(r, 0));
      const W = p.width, H = p.height;
-     const shot = async (press, art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const shot = async (press, art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); press.print(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
      const at = (a, x, y) => { const k = ((H - 1 - y) * W + x) * 4; return [a[k], a[k + 1], a[k + 2]]; };
      const cut = (a, x0) => { const o = []; for (let y = 40; y < 150; y++) for (let x = x0; x < x0 + 110; x++) o.push(...at(a, x, y)); return o; };
      const diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
@@ -372,7 +372,7 @@ test("a run's own registration shifts its inks as a press's drums would, kept on
        { type: "rect", x: 20, y: 60, w: 120, h: 80, inks: { 1: 0.8 } } ] }], swatches: {} };
      const tick = () => new Promise((r) => setTimeout(r, 0));
      const W = p.width, H = p.height;
-     const shot = async (press, art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const shot = async (press, art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); press.print(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
      const at = (a, x, y) => { const k = ((H - 1 - y) * W + x) * 4; return [a[k], a[k + 1], a[k + 2]]; };
      const cut = (a, x0, y0, w, h) => { const o = []; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) o.push(...at(a, x, y)); return o; };
      const diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
@@ -445,7 +445,7 @@ test("a run's own screens print as a press with those screens; its neighbour kee
        { type: "rect", x: 30, y: 50, w: 80, h: 70, inks: { 1: 0.6 } } ] }], swatches: {} };
      const tick = () => new Promise((r) => setTimeout(r, 0));
      const W = p.width, H = p.height;
-     const shot = async (press, art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const shot = async (press, art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); press.print(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
      const at = (a, x, y) => { const k = ((H - 1 - y) * W + x) * 4; return [a[k], a[k + 1], a[k + 2]]; };
      const cut = (a, x0) => { const o = []; for (let y = 25; y < 155; y++) for (let x = x0; x < x0 + 130; x++) o.push(...at(a, x, y)); return o; };
      const diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
@@ -539,7 +539,7 @@ test("a run on its own paper prints as a press on that paper; its neighbour keep
        { type: "rect", x: 30, y: 50, w: 80, h: 70, inks: { 1: 0.6 } } ] }], swatches: {} };
      const tick = () => new Promise((r) => setTimeout(r, 0));
      const W = p.width, H = p.height;
-     const shot = async (press, art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const shot = async (press, art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); press.print(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
      const at = (a, x, y) => { const k = ((H - 1 - y) * W + x) * 4; return [a[k], a[k + 1], a[k + 2]]; };
      const cut = (a, x0) => { const o = []; for (let y = 22; y < 158; y++) for (let x = x0; x < x0 + 136; x++) o.push(...at(a, x, y)); return o; };
      const diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
@@ -642,7 +642,7 @@ test("cards in their own runs keep their inks on their paper: no bleed from the 
      const run = { ownSheet: true, inks: ["cornflower", "fluorescentRed", "black"], screens: [{ kind: "elliptical", lpi: 28, angle: 45 }, { kind: "line", lpi: 10, angle: 15 }] };
      const tick = () => new Promise((r) => setTimeout(r, 0));
      const W = p.width, H = p.height;
-     const shot = async (art) => { for (let i = 0; i < 300 && (i < 4 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const shot = async (art) => { for (let i = 0; i < 300 && (i < 4 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); press.print(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
      const at = (a, x, y) => { const k = ((H - 1 - y) * W + x) * 4; return [a[k], a[k + 1], a[k + 2]]; };
      const scene = async (pile, withVeil) => {
        const art = riso.artwork(press, { board: true });
@@ -692,7 +692,7 @@ test("a card without a run over a card in its own inks prints in the press's ink
        { type: "rect", x: 30, y: 130, w: 140, h: 30, inks: { 2: 0.9 } } ] }] };
      const tick = () => new Promise((r) => setTimeout(r, 0));
      const W = p.width, H = p.height;
-     const shot = async (art) => { for (let i = 0; i < 300 && (i < 4 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const shot = async (art) => { for (let i = 0; i < 300 && (i < 4 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); press.print(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
      const at = (a, x, y) => { const k = ((H - 1 - y) * W + x) * 4; return [a[k], a[k + 1], a[k + 2]]; };
      return (async () => {
        const alone = riso.artwork(press, { board: true });
@@ -714,4 +714,45 @@ test("a card without a run over a card in its own inks prints in the press's ink
   console.log(JSON.stringify(r));
   expect(r.mean).toBeLessThan(1);
   expect(r.far).toBeLessThan(20);
+});
+
+test("a run's new screens compile when the page is idle; the press's screens stand in until then", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(240, 200);
+     const off = Object.fromEntries(["edges", "tooth", "paperTexture", "pinholes", "streaks", "drift", "mottle"].map((e) => [e, false]));
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink"], screens: "dot", units: "px", seed: 3 });
+     press.effects = off; press.boil.rate = 0; press.boil.registration = 0;
+     for (const d of press.drums) { d.offset = [0, 0]; d.rotation = 0; }
+     const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 140, h: 140, items: [
+       { type: "rect", x: 0, y: 0, w: 140, h: 140, swatch: "paper", knockout: true },
+       { type: "rect", x: 10, y: 10, w: 120, h: 120, inks: { 0: 0.5, 1: 0.4 } } ] }] };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const W = p.width, H = p.height;
+     const read = () => { const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const diff = (a, b) => { let s = 0; for (let i = 0; i < a.length; i += 4) s += Math.abs(a[i] - b[i]); return s / (a.length / 4); };
+     return (async () => {
+       // The card on the press's screens, for reference.
+       const ref = riso.artwork(press, { board: true });
+       ref.place(card, { x: 40, y: 30, pinned: true, run: { inks: ["blue", "yellow"] } });
+       for (let i = 0; i < 40 && (i < 4 || ref.stats.pending); i++) { ref.lastKey = ""; ref.draw(); press.print(); await tick(); }
+       const pressScreens = read(); ref.remove();
+       const art = riso.artwork(press, { board: true });
+       art.place(card, { x: 40, y: 30, pinned: true, run: { inks: ["blue", "yellow"], screens: [{ kind: "line", lpi: 25, angle: 45 }, { kind: "square", lpi: 30 }] } });
+       for (let i = 0; i < 4; i++) { art.lastKey = ""; art.draw(); await tick(); }
+       press.lastKey = ""; press.print();
+       const first = read(), pendingThen = press.printer.pending;
+       let frames = 0;
+       for (; frames < 200 && (frames < 2 || art.stats.pending); frames++) { art.lastKey = ""; art.draw(); press.print(); await new Promise((r) => setTimeout(r, 10)); }
+       const later = read();
+       return { standIn: diff(first, pressScreens), own: diff(later, pressScreens), pendingThen, pendingAfter: press.printer.pending, frames };
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  expect(r.pendingThen).toBe(true);
+  expect(r.standIn).toBeLessThan(1);
+  expect(r.own).toBeGreaterThan(5);
+  expect(r.pendingAfter).toBe(false);
 });

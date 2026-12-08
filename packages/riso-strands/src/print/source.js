@@ -389,6 +389,34 @@ ${
 }
 
 /**
+ * The mark pass of a print of runs: discards every pixel but those whose owner prints in ink set
+ * `state.runSet`, so drawn with a stencil write it marks that set's pixels (the print then shades
+ * each pixel once, in its own set's pass). Reads the owner (the first drum's marks) and its row's
+ * set (the runs table), nothing else.
+ * @returns {string} A strands function, as source.
+ */
+export function markSource() {
+  return `function () {
+  const mk0 = p.uniformTexture(() => state.drums[0].marks);
+  const runs = p.uniformTexture(() => state.runs.table);
+  const runW = p.uniformFloat(() => state.runs.table.width);
+  const runSet = p.uniformFloat(() => state.runSet ?? 0);
+  p.filterColor.begin();
+  const size = p.filterColor.canvasSize;
+  const px = p.floor(p.filterColor.texCoord * size) + 0.5;
+  const row = p.floor(p.getTexture(mk0, px / size).b * 255.0 + 0.5);
+  const rowAt = p.max(row, 1.0) * 6.0 - 6.0;
+  const t5 = p.getTexture(runs, [(rowAt + 5.5) / runW, 0.5]);
+  const set = p.floor(t5.r * 255.0 + 0.5) * p.step(0.5, row);
+  if (p.abs(set - runSet) > 0.5) {
+    p.discard();
+  }
+  p.filterColor.set([0.0, 0.0, 0.0, 1.0]);
+  p.filterColor.end();
+}`;
+}
+
+/**
  * @param {PrintConfig} config
  * @returns {string} A strands function, as source.
  */
