@@ -95,7 +95,13 @@ what the measurements below are for.
   is the top card's where c ≥ 0.5, in a separate cut pass. A pixel straddling two cards reads both
   inks through one ink set: a sub-pixel colour error. Misregistered ink is clipped at the card's
   edge by its coverage, as ink can't leave the paper. To check by eye at 1× and 2× in the build.
-- **Phones:** memory budget and tile size.
+- **Turned cards:** separations are made unturned and resampled at the card's angle (placement,
+  tile visibility and hiding under cards all use the turned outline; misregistration turns with the
+  card; screens stay on the screen). Resampling softens edges by about half a pixel, most visible on
+  small type at 1×, where today draws them exactly at their angle. Check by eye; if it shows, make
+  separations a step finer (memory) or at the card's angle (remade when the tilt changes).
+- **Phones:** memory budget and tile size; the print pass and the board's compositing on a real
+  phone (a bench page, results saved for reading back).
 - **Overprint across cards:** the top card covers (cards are paper); real overprints between
   placements with different ink sets are left out.
 - **The look:** paper texture anchored to the board (as now) or to each card's own sheet; screens
