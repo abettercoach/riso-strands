@@ -66,9 +66,12 @@ import { bakeSources, printSource } from "./source.js";
  * @property {any} [atPin] Set by the printer: the same for pinned drawing (the canvas at zoom 1).
  * @property {any} [bakeAt] Set by the printer: where the baked fields sit.
  * @property {View} [textureView] Set by the printer: the view the texture is anchored by.
- * @property {{table: any, min?: number, fade?: number, coarsen?: number}} [runs] Placements printed
- *   on their own sheet: a 1-texel-high float table, two texels a row (origin x, y in device px and
- *   device px per sheet px; then the turn's cos, sin), alpha 1. The printer sets how they're zoomed out.
+ * @property {{table: any, sets?: {P?: number[][], boxes: number[][]}[], min?: number, fade?: number, coarsen?: number}} [runs]
+ *   Placements printed as their own runs: a 1-texel-high float table, three texels a row (origin
+ *   x, y in device px and device px per sheet px; the turn's cos, sin; the ink set, 1 on its own
+ *   sheet), alpha 1; and the ink sets other than the press's, each with its overlap colors and
+ *   where its placements are (canvas px).
+ * @property {number} [runSet] Set by the printer: the ink set this pass prints (0: the press's). The printer sets how they're zoomed out.
  */
 
 /** Rulings finer than this many device pixels per line on screen are coarsened (ADR-0009). */
@@ -301,7 +304,22 @@ export function createPrinter(p, config, state) {
     place(state, config, size);
     if (bakes.length > 0) bake(size);
     // A filter shader expects tex0; ours reads only the drums.
+    state.runSet = 0;
     drawFilter(p, shader, target, state.drums[0].framebuffer);
+    // Runs in their own inks: a pass per ink set, over its placements, each pixel kept by its
+    // owner's set (the same print, with that set's overlap colors).
+    const sets = config.runs && target ? (state.runs?.sets ?? []) : [];
+    if (sets.length) {
+      const P = state.P;
+      sets.forEach((set, k) => {
+        if (!set.P || !set.boxes.length) return;
+        state.P = set.P;
+        state.runSet = k + 1;
+        drawFilter(p, shader, target, state.drums[0].framebuffer, set.boxes);
+      });
+      state.P = P;
+      state.runSet = 0;
+    }
   }
 
   /** Bakes the still fields again when the view leaves the baked area or crosses a zoom step. */

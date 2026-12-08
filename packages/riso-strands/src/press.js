@@ -256,9 +256,10 @@ export class Press {
     this.cutUsed = false;
     /**
      * Set by the artwork's board (side line, #173) once a placement is printed on its own sheet:
-     * `{ table }`, its placements' frames; the print then reads each pixel's owner from the first
-     * drum's marks (blue) and puts the screens on the owner's sheet.
-     * @type {{table: any} | null}
+     * `{ table, sets }`, its placements' frames and the ink sets other than the press's (`inks`,
+     * `boxes` in canvas px); the print then reads each pixel's owner from the first drum's marks
+     * (blue), puts the screens on the owner's sheet if it has its own, and prints it in its inks.
+     * @type {{table: any, sets?: {inks: (string | undefined)[], boxes: number[][], P?: number[][]}[]} | null}
      */
     this.runs = null;
     /**
@@ -316,6 +317,8 @@ export class Press {
     this.lastKey = "";
     /** @type {{key: string, P: number[][]}} */
     this.colors = { key: "", P: [] };
+    /** Overlap colors of other ink sets (runs in their own inks), by set. @type {Map<string, number[][]>} */
+    this.setColors = new Map();
     /** Number of times the print shader actually ran (for tests and the perf meter). */
     this.renders = 0;
   }
@@ -560,6 +563,32 @@ export class Press {
   }
 
   /**
+   * The overlap colors for another ink set on the same drums (a run in its own inks): `inks[i]`
+   * on drum i, the press's ink where it names none. Same densities, order and paper. Cached by set.
+   * @param {(string | undefined)[]} inks
+   * @returns {number[][]}
+   */
+  overlapColorsFor(inks) {
+    const names = this.drums.map((d, i) => inks[i] ?? d.inkName ?? d.ink);
+    const density = this.drums.map((d) => d.density);
+    const paper = paperRGB(this.paper);
+    const key = JSON.stringify([names, density, this.order, paper]);
+    let P = this.setColors.get(key);
+    if (!P) {
+      const prim = neugebauerPrimaries({
+        inks: names.map((n) => getInk(n)),
+        density,
+        order: this.order,
+        paper,
+      });
+      P = Array.from({ length: prim.length / 3 }, (_, m) => [prim[3 * m], prim[3 * m + 1], prim[3 * m + 2]]);
+      if (this.setColors.size > 64) this.setColors.clear();
+      this.setColors.set(key, P);
+    }
+    return P;
+  }
+
+  /**
    * The linear sRGB color of solid ink on the drums named (paper if none).
    * @param {(number | string)[]} inks Ink names or drum indices.
    */
@@ -633,8 +662,11 @@ export class Press {
     for (const d of this.drums) d.updateUniforms(k, pd, jitter[d.index]);
     if (show === "print") {
       this.updateColors();
+      for (const set of this.runs?.sets ?? []) set.P = this.overlapColorsFor(set.inks);
     } else {
       this.masterView(this.drum(/** @type {number | string} */ (show)).index);
+      // A master is the drum's stencil, whatever ink a run prints it in.
+      for (const set of this.runs?.sets ?? []) set.P = this.state.P;
     }
     const key = JSON.stringify([
       this.printerKey,
@@ -642,6 +674,7 @@ export class Press {
       this.state.view,
       this.state.sheet,
       this.state.P,
+      this.runs?.sets?.map((s) => [s.P, s.boxes]),
       this.state.fx,
       this.state.fields,
       this.state.pins,

@@ -86,7 +86,7 @@ function child(
  * @property {number} rotate Degrees, about the root frame's center.
  * @property {boolean} pinned
  * @property {boolean} frame Print the root frame's border and clip.
- * @property {{tint?: number, ownSheet?: boolean}} [run] Printed as its own run: `tint` multiplies
+ * @property {{tint?: number, ownSheet?: boolean, inks?: string[]}} [run] Printed as its own run: `tint` multiplies
  *   every ink amount.
  */
 
