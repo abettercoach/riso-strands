@@ -63,9 +63,13 @@ what the measurements below are for.
      a row number naming the placement's print settings.
    - *The print:* one full-screen pass, as today's (screens, paper, texture, effects, pinned look),
      reading per pixel the row's inks, screens and amounts.
-2. **Print settings per placement, as data.** A placement may name its own inks (an ink set, up to
-   the press's slot count), screens (kind, ruling, angle per slot), registration and an amount
-   multiplier (a fade); unnamed ones take the press's. Inks: the print reads each ink set's
+2. **A placement can be printed as its own run** (owner, 2026-12-08: the name; riso printers speak of
+   a print run, and a card printed separately is one): `art.place(artwork, { run })`, `placed.move({
+   run })`, with `run.inks` (an ink set, up to the press's slot count), `run.screens` (kind, ruling,
+   angle per slot), `run.registration` (each slot's shift and turn, as a drum's offset and rotation)
+   and `run.tint`, 0–1, every ink amount multiplied (a fade: on a riso, less ink, never opacity;
+   owner, 2026-12-08: fades as data, so apps stop rebuilding artwork per step). Unnamed fields take
+   the press's. All are data: changing them makes no new separation. Inks: the print reads each ink set's
    overprint colours (the measured model, per set, made on the CPU when a set first appears) from a
    uniform array of the sets on screen (up to 8), indexed by the pixel's row. Screens: one print
    variant per screen set in use (kinds compiled in, as today), each drawn over its own placements'
@@ -80,7 +84,17 @@ what the measurements below are for.
    at the size it's placed, made in idle frames a few milliseconds at a time; past a frame's
    budget, the nearest level already made stands in, scaled, and is refined in later frames. An app
    can hint at a size to come (a deck about to spread); `art.ready()` also waits for separations.
-5. **Sketches drawing straight into drums keep today's single press.** The board is the artwork
+5. **Exact at rest, resampled in motion.** A placement at rest is shown from a separation made at
+   its exact scale and angle, its position snapped to whole device pixels (at most half a pixel), so
+   type and edges are as sharp as today's, which draws everything at its final place. While a
+   placement moves, turns or zooms, the nearest separation already made is resampled (about half a
+   pixel softer, hidden by the motion) and the exact one is made when it settles, within the frame
+   budget. (In the app's session, a card's tilt changes on 6.3% of its placements, ~8 angles per
+   card: separations per angle would cost memory and remaking for no visible gain.)
+6. **The look, as settings:** the paper's texture anchored to the board (one sheet under everything,
+   as now) or to each run's own sheet; screens anchored to the screen (the pinned look) or to each
+   run's sheet. The app: paper on the board (owner, 2026-12-08).
+7. **Sketches drawing straight into drums keep today's single press.** The board is the artwork
    package's path; `drum.draw`, swatches and `drum.framebuffer` work as now.
 
 ## Open, to settle before acceptance
@@ -120,9 +134,8 @@ what the measurements below are for.
   phone (a bench page, results saved for reading back).
 - **Overprint across cards:** the top card covers (cards are paper); real overprints between
   placements with different ink sets are left out.
-- **The look:** paper texture anchored to the board (as now) or to each card's own sheet; screens
-  anchored to the screen (the pinned look) or to the card. Owner's call.
-- **Names** (rule 11) for the per-placement settings (a placement printed "as its own run"?).
+- **Names** of the settings in decision 6 and of `registration` (rule 11), checked against what
+  printers call them, in the build's PR.
 
 ## Consequences
 - Moving, zooming within a level, dragging, fading and restyling cards cost the print pass and a
