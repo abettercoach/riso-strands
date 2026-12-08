@@ -1,6 +1,6 @@
 {
   "name": "riso-strands-artwork",
-  "version": "0.3.0-runs.1",
+  "version": "0.3.0-runs.2",
   "private": true,
   "description": "Artwork for riso.strands: shapes, type, patterns and masks as data, printed by the press.",
   "type": "module",
