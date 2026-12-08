@@ -1,5 +1,11 @@
 # Changelog
 
+## Side line: 0.3.0-runs.8 (unreleased)
+
+- A run on its own paper (board only): `run: { paper: "kraft" }` (a name from `riso.papers`, or
+  [r, g, b] 0–255). Its paper shows where it's bare and its inks' overprints are measured on it;
+  around it, the press's paper. Changing it makes nothing new.
+
 ## 0.3.0-runs.7 (2026-12-08), side line (#173): not a beta
 
 - A run's own screens (#176, board only): `run: { screens: [{ kind: "line", lpi: 30, angle: 45 }] }`,

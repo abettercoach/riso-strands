@@ -601,7 +601,7 @@ export function createBoard(art, options = {}) {
       const pd = press.density();
       /** @type {number[]} */
       const rows = [];
-      /** @type {Map<string, {inks: (string | undefined)[], registration?: any[], screenSpec?: any[], boxes: number[][]}>} */
+      /** @type {Map<string, {inks: (string | undefined)[], registration?: any[], screenSpec?: any[], paper?: any, boxes: number[][]}>} */
       const sets = new Map();
       const rowOf = plan.map(({ pl, lay }) => {
         /** @type {any[]} */
@@ -609,20 +609,29 @@ export function createBoard(art, options = {}) {
         const reg = pl.run?.registration;
         const scr = pl.run?.screens;
         const ownScr = Array.isArray(scr) && scr.length > 0;
+        const paper = pl.run?.paper;
+        const ownPaper = paper !== undefined && JSON.stringify(paper) !== JSON.stringify(press.paper);
         const ownInks = inks.some((n, i) => n && n !== (press.drums[i]?.inkName ?? null));
         const ownReg = Array.isArray(reg) && reg.length > 0;
-        if ((!pl.run?.ownSheet && !ownInks && !ownReg && !ownScr) || rows.length >= ROWS * 12) return 0;
+        if ((!pl.run?.ownSheet && !ownInks && !ownReg && !ownScr && !ownPaper) || rows.length >= ROWS * 12)
+          return 0;
         let set = 0;
-        if (ownInks || ownReg || ownScr) {
+        if (ownInks || ownReg || ownScr || ownPaper) {
           const named = press.drums.map(
             (/** @type {any} */ _d, /** @type {number} */ i) => inks[i] ?? undefined,
           );
-          const key = JSON.stringify([named, ownReg ? reg : null, ownScr ? scr : null]);
+          const key = JSON.stringify([
+            named,
+            ownReg ? reg : null,
+            ownScr ? scr : null,
+            ownPaper ? paper : null,
+          ]);
           if (!sets.has(key))
             sets.set(key, {
               inks: named,
               ...(ownReg ? { registration: reg } : {}),
               ...(ownScr ? { screenSpec: scr } : {}),
+              ...(ownPaper ? { paper } : {}),
               boxes: [],
             });
           set = [...sets.keys()].indexOf(key) + 1;

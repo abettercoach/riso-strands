@@ -259,7 +259,7 @@ export class Press {
      * `{ table, sets }`, its placements' frames and the ink sets other than the press's (`inks`,
      * `boxes` in canvas px); the print then reads each pixel's owner from the first drum's marks
      * (blue), puts the screens on the owner's sheet if it has its own, and prints it in its inks.
-     * @type {{table: any, sets?: {inks: (string | undefined)[], registration?: {offset?: number[], rotation?: number}[], screenSpec?: {kind?: string, lpi?: number, angle?: number}[], boxes: number[][], P?: number[][], misregister?: number[][], screens?: {kinds: string[], cells: number[], angles: number[]}}[]} | null}
+     * @type {{table: any, sets?: {inks: (string | undefined)[], paper?: string | number[], registration?: {offset?: number[], rotation?: number}[], screenSpec?: {kind?: string, lpi?: number, angle?: number}[], boxes: number[][], P?: number[][], misregister?: number[][], screens?: {kinds: string[], cells: number[], angles: number[]}}[]} | null}
      */
     this.runs = null;
     /**
@@ -564,14 +564,16 @@ export class Press {
 
   /**
    * The overlap colors for another ink set on the same drums (a run in its own inks): `inks[i]`
-   * on drum i, the press's ink where it names none. Same densities, order and paper. Cached by set.
+   * on drum i, the press's ink where it names none, on its own paper or the press's. Same
+   * densities and order. Cached by set.
    * @param {(string | undefined)[]} inks
+   * @param {string | number[]} [paperName]
    * @returns {number[][]}
    */
-  overlapColorsFor(inks) {
+  overlapColorsFor(inks, paperName) {
     const names = this.drums.map((d, i) => inks[i] ?? d.inkName ?? d.ink);
     const density = this.drums.map((d) => d.density);
-    const paper = paperRGB(this.paper);
+    const paper = paperRGB(paperName ?? this.paper);
     const key = JSON.stringify([names, density, this.order, paper]);
     let P = this.setColors.get(key);
     if (!P) {
@@ -662,7 +664,7 @@ export class Press {
     for (const d of this.drums) d.updateUniforms(k, pd, jitter[d.index]);
     if (show === "print") {
       this.updateColors();
-      for (const set of this.runs?.sets ?? []) set.P = this.overlapColorsFor(set.inks);
+      for (const set of this.runs?.sets ?? []) set.P = this.overlapColorsFor(set.inks, set.paper);
       // A run's own screens: kind, ruling (lpi) and angle per drum, the press's where it names none.
       for (const set of this.runs?.sets ?? []) {
         if (!set.screenSpec) {
