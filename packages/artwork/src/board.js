@@ -8,8 +8,9 @@
 //   frame:      O(D · k_vis · P) texture reads (k_vis: placements still visible over a pixel)
 //   separation: one draw of one artwork, when its content or level is new
 //
-// A tile is two textures: A = slots 0–2 and coverage; B = slots 3–4, the cut mark, and which drums
-// it cuts (a bit each, read unfiltered: each drum's marks hold only its own shapes' cut).
+// A tile is two textures: A = slots 0–2 and coverage; B = slots 3–4, the cut mark, and each drum's
+// state there (read unfiltered): left alone, covered, or covered and cut. A shape covers only the
+// drums it inks or knocks out, so a placement over others leaves their other drums as they are.
 // Separations are drawn into drums cleared to transparent, so the marks layer's alpha holds what
 // the artwork covers (ink or paper): the coverage, max over the drums.
 
@@ -50,7 +51,7 @@ void main() {
   vec2 uv = mix(uRegion.xy, uRegion.zw, vUv);
   outColor = vec4(texture(d0, uv).r, uDrums > 1.5 ? texture(d1, uv).r : 0.0, uDrums > 2.5 ? texture(d2, uv).r : 0.0, cover(uv));
 }`;
-/** Drums → a tile: slots 3–4, the cut mark and the drums it belongs to. */
+/** Drums → a tile: slots 3–4, the cut mark, and each drum's state, 0 left alone, 1 covered, 2 covered and cut, in base 3. */
 const COPY_B = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -66,8 +67,13 @@ void main() {
   vec4 d = uDrums > 3.5 ? texture(m3, uv) : vec4(0);
   vec4 e = uDrums > 4.5 ? texture(m4, uv) : vec4(0);
   float cut = max(max(max(a.r, b.r), max(c.r, d.r)), e.r);
-  float bits = step(0.004, a.r) + 2.0 * step(0.004, b.r) + 4.0 * step(0.004, c.r) + 8.0 * step(0.004, d.r) + 16.0 * step(0.004, e.r);
-  outColor = vec4(uDrums > 3.5 ? texture(d3, uv).r : 0.0, uDrums > 4.5 ? texture(d4, uv).r : 0.0, cut, bits / 255.0);
+  vec4 m[5] = vec4[5](a, b, c, d, e);
+  float state = 0.0, place = 1.0;
+  for (int k = 0; k < 5; k++) {
+    state += place * (step(0.004, m[k].a) + step(0.004, m[k].r) * step(0.004, m[k].a));
+    place *= 3.0;
+  }
+  outColor = vec4(uDrums > 3.5 ? texture(d3, uv).r : 0.0, uDrums > 4.5 ? texture(d4, uv).r : 0.0, cut, state / 255.0);
 }`;
 /**
  * A tile into one drum and its marks layer at once (two outputs, as #170 draws ink and marks),
@@ -83,13 +89,15 @@ layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outMarks;
 void main() {
   vec4 a = texture(tA, vUv), b = texture(tB, vUv);
-  float c = a.a;
+  // This drum's state here: the nearest texel's (filtering would mix them). Left alone, nothing
+  // under it is covered; covered, by the placement's coverage.
+  ivec2 sz = textureSize(tB, 0);
+  int state = int(texelFetch(tB, clamp(ivec2(vUv * vec2(sz)), ivec2(0), sz - 1), 0).a * 255.0 + 0.5);
+  int mineState = (state / int(pow(3.0, uSlot) + 0.5)) % 3;
+  float c = a.a * float(mineState > 0);
   if (c <= 0.0) discard;
   float v = uSlot < 0.5 ? a.r : uSlot < 1.5 ? a.g : uSlot < 2.5 ? a.b : uSlot < 3.5 ? b.r : b.g;
-  // Whether the cut is this drum's: the nearest texel's bits (filtering would mix them).
-  ivec2 sz = textureSize(tB, 0);
-  int bits = int(texelFetch(tB, clamp(ivec2(vUv * vec2(sz)), ivec2(0), sz - 1), 0).a * 255.0 + 0.5);
-  float mine = float((bits >> int(uSlot + 0.5)) & 1);
+  float mine = float(mineState == 2);
   vec4 marks = vec4(b.b * mine, uPinned * c, 0.0, c);
   // Tint: less ink, the coverage (paper) unchanged.
   v *= uRunTint;
@@ -179,16 +187,21 @@ function boxOf(artwork) {
 }
 
 /**
- * Whether the artwork is a card: a root frame with something solid filling it (a rect covering the
- * frame, no pattern, not added or inverted), so what's under its paper doesn't show.
+ * Whether the artwork is a card: a root frame filled with paper (a rect covering the frame that
+ * covers every drum: a knockout, or paper; no pattern, not added or inverted), so what's under it
+ * doesn't show.
  * @param {any} artwork
  */
 function opaque(artwork) {
   const root = rootOf(artwork);
   if (!root) return false;
+  const inks = (/** @type {any} */ it) => it.inks ?? artwork.swatches?.[it.swatch ?? ""]?.inks ?? {};
+  const paper = (/** @type {any} */ it) =>
+    it.knockout || Object.values(inks(it)).every((v) => !(typeof v === "number" ? v > 0 : true));
   return (root.items ?? []).some(
     (/** @type {any} */ it) =>
       it.type === "rect" &&
+      paper(it) &&
       !it.pattern &&
       !it.rotate &&
       !(it.mode === "add" || it.mode === "invert") &&
@@ -626,7 +639,9 @@ export function createBoard(art, options = {}) {
         p._renderer._applyBlendMode();
         gl.disable(gl.BLEND);
         gl.colorMask(false, false, true, false);
-        plan.forEach(({ lay }, n) => {
+        // Cards and own sheets own what they cover; an overlay (a label, a veil) leaves the owner.
+        plan.forEach(({ pl, lay }, n) => {
+          if (!rowOf[n] && !opaque(pl.artwork)) return;
           ownerSh.setUniform("uRow", rowOf[n]);
           for (const t of lay.tiles) {
             if (!t.e) continue;

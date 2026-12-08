@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0-runs.4 (2026-12-08), side line (#173): not a beta
+
+- Fix: on the board, a placement covered every drum wherever it covered anything, so an overlay in
+  one ink (an app's landing veil, a label) erased the other inks under it, and a frame filled with
+  one ink hid what was under it as paper would. Each tile now keeps, per drum, whether the placement
+  left it alone, covered it, or covered and cut it (in the byte that held the cut bits: no more
+  memory), and only paper or a knockout hides what's under it.
+
 ## 0.3.0-runs.3 (2026-12-08), side line (#173): not a beta
 
 - `press.display.texture = "canvas"`: the paper's and the ink's texture (tooth, paper texture,

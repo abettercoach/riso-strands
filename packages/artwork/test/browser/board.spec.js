@@ -195,3 +195,46 @@ test("on its own sheet, a card's dots move, scale and turn with it; on the press
   expect(r.own.turned).toBeLessThan(2);
   expect(r.press.turned).toBeGreaterThan(4);
 });
+
+test("a shape covers only the drums it inks or knocks out: an overlay in one ink leaves the others under it", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(300, 200);
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue", "yellow"], screens: "solid", effects: false, units: "px" });
+     for (const d of press.drums) d.offset = [0, 0];
+     const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 160, h: 120, items: [
+       { type: "rect", x: 0, y: 0, w: 160, h: 120, swatch: "paper", knockout: true },
+       { type: "rect", x: 10, y: 10, w: 140, h: 100, inks: { 0: 0.5, 1: 0.6, 2: 0.4 } } ] }], swatches: {} };
+     // A landing's dark layer: one ink, over everything, no frame.
+     const veil = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: 300, h: 200, inks: { 3: 0.3 } }] };
+     // A label in one ink over the card; and a full frame of one ink (not paper) over the card.
+     const label = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: 60, h: 30, inks: { 0: 1 } }] };
+     const tintFrame = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 300, h: 200, items: [{ type: "rect", x: 0, y: 0, w: 300, h: 200, inks: { 2: 0.2 } }] }] };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const read = () => press.drums.map((d) => { d.framebuffer.loadPixels(); return Array.from(d.framebuffer.pixels); });
+     const run = async (board, extra) => {
+       const art = riso.artwork(press, board ? { board: true } : {});
+       art.place(card, { x: 20, y: 20, pinned: true });
+       for (const [a, x, y] of extra) art.place(a, { x, y, pinned: true });
+       for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); }
+       const out = read();
+       art.remove();
+       return out;
+     };
+     const W = p.width;
+     const at = (layers, x, y) => layers.map((l) => l[(y * W + x) * 4]);
+     return (async () => {
+       const out = {};
+       for (const [name, extra] of [["veil", [[veil, 0, 0]]], ["label", [[label, 40, 40]]], ["tintFrame", [[tintFrame, 0, 0]]]]) {
+         const want = await run(false, extra), got = await run(true, extra);
+         out[name] = { want: at(want, 60, 60), got: at(got, 60, 60) };
+       }
+       return out;
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  for (const k of Object.keys(r))
+    r[k].want.forEach((v, i) => expect(Math.abs(r[k].got[i] - v)).toBeLessThan(3));
+});
