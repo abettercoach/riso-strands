@@ -58,6 +58,10 @@ export const EFFECTS = /** @type {const} */ ([
  *   pinned mark and anchor those pixels' screen and texture to the canvas.
  * @property {boolean} [cut] Some drawing is cut by the stencil (ADR-0016): read the drums' cut
  *   mark, and there screen the tint and take the edge from the drawing's own coverage.
+ * @property {boolean} [runs] Some placements are printed on their own sheet (the artwork's board,
+ *   side line #173): read each pixel's owner from the first drum's marks (blue, a row of
+ *   `state.runs.table`), and there put the screens on that placement's sheet: they move, turn and
+ *   scale with it.
  */
 
 /** @param {number} x */
@@ -159,7 +163,7 @@ const wobble = (i) => `  const wq${i} = sp${i} / tu * 0.15 + oWobble${i};
  * @param {Set<Effect>} fx
  * @param {Map<string, string>} baked Baked field name → where to read it.
  */
-function drumSource(i, screen, fx, baked, pinned = false, cut = false) {
+function drumSource(i, screen, fx, baked, pinned = false, cut = false, runs = false) {
   const d = `state.drums[${i}]`;
   const tu = fx.size > 0 || screen === "grain";
   const solid = fx.has("mottle");
@@ -218,6 +222,21 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     s += `  const rag${i} = (${n} - 0.5) * fxEdges;\n`;
   }
 
+  // Printed on its own sheet: the screen in the owner's frame (its turn, its size on screen), with
+  // no phase; coarsened or faded by its own size. Grain stays on the sheet.
+  const own = runs && screen !== "solid" && screen !== "grain";
+  if (own) {
+    s += `  const cb${i} = p.uniformFloat(() => ${d}.cell);
+  const sq${i} = sp${i} - [rA.x, rA.y];
+  const spr${i} = p.mix(sp${i}, [rB.x * sq${i}.x + rB.y * sq${i}.y, rB.x * sq${i}.y - rB.y * sq${i}.x], own);
+  let co${i} = p.max(cb${i} * rA.z, 0.01);
+  co${i} = co${i} * p.mix(1.0, p.exp2(p.max(p.ceil(p.log2(runMin / co${i})), 0.0)), runCoarsen);
+  const cellr${i} = p.mix(cell${i}, co${i}, own);
+  const phr${i} = ph${i} * (1.0 - own);
+  const scrr${i} = p.mix(scr${i}, p.mix(1.0, p.smoothstep(runMin * 0.55, runMin * 1.1, co${i}), runFade), own);
+`;
+  }
+  const screenStart = s.length;
   const rot = (/** @type {string} */ v) =>
     `[p.cos(ang${i}) * ${v}.x - p.sin(ang${i}) * ${v}.y, p.sin(ang${i}) * ${v}.x + p.cos(ang${i}) * ${v}.y] / cell${i} + [ph${i}.x, ph${i}.y]`;
   if (screen === "dot") {
@@ -306,6 +325,15 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   }
   // Zoomed far out (view.far "fade"), the screen gives way to the tone it averages to.
   if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});\n`;
+  if (own)
+    s =
+      s.slice(0, screenStart) +
+      s
+        .slice(screenStart)
+        .replace(
+          new RegExp(`\\b(sp|cell|ph|scr)${i}\\b`, "g"),
+          (_, n) => `${n === "sp" ? "spr" : `${n}r`}${i}`,
+        );
   if (cut) s += `  a${i} = p.mix(a${i}, a${i} * cutw${i}, isCut${i});\n`;
 
   // The ink film varies; the stencil doesn't. So these multiply the screened coverage, and a
@@ -413,7 +441,7 @@ export function printSource(config) {
 `;
   // Each drum's marks layer, one sampler for both of its marks: a GPU has 16 texture units, and
   // five drums with their marks and the print's own textures come close.
-  if (pinned || config.cut)
+  if (pinned || config.cut || config.runs)
     for (let i = 0; i < drums; i++)
       s += `  const mk${i} = p.uniformTexture(() => state.drums[${i}].marks);\n`;
   if (pinned) {
@@ -421,6 +449,20 @@ export function printSource(config) {
     s += "  let pin = 0.0;\n";
     for (let i = 0; i < drums; i++) s += `  pin = p.max(pin, p.getTexture(mk${i}, px / size).g);\n`;
     s += "  pin = p.step(0.5, pin);\n";
+  }
+  if (config.runs) {
+    // The owner: a row of the runs table (two texels: origin x, y and size; turn cos, sin), 0 for none.
+    s += `  const runs = p.uniformTexture(() => state.runs.table);
+  const runW = p.uniformFloat(() => state.runs.table.width);
+  const runMin = p.uniformFloat(() => state.runs.min);
+  const runFade = p.uniformFloat(() => state.runs.fade);
+  const runCoarsen = p.uniformFloat(() => state.runs.coarsen);
+  const row = p.floor(p.getTexture(mk0, px / size).b * 255.0 + 0.5);
+  const own = p.step(0.5, row);
+  const rowAt = p.max(row, 1.0) * 2.0 - 2.0;
+  const rA = p.getTexture(runs, [(rowAt + 0.5) / runW, 0.5]);
+  const rB = p.getTexture(runs, [(rowAt + 1.5) / runW, 0.5]);
+`;
   }
   // Where the print is anchored: the sheet through the view, or (pinned) the canvas.
   s +=
@@ -452,7 +494,8 @@ export function printSource(config) {
   } else if (sheet) {
     s += `  const fine = ${baked.get("fine")};\n`;
   }
-  for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked, pinned, !!config.cut);
+  for (let i = 0; i < drums; i++)
+    s += drumSource(i, screens[i], fx, baked, pinned, !!config.cut, !!config.runs);
   for (let i = 0; i < drums; i++) s += `  const b${i} = 1.0 - a${i};\n`;
   // Yule–Nielsen modified Neugebauer: Demichel weights over the 2^N overlap colors.
   s += "  const e = [invN, invN, invN];\n  let acc = [0.0, 0.0, 0.0];\n";

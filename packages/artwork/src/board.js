@@ -97,6 +97,22 @@ void main() {
   outMarks = marks;
 }`;
 
+/**
+ * Each pixel's owner into the first drum's marks (blue only, no blending): the top placement where
+ * it covers at least half the pixel, as a row of the runs table (0: on the press's sheet).
+ */
+const OWNER = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D tA; uniform float uRow;
+out vec4 outColor;
+void main() {
+  if (texture(tA, vUv).a < 0.5) discard;
+  outColor = vec4(0.0, 0.0, uRow / 255.0, 0.0);
+}`;
+/** Rows the runs table holds (the owner mark is 8 bits, 0 for none). */
+const ROWS = 255;
+
 /** FNV-1a of a string, for keying content. @param {string} s */
 function hashOf(s) {
   let h = 2166136261;
@@ -196,6 +212,9 @@ export function createBoard(art, options = {}) {
   const copyA = sh(COPY_A);
   const copyB = sh(COPY_B);
   const comp = sh(COMP);
+  const ownerSh = sh(OWNER);
+  /** The runs table: two float texels a row. @type {any} */
+  let table = null;
   const fb = (/** @type {number} */ w, /** @type {number} */ h) => {
     const f = p.createFramebuffer({
       width: w,
@@ -561,6 +580,66 @@ export function createBoard(art, options = {}) {
         }
         drum.touch();
       }
+      // Placements printed on their own sheet: their frames into the runs table, and every
+      // placement's owner row into the first drum's marks, in drawing order.
+      const pd = press.density();
+      /** @type {number[]} */
+      const rows = [];
+      const rowOf = plan.map(({ pl, lay }) => {
+        if (!pl.run?.ownSheet || rows.length >= ROWS * 8) return 0;
+        const o = lay.toDrum(0, 0);
+        const e = lay.toDrum(1, 0);
+        const k = pd / dd;
+        const dx = (e[0] - o[0]) * k;
+        const dy = (e[1] - o[1]) * k;
+        const len = Math.hypot(dx, dy) || 1;
+        const perUnit = INCHES[/** @type {keyof typeof INCHES} */ (pl.artwork.units ?? "px")] / INCHES.px;
+        // Colour only, alpha 1: p5 keeps framebuffer colour premultiplied by its alpha.
+        rows.push(o[0] * k, o[1] * k, len / (pd * perUnit), 1, dx / len, dy / len, 0, 1);
+        return rows.length / 8;
+      });
+      if (rows.length && !table) {
+        table = p.createFramebuffer({
+          width: ROWS * 2,
+          height: 1,
+          density: 1,
+          format: p.FLOAT,
+          textureFiltering: p.NEAREST,
+          antialias: false,
+          depth: false,
+        });
+        press.runs = { table };
+      }
+      if (table) {
+        const px = new Float32Array(ROWS * 2 * 4);
+        px.set(rows.slice(0, px.length));
+        table.pixels = px;
+        table.updatePixels();
+      }
+      if (rows.length) {
+        const m = press.drums[0].marks;
+        m.begin();
+        p.push();
+        p.noStroke();
+        p.shader(ownerSh);
+        p.blendMode(p.REPLACE);
+        p._renderer._applyBlendMode();
+        gl.disable(gl.BLEND);
+        gl.colorMask(false, false, true, false);
+        plan.forEach(({ lay }, n) => {
+          ownerSh.setUniform("uRow", rowOf[n]);
+          for (const t of lay.tiles) {
+            if (!t.e) continue;
+            ownerSh.setUniform("tA", t.e.a);
+            const [c0, c1, , c3] = t.cs;
+            quad(ownerSh, DW, DH, c0, [c1[0] - c0[0], c1[1] - c0[1]], [c3[0] - c0[0], c3[1] - c0[1]]);
+          }
+        });
+        gl.colorMask(true, true, true, true);
+        gl.enable(gl.BLEND);
+        p.pop();
+        m.end();
+      }
       evict();
       board.pending = pending;
       stats.tiles = tiles.size;
@@ -569,6 +648,8 @@ export function createBoard(art, options = {}) {
     clear,
     remove() {
       clear();
+      table?.remove();
+      if (press.runs?.table === table) press.runs = null;
     },
   };
   return board;
