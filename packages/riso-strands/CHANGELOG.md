@@ -1,6 +1,6 @@
 # Changelog
 
-## Side line: 0.3.0-runs (unreleased)
+## 0.3.0-runs.1 (2026-12-08), side line (#173): not a beta
 
 - The board (#174, draft ADR "Artwork printed as separate runs on one board"):
   `riso.artwork(press, { board: true })` keeps each placement as separations (tiles of 512 × 512 at
