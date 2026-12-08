@@ -1,6 +1,6 @@
 # Changelog
 
-## Side line: 0.3.0-runs.5 (unreleased)
+## 0.3.0-runs.5 (2026-12-08), side line (#173): not a beta
 
 - A run in its own inks (#175, board only): `run: { inks: ["blue", "yellow"] }`, `inks[i]` on drum
   i (the press's where it names none). The same separations print in that set's measured overprint
