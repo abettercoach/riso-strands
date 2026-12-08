@@ -131,7 +131,7 @@ void main() {
   }
   outColor = vec4(0.0, 0.0, uRow / 255.0, 1.0);
 }`;
-/** Rows the runs table holds (the owner mark is 8 bits, 0 for none); three texels a row. */
+/** Rows the runs table holds (the owner mark is 8 bits, 0 for none); six texels a row. */
 const ROWS = 255;
 
 /** FNV-1a of a string, for keying content. @param {string} s */
@@ -811,10 +811,9 @@ export function createBoard(art, options = {}) {
       });
       if (rows.length && !table) {
         table = p.createFramebuffer({
-          width: ROWS * 3,
+          width: ROWS * 6,
           height: 1,
           density: 1,
-          format: p.FLOAT,
           textureFiltering: p.NEAREST,
           antialias: false,
           depth: false,
@@ -823,8 +822,22 @@ export function createBoard(art, options = {}) {
       }
       if (press.runs && press.runs.table === table) press.runs.sets = [...sets.values()];
       if (table) {
-        const px = new Float32Array(ROWS * 3 * 4);
-        px.set(rows.slice(0, px.length));
+        // 8-bit RGB, each value in 24-bit fixed point (float textures can't be rendered to on every
+        // GPU: not on iPhones); alpha 255, as p5's getTexture divides colour by alpha.
+        const px = new Uint8Array(ROWS * 6 * 4);
+        const put = (/** @type {number} */ at, /** @type {number} */ v) => {
+          const q = Math.max(0, Math.min(16777215, Math.round(v)));
+          px.set([(q >> 16) & 255, (q >> 8) & 255, q & 255, 255], at * 4);
+        };
+        for (let r = 0; r * 12 < rows.length && r < ROWS; r++) {
+          const [ox, oy, s, , c, sn, , , set, own, mask] = rows.slice(r * 12, r * 12 + 12);
+          put(r * 6, (ox + 32768) * 256);
+          put(r * 6 + 1, (oy + 32768) * 256);
+          put(r * 6 + 2, s * 262144);
+          put(r * 6 + 3, (c + 1) * 8388608);
+          put(r * 6 + 4, (sn + 1) * 8388608);
+          px.set([set, own, mask, 255], (r * 6 + 5) * 4);
+        }
         table.pixels = px;
         table.updatePixels();
       }

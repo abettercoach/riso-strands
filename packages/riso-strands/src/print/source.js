@@ -479,8 +479,10 @@ export function printSource(config) {
     s += "  pin = p.step(0.5, pin);\n";
   }
   if (config.runs) {
-    // The owner: a row of the runs table (three texels: origin x, y and size; the turn's cos, sin;
-    // its ink set, whether it's on its own sheet, and the drums it prints with, a bit each), 0 for none. This pass prints only the pixels
+    // The owner: a row of the runs table, 0 for none. Six 8-bit RGB texels a row (float textures
+    // can't be rendered to everywhere: not on iPhones), each value in 24-bit fixed point: origin x, y
+    // (device px, 1/256 px), size, the turn's cos, sin; then its ink set, whether it's on its own
+    // sheet and the drums it prints with (a bit each), a byte each. This pass prints only the pixels
     // whose owner's ink set is this pass's (0: the press's inks).
     s += `  const runs = p.uniformTexture(() => state.runs.table);
   const runSet = p.uniformFloat(() => state.runSet ?? 0);
@@ -491,10 +493,16 @@ export function printSource(config) {
   const runCoarsen = p.uniformFloat(() => state.runs.coarsen);
   const row = p.floor(p.getTexture(mk0, px / size).b * 255.0 + 0.5);
   const owned = p.step(0.5, row);
-  const rowAt = p.max(row, 1.0) * 3.0 - 3.0;
-  const rA = p.getTexture(runs, [(rowAt + 0.5) / runW, 0.5]);
-  const rB = p.getTexture(runs, [(rowAt + 1.5) / runW, 0.5]);
-  const rC = p.getTexture(runs, [(rowAt + 2.5) / runW, 0.5]);
+  const rowAt = p.max(row, 1.0) * 6.0 - 6.0;
+${[0, 1, 2, 3, 4, 5]
+  .map(
+    (k) => `  const runt${k} = p.getTexture(runs, [(rowAt + ${lit(k + 0.5)}) / runW, 0.5]);
+  const rund${k} = p.floor(runt${k}.r * 255.0 + 0.5) * 65536.0 + p.floor(runt${k}.g * 255.0 + 0.5) * 256.0 + p.floor(runt${k}.b * 255.0 + 0.5);`,
+  )
+  .join("\n")}
+  const rA = [rund0 / 256.0 - 32768.0, rund1 / 256.0 - 32768.0, rund2 / 262144.0, 1.0];
+  const rB = [rund3 / 8388608.0 - 1.0, rund4 / 8388608.0 - 1.0, 0.0, 1.0];
+  const rC = [p.floor(runt5.r * 255.0 + 0.5), p.floor(runt5.g * 255.0 + 0.5), p.floor(runt5.b * 255.0 + 0.5), 1.0];
   const own = owned * rC.y;
   const mine = 1.0 - p.step(0.5, p.abs(rC.x * owned - runSet));
 `;

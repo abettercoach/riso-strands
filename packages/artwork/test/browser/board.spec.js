@@ -179,7 +179,7 @@ test("on its own sheet, a card's dots move, scale and turn with it; on the press
          for (let y = 70; y < 150; y++) for (let x = 110; x < 210; x++) { ta.push(...at(flat, x, y)); tb.push(...at(turned, 269 - y, x - 50)); }
          // Dots, not flat tone: the card's pixels spread far apart.
          const spread = Math.max(...a) - Math.min(...a);
-         out[own ? "own" : "press"] = { moved: diff(a, b), scaled: diff(q, s2), turned: diff(ta, tb), table: !!press.runs, spread };
+         out[own ? "own" : "press"] = { moved: diff(a, b), scaled: diff(q, s2), turned: diff(ta, tb), table: !!press.runs, spread, format: press.runs?.table?.format ?? null };
          art.remove();
        }
        return out;
@@ -187,6 +187,8 @@ test("on its own sheet, a card's dots move, scale and turn with it; on the press
   );
   console.log(JSON.stringify(r));
   expect(r.own.table).toBe(true);
+  // 8-bit: float textures can't be rendered to on every GPU (not on iPhones).
+  expect(r.own.format).not.toBe("float");
   expect(r.own.spread).toBeGreaterThan(100);
   expect(r.own.moved).toBeLessThan(1);
   expect(r.press.moved).toBeGreaterThan(4);
