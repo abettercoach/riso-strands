@@ -620,3 +620,52 @@ test("at rest, turned, scaled and zoomed cards print as drawn exactly, not resam
   expect(r.exact.mean).toBeLessThan(r.resampled.mean * 0.75);
   expect(r.exact.far).toBeLessThan(r.resampled.far);
 });
+
+test("cards in their own runs keep their inks on their paper: no bleed from the card under, and an overlay over them stays whole", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(360, 300);
+     // The press's own misregistration stays (it's what carries ink across edges); the boil doesn't.
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue", "black"], screens: ["dot", "dot", "dot", "solid"], units: "px", seed: 3 });
+     press.boil.rate = 0; press.boil.registration = 0;
+     const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 160, h: 160, corner: 8, items: [
+       { type: "rect", x: 0, y: 0, w: 160, h: 160, swatch: "paper", knockout: true },
+       { type: "rect", x: 0, y: 0, w: 70, h: 90, inks: { 0: 0.8 } },
+       { type: "rect", x: 0, y: 60, w: 160, h: 100, inks: { 1: 0.9 } },
+       { type: "rect", x: 80, y: 0, w: 80, h: 160, inks: { 2: 0.6 } } ] }] };
+     // A landing's veil: one black ink the cards don't print with, over everything.
+     const veil = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: 360, h: 300, inks: { 3: 0.5 } }] };
+     const run = { ownSheet: true, inks: ["cornflower", "fluorescentRed", "black"], screens: [{ kind: "elliptical", lpi: 28, angle: 45 }, { kind: "line", lpi: 10, angle: 15 }] };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const W = p.width, H = p.height;
+     const shot = async (art) => { for (let i = 0; i < 300 && (i < 4 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const at = (a, x, y) => { const k = ((H - 1 - y) * W + x) * 4; return [a[k], a[k + 1], a[k + 2]]; };
+     const scene = async (pile, withVeil) => {
+       const art = riso.artwork(press, { board: true });
+       if (pile) { art.place(card, { x: 92, y: 92, rotate: 3, pinned: true, run }); art.place(card, { x: 96, y: 86, rotate: 1, pinned: true, run }); }
+       art.place(card, { x: 100, y: 80, rotate: -2, pinned: true, run });
+       if (withVeil) art.place(veil, { x: 0, y: 0, pinned: true });
+       const a = await shot(art); art.remove(); return a;
+     };
+     // The top card's own frame: inside its paper, how far from its edge (corners left out).
+     const th = 2 * Math.PI / 180;
+     const edge = (x, y) => { const dx = x + 0.5 - 180, dy = y + 0.5 - 160, lx = Math.cos(th) * dx - Math.sin(th) * dy + 80, ly = Math.sin(th) * dx + Math.cos(th) * dy + 80; if ((lx < 12 || lx > 148) && (ly < 12 || ly > 148)) return -99; return Math.min(lx, ly, 160 - lx, 160 - ly); };
+     return (async () => {
+       const alone = await scene(false, false), pile = await scene(true, false), veiled = await scene(true, true);
+       let bleed = 0, gaps = 0, n = 0;
+       for (let y = 50; y < 270; y++) for (let x = 70; x < 300; x++) {
+         const e = edge(x, y);
+         // 2–8 px inside the top card: as the card alone (the rim pixel itself blends what's under).
+         if (e >= 2 && e <= 8) { const a = at(alone, x, y), b = at(pile, x, y); if ((Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])) / 3 > 40) bleed++; }
+         // Within 4 px of its edge, either side: the veil darkens every pixel not already dark.
+         if (e > -4 && e < 4 && e !== -99) { const a = at(pile, x, y), b = at(veiled, x, y); if (a[0] + a[1] + a[2] < 200) continue; n++; if (a[0] + a[1] + a[2] - (b[0] + b[1] + b[2]) < 30) gaps++; }
+       }
+       return { bleed, gaps, ring: n };
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  expect(r.bleed).toBeLessThan(10);
+  expect(r.gaps).toBeLessThan(r.ring * 0.02);
+});

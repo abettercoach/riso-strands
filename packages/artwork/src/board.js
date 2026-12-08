@@ -424,6 +424,34 @@ export function createBoard(art, options = {}) {
     return { L, bx, tiles: out, toDrum, DW, DH, scratchAt };
   }
 
+  /** The drums an artwork prints with, a bit each (cached). @type {WeakMap<object, number>} */
+  const masks = new WeakMap();
+  /** @param {any} artwork */
+  function inkMaskOf(artwork) {
+    const known = masks.get(artwork);
+    if (known !== undefined) return known;
+    let m = 0;
+    const drumOf = (/** @type {string} */ k) =>
+      /^\d+$/.test(k) ? Number(k) : press.drums.findIndex((/** @type {any} */ d) => d.inkName === k);
+    const add = (/** @type {any} */ inks) => {
+      for (const [k, v] of Object.entries(inks ?? {})) {
+        const d = drumOf(k);
+        if (d >= 0 && (typeof v !== "number" || v > 0)) m |= 1 << d;
+      }
+    };
+    /** @param {any[]} items */
+    const walk = (items) => {
+      for (const it of items ?? []) {
+        add(it.inks ?? artwork.swatches?.[it.swatch ?? ""]?.inks);
+        if (it.border) add(artwork.swatches?.[it.border.swatch ?? ""]?.inks);
+        if (it.items) walk(it.items);
+      }
+    };
+    walk(artwork.items);
+    masks.set(artwork, m);
+    return m;
+  }
+
   /** How long each placement has stood still (draws), by what places it. @type {WeakMap<object, {sig: string, n: number}>} */
   const still = new WeakMap();
 
@@ -767,7 +795,7 @@ export function createBoard(art, options = {}) {
         const perUnit = INCHES[/** @type {keyof typeof INCHES} */ (pl.artwork.units ?? "px")] / INCHES.px;
         // Colour only, alpha 1: p5 keeps framebuffer colour premultiplied by its alpha.
         rows.push(o[0] * k, o[1] * k, len / (pd * perUnit), 1, dx / len, dy / len, 0, 1);
-        rows.push(set, pl.run?.ownSheet ? 1 : 0, 0, 1);
+        rows.push(set, pl.run?.ownSheet ? 1 : 0, inkMaskOf(pl.artwork), 1);
         return rows.length / 12;
       });
       if (rows.length && !table) {
