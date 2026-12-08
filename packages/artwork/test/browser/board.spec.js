@@ -59,6 +59,14 @@ test("the board prints what drawing every shape prints: turned, stacked, overlap
          for (let i = 0; i < W * H; i++) { const d = Math.abs(bw[i] - bg[i]); sum += d; if (d > 64) far++; }
          out.layers.push({ mean: +(sum / (W * H)).toFixed(3), far: +(100 * far / (W * H)).toFixed(3) });
        }
+       // The pinned mark (marks' green), which anchors the screens and texture to the screen: the
+       // same pixels pinned, give or take resampled edges.
+       out.pinned = [];
+       for (let l = 1; l < want.length; l += 2) {
+         let wrong = 0;
+         for (let i = 0; i < W * H; i++) if ((want[l][i * 4 + 1] > 127) !== (got[l][i * 4 + 1] > 127)) wrong++;
+         out.pinned.push(+(100 * wrong / (W * H)).toFixed(3));
+       }
        // The first card, unturned on whole pixels and overlapped by nothing there: as drawn.
        for (let l = 0; l < want.length; l += 2) {
          let sum = 0, n = 0;
@@ -68,11 +76,59 @@ test("the board prints what drawing every shape prints: turned, stacked, overlap
        return out;
      })();`,
   );
-  console.log(JSON.stringify({ layers: r.layers, card1: r.card1 }));
+  console.log(JSON.stringify({ layers: r.layers, card1: r.card1, pinned: r.pinned }));
   for (const m of r.card1) expect(m).toBeLessThan(0.5);
+  for (const w of r.pinned) expect(w).toBeLessThan(0.5);
   for (const l of r.layers) {
     expect(l.mean).toBeLessThan(3);
     expect(l.far).toBeLessThan(0.5);
   }
   expect(r.stats.made).toBeGreaterThan(0);
+});
+
+test("a run's tint: less ink on both paths alike, no new separations, 0 prints paper", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(420, 320);
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue"], screens: "solid", effects: false, units: "px" });
+     for (const d of press.drums) d.offset = [0, 0];
+     const card = ${CARD};
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const settle = async (art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } };
+     // The first card's drums, where it's unturned on whole pixels.
+     const area = () => press.drums.map((d) => { d.framebuffer.loadPixels(); const px = d.framebuffer.pixels, W = p.width; let s = 0, n = 0; for (let y = 16; y < 100; y++) for (let x = 16; x < 118; x++) { s += px[(y * W + x) * 4]; n++; } return s / n; });
+     return (async () => {
+       const out = {};
+       for (const board of [false, true]) {
+         const art = riso.artwork(press, board ? { board: true } : {});
+         const a = art.place(card(0), { x: 20, y: 20, pinned: true });
+         art.place(card(7), { x: 150, y: 60, rotate: 7, pinned: true, run: { tint: 0.5 } });
+         await settle(art);
+         const full = area();
+         a.move({ run: { tint: 0.4 } });
+         await settle(art);
+         const made = board ? art.board.stats.made : 0;
+         const tinted = area();
+         a.move({ run: { tint: 0 } });
+         await settle(art);
+         const none = area();
+         a.move({ run: { tint: 0.7 } });
+         await settle(art);
+         out[board ? "board" : "classic"] = { full, tinted, none, newTiles: board ? art.board.stats.made - made : 0 };
+         art.remove();
+       }
+       return out;
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  for (const k of ["classic", "board"]) {
+    r[k].full.forEach((v, i) => {
+      expect(Math.abs(r[k].tinted[i] - 0.4 * v)).toBeLessThan(1);
+      expect(r[k].none[i]).toBeLessThan(0.5);
+    });
+  }
+  r.board.tinted.forEach((v, i) => {
+    expect(Math.abs(v - r.classic.tinted[i])).toBeLessThan(0.5);
+  });
+  expect(r.board.newTiles).toBe(0);
 });

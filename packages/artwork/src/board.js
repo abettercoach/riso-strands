@@ -78,7 +78,7 @@ const COMP = `#version 300 es
 precision highp float;
 in vec2 vUv;
 uniform sampler2D tA; uniform sampler2D tB;
-uniform float uSlot; uniform float uPart; uniform float uPinned;
+uniform float uSlot; uniform float uPart; uniform float uPinned; uniform float uRunTint;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outMarks;
 void main() {
@@ -91,6 +91,8 @@ void main() {
   int bits = int(texelFetch(tB, clamp(ivec2(vUv * vec2(sz)), ivec2(0), sz - 1), 0).a * 255.0 + 0.5);
   float mine = float((bits >> int(uSlot + 0.5)) & 1);
   vec4 marks = vec4(b.b * mine, uPinned * c, 0.0, c);
+  // Tint: less ink, the coverage (paper) unchanged.
+  v *= uRunTint;
   outColor = uPart < 0.5 ? vec4(v, v, v, c) : marks;
   outMarks = marks;
 }`;
@@ -544,6 +546,7 @@ export function createBoard(art, options = {}) {
           comp.setUniform("uPart", part);
           for (const { pl, lay } of plan) {
             comp.setUniform("uPinned", pl.pinned ? 1 : 0);
+            comp.setUniform("uRunTint", Math.min(1, Math.max(0, pl.run?.tint ?? 1)));
             for (const t of lay.tiles) {
               if (!t.e) continue;
               comp.setUniform("tA", t.e.a);
