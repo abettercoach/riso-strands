@@ -515,3 +515,66 @@ test("a run's own screens print as a press with those screens; its neighbour kee
   expect(r.changed).toBeGreaterThan(5);
   expect(r.newTiles).toBe(0);
 });
+
+test("a run on its own paper prints as a press on that paper; its neighbour keeps the press's", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(360, 200);
+     const off = Object.fromEntries(["edges", "tooth", "paperTexture", "pinholes", "streaks", "drift", "mottle"].map((e) => [e, false]));
+     const make = (paper) => {
+       const press = riso.createPress(p, { inks: ["blue", "fluorescentPink"], screens: "dot", units: "px", seed: 3, paper });
+       press.effects = off;
+       press.boil.rate = 0;
+       press.boil.registration = 0;
+       for (const d of press.drums) { d.offset = [0, 0]; d.rotation = 0; }
+       return press;
+     };
+     const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 140, h: 140, items: [
+       { type: "rect", x: 0, y: 0, w: 140, h: 140, swatch: "paper", knockout: true },
+       { type: "ellipse", x: 10, y: 10, w: 120, h: 120, inks: { 0: 0.5 } },
+       { type: "rect", x: 30, y: 50, w: 80, h: 70, inks: { 1: 0.6 } } ] }], swatches: {} };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const W = p.width, H = p.height;
+     const shot = async (press, art) => { for (let i = 0; i < 300 && (i < 2 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const at = (a, x, y) => { const k = ((H - 1 - y) * W + x) * 4; return [a[k], a[k + 1], a[k + 2]]; };
+     const cut = (a, x0) => { const o = []; for (let y = 22; y < 158; y++) for (let x = x0; x < x0 + 136; x++) o.push(...at(a, x, y)); return o; };
+     const diff = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
+     return (async () => {
+       const refs = {};
+       for (const paper of ["natural", "kraft"]) {
+         const press = make(paper);
+         const art = riso.artwork(press);
+         art.place(card, { x: 20, y: 20, pinned: true });
+         art.place(card, { x: 200, y: 20, pinned: true });
+         refs[paper] = await shot(press, art);
+         art.remove(); press.remove();
+       }
+       const press = make("natural");
+       const art = riso.artwork(press, { board: true });
+       art.place(card, { x: 20, y: 20, pinned: true });
+       const b = art.place(card, { x: 200, y: 20, pinned: true, run: { paper: "kraft" } });
+       const got = await shot(press, art);
+       const made = art.board.stats.made;
+       b.move({ run: { paper: "sky" } });
+       await shot(press, art);
+       const out = {
+         right: diff(cut(got, 202), cut(refs.kraft, 202)),
+         rightAsPress: diff(cut(got, 202), cut(refs.natural, 202)),
+         left: diff(cut(got, 22), cut(refs.natural, 22)),
+         // Outside the cards, the press's paper.
+         board: (() => { const g = [], w = []; for (let y = 22; y < 158; y++) for (let x = 164; x < 196; x++) { g.push(...at(got, x, y)); w.push(...at(refs.natural, x, y)); } return diff(g, w); })(),
+         newTiles: art.board.stats.made - made,
+       };
+       art.remove();
+       return out;
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  expect(r.right).toBeLessThan(1);
+  expect(r.rightAsPress).toBeGreaterThan(10);
+  expect(r.left).toBeLessThan(1);
+  expect(r.board).toBeLessThan(1);
+  expect(r.newTiles).toBe(0);
+});

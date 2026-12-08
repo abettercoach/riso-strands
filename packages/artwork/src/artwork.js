@@ -37,6 +37,9 @@ import { createTypesetter } from "./text.js";
  *   the kind (as the press's `screens`: "dot", "line", "elliptical", …), ruling (`lpi`) and angle
  *   (degrees), the press's where it names none. Each kind combination in use is a print variant,
  *   compiled when it first appears. Changing them makes nothing new. Board only, for now.
+ * @property {string | number[]} [paper] Printed on its own paper: a name from `riso.papers`, or
+ *   [r, g, b] 0–255, as the press takes; the press's if none. Where it shows (its paper, knockouts, between dots) and
+ *   under its inks (their overprints are measured on it). Changing it makes nothing new. Board only.
  * @property {boolean} [ownSheet] Printed on its own sheet: the screens sit on it, so its dots move,
  *   turn and scale with it (dragged, turned or zoomed), as a card printed on its own would. With
  *   the board only, for now. Default false: the press's screens.
