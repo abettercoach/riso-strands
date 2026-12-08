@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0-runs.12 (2026-12-08), side line (#173): not a beta
+
+- Runs in their own inks print each pixel once: a mark pass writes each card's ink set into a
+  stencil, the press's pass is skipped under them, each set's pass prints only its own pixels.
+  Before, the press's pass printed the whole screen and every set's pass printed its cards again
+  (on an iPhone with 24 cards in their own inks: 27 ms against 9).
+- A run's new screens compile when the page is next idle (at most half a second on), not in the
+  middle of a frame (0.4–1.1 s on an iPhone); meanwhile the press's screens stand in. The board
+  stays pending until they're in.
+
 ## 0.3.0-runs.11 (2026-12-08), side line (#173): not a beta
 
 - Fix: on iPhones every run feature failed (the board stopped printing): the runs table was a

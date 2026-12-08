@@ -13,14 +13,16 @@
  * @param {any} [target] A p5.Framebuffer.
  * @param {any} [tex0] What the filter's own input texture is bound to.
  * @param {number[][]} [over] Boxes [x0, y0, x1, y1].
+ * @param {{keep?: boolean}} [opts] `keep`: draw over the whole target without clearing it or
+ *   blending (what a stencil test lets through is replaced).
  */
-export function drawFilter(p, shader, target, tex0, over) {
+export function drawFilter(p, shader, target, tex0, over, opts = {}) {
   const w = target ? target.width : p.width;
   const h = target ? target.height : p.height;
   const pd = target ? target.density : p.pixelDensity();
   if (target) target.begin();
   p.push();
-  if (!over) p.clear();
+  if (!over && !opts.keep) p.clear();
   p.noStroke();
   p.resetMatrix();
   p.blendMode(over ? p.BLEND : p.REPLACE);

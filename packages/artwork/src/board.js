@@ -872,7 +872,8 @@ export function createBoard(art, options = {}) {
         m.end();
       }
       evict();
-      board.pending = pending;
+      // A print variant (a run's screens) still compiling: draw again until it's in.
+      board.pending = pending || !!press.printer?.pending;
       stats.tiles = tiles.size;
       return { board: true, tiles: plan.reduce((s, x) => s + x.lay.tiles.length, 0), made: stats.made };
     },

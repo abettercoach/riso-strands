@@ -634,6 +634,11 @@ export class Press {
     const pd = this.density();
     for (const d of this.drums) d.fit();
     this.composer.flush();
+    // Runs in their own inks print each pixel once with a stencil: the cache then has one.
+    if (this.runs?.sets?.length && !this.cache.useStencil) {
+      this.cache.remove();
+      this.cache = p.createFramebuffer({ antialias: false, depth: true, stencil: true });
+    }
     fit(p, this.cache, pd);
     const v = this.view;
     if (!(v.zoom > 0)) throw new Error(`riso: view.zoom must be above 0, got ${v.zoom}`);
@@ -710,6 +715,7 @@ export class Press {
       this.state.sheet,
       this.state.P,
       this.runs?.sets?.map((s) => [s.P, s.boxes, s.screens, s.misregister]),
+      this.state.variants,
       this.state.fx,
       this.state.fields,
       this.state.pins,
