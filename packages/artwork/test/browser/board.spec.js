@@ -669,3 +669,47 @@ test("cards in their own runs keep their inks on their paper: no bleed from the 
   expect(r.bleed).toBeLessThan(10);
   expect(r.gaps).toBeLessThan(r.ring * 0.02);
 });
+
+test("a card without a run over a card in its own inks prints in the press's inks: it owns where it covers every drum", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(360, 300);
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue", "yellow"], screens: "dot", units: "px", seed: 3 });
+     press.boil.rate = 0; press.boil.registration = 0;
+     for (const d of press.drums) { d.offset = [0, 0]; d.rotation = 0; }
+     const under = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 200, h: 200, items: [
+       { type: "rect", x: 0, y: 0, w: 200, h: 200, swatch: "paper", knockout: true },
+       { type: "rect", x: 10, y: 10, w: 180, h: 180, inks: { 1: 0.7, 2: 0.5 } } ] }] };
+     // As an app's cover: a full-size rect in one ink (its edge), the paper inset inside it, content.
+     const cover = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 200, h: 200, clip: false, items: [
+       { type: "rect", x: 0, y: 0, w: 200, h: 200, inks: { 0: 1 } },
+       { type: "rect", x: 7, y: 7, w: 186, h: 186, swatch: "paper", knockout: true },
+       { type: "rect", x: 40, y: 40, w: 120, h: 80, inks: { 1: 0.8 } },
+       { type: "rect", x: 30, y: 130, w: 140, h: 30, inks: { 2: 0.9 } } ] }] };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const W = p.width, H = p.height;
+     const shot = async (art) => { for (let i = 0; i < 300 && (i < 4 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); await tick(); } press.print(); const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const at = (a, x, y) => { const k = ((H - 1 - y) * W + x) * 4; return [a[k], a[k + 1], a[k + 2]]; };
+     return (async () => {
+       const alone = riso.artwork(press, { board: true });
+       alone.place(cover, { x: 80, y: 50, pinned: true });
+       // Something in its own inks elsewhere, so the print is the same kind (runs) in both.
+       alone.place(under, { x: 300, y: 250, scale: 0.2, pinned: true, run: { inks: ["black", "bubbleGum", "mint"] } });
+       const a = await shot(alone); alone.remove();
+       const both = riso.artwork(press, { board: true });
+       both.place(under, { x: 60, y: 40, pinned: true, run: { inks: ["black", "bubbleGum", "mint"] } });
+       both.place(cover, { x: 80, y: 50, pinned: true });
+       both.place(under, { x: 300, y: 250, scale: 0.2, pinned: true, run: { inks: ["black", "bubbleGum", "mint"] } });
+       const b = await shot(both); both.remove();
+       // Inside the cover's paper (8 px in from it): as the cover alone.
+       let sum = 0, far = 0, n = 0;
+       for (let y = 65; y < 235; y++) for (let x = 95; x < 265; x++) { const pa = at(a, x, y), pb = at(b, x, y); const d = (Math.abs(pa[0] - pb[0]) + Math.abs(pa[1] - pb[1]) + Math.abs(pa[2] - pb[2])) / 3; sum += d; n++; if (d > 40) far++; }
+       return { mean: +(sum / n).toFixed(2), far };
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  expect(r.mean).toBeLessThan(1);
+  expect(r.far).toBeLessThan(20);
+});
