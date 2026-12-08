@@ -236,5 +236,7 @@ test("a shape covers only the drums it inks or knocks out: an overlay in one ink
   );
   console.log(JSON.stringify(r));
   for (const k of Object.keys(r))
-    r[k].want.forEach((v, i) => expect(Math.abs(r[k].got[i] - v)).toBeLessThan(3));
+    r[k].want.forEach((v, i) => {
+      expect(Math.abs(r[k].got[i] - v)).toBeLessThan(3);
+    });
 });
