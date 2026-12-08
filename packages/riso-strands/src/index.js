@@ -16,4 +16,4 @@ export const LINE = "line";
 export const SOLID = "solid";
 
 /** The library version. */
-export const VERSION = "0.3.0-runs.2";
+export const VERSION = "0.3.0-runs.3";

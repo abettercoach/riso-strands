@@ -1,6 +1,6 @@
 # Changelog
 
-## Side line: 0.3.0-runs.3 (unreleased)
+## 0.3.0-runs.3 (2026-12-08), side line (#173): not a beta
 
 - `press.display.texture = "canvas"`: the paper's and the ink's texture (tooth, paper texture,
   mottle, streaks, edges, pinholes) held still on the canvas and sized by the zoom: it doesn't move
