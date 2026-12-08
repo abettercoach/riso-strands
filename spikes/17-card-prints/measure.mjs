@@ -42,7 +42,7 @@ for (const mode of (opt.modes ?? "today,board").split(",")) {
             pp.noLoop();
             p = pp;
             press = riso.createPress(pp, { inks: INKS, units: "px" });
-            art = riso.artwork(press);
+            art = mode.startsWith("libboard") ? riso.artwork(press, { board: { budgetMB: Number(mode.split(":")[1] ?? 256), twoPasses: mode.includes(":two") } }) : riso.artwork(press);
             pp.draw = () => job();
             res();
           };
@@ -94,7 +94,7 @@ for (const mode of (opt.modes ?? "today,board").split(",")) {
           const made0 = board ? board.stats.made ?? board.stats.draws : 0, ms0 = board ? board.stats.makeMs : 0;
           sync();
           const t = performance.now();
-          job = mode === "today"
+          job = mode === "today" || mode.startsWith("libboard")
             ? () => { place(fr); art.lastKey = ""; art.draw(); sync(); const tp = performance.now(); press.print(); sync(); printMs.push(performance.now() - tp); }
             : () => board.frame(fr, artworks);
           await p.redraw();
@@ -108,14 +108,14 @@ for (const mode of (opt.modes ?? "today,board").split(",")) {
       };
       // Today warms its type first (every stamp made), as #169's replay did; the board's first pass
       // is "cold": each separation made when first needed.
-      if (mode === "today") {
+      if (mode === "today" || mode.startsWith("libboard")) {
         for (const fr of frames) { job = () => { place(fr); art.draw(); }; await p.redraw(); await tick(); }
         for (let i = 0; i < 300 && art.stats.pending; i++) { await p.redraw(); await tick(); }
       }
       const cold = mode !== "today" ? await run("cold") : null;
       const warm = await run("warm");
       // Today's look at the same frame (toDataURL after print in the same task).
-      return { printMs, cold, warm, shot, stats: board ? { ...board.stats, cached: (board.cache ?? board.tiles).size } : null };
+      return { printMs, cold, warm, shot, stats: board ? { ...board.stats, cached: (board.cache ?? board.tiles).size } : art.board ? { ...art.board.stats } : null };
     },
     { mode, frames, artworks: rec.artworks, shotAt, W: rec.window[0], H: rec.window[1], opt_log: !!opt.log },
   );

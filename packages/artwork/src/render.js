@@ -154,7 +154,8 @@ export function createRenderer(p, press) {
   /**
    * Draws the scene into every drum (clearing them first).
    * @param {{data: Float32Array, count: number, items: import("./scene.js").Item[], masks: Float32Array}} scene
-   * @param {{darkest: number, atlas?: any, inkSpread?: number}} opts inkSpread in drawing (CSS) px.
+   * @param {{darkest: number, atlas?: any, inkSpread?: number, transparent?: boolean}} opts inkSpread in drawing
+   *   (CSS) px; `transparent` clears to nothing, so the marks' alpha keeps coverage (the board's separations).
    */
   function draw(scene, opts) {
     const W = p.width;
@@ -213,7 +214,9 @@ export function createRenderer(p, press) {
         gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
       }
       p.push();
-      p.background(0);
+      // Transparent (a board's separation): the marks layer's alpha then holds what the drawing covers.
+      if (opts.transparent) p.clear();
+      else p.background(0);
       p.noStroke();
       p.fill(255);
       st.marks = marks ? 1 : 0;

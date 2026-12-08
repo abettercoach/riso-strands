@@ -1,5 +1,15 @@
 # Changelog
 
+## Side line: 0.3.0-runs (unreleased)
+
+- The board (#174, draft ADR "Artwork printed as separate runs on one board"):
+  `riso.artwork(press, { board: true })` keeps each placement as separations (tiles of 512 × 512 at
+  a level near its size on screen, made where on screen, skipped under a later card's paper, kept by
+  content within a budget) and composites them into the drums every frame, ink and marks in one pass,
+  instead of drawing every shape every frame; the press prints as before. On an app's recorded
+  session (GPU-timed): median frame 19.9 → 10 ms, frames over 33 ms 14% → 2–3%. Turned, scaled or
+  zoomed placements are resampled (edges about half a pixel softer) until #177.
+
 ## 0.2.0-beta.5 (2026-12-07)
 
 - Artwork draws each drum's ink and its marks layer in one pass (two outputs, each blended its own
