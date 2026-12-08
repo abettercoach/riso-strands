@@ -352,3 +352,48 @@ test("gray drawn straight into a drum prints on the sheet; green in its marks la
   expect(r.sheet).toBeGreaterThan(0.1);
   expect(r.pinned).toBeLessThan(0.01);
 });
+
+test('display.texture "canvas": the texture stays still on a pan and scales with the zoom; the screens still follow the sheet', async ({
+  page,
+}) => {
+  const r = /** @type {any} */ (
+    await sketch(
+      page,
+      `const press = riso.createPress(p, { inks: ["blue", "fluorescentPink"], units: "px", seed: 7,
+         effects: { paperTexture: true, tooth: true, mottle: true } });
+       press.boil.rate = 0;
+       const at = (x, y, zoom, ink) => {
+         press.view.x = x; press.view.y = y; press.view.zoom = zoom;
+         press.drum(0).draw(() => { if (ink) { p.fill(120); p.rect(-400, -300, 4000, 3000); } });
+         press.drum(1).draw(() => {});
+         press.print();
+         return read();
+       };
+       const out = {};
+       for (const t of ["sheet", "canvas"]) {
+         press.display.texture = t;
+         out[t] = { a: at(0, 0, 1), b: at(16, 0, 1), z: at(0, 0, 2) };
+       }
+       // Screens alone, texture on the canvas: they still pan with the sheet.
+       press.effects = Object.fromEntries(["edges", "tooth", "paperTexture", "pinholes", "streaks", "drift", "mottle"].map((e) => [e, false]));
+       press.display.texture = "canvas";
+       out.screens = { a: at(0, 0, 1, true), b: at(16, 0, 1, true) };
+
+       let bad = "";
+       try { press.display.texture = "screen"; at(0, 0, 1); } catch (e) { bad = String(e); }
+       out.bad = bad;
+       return out;`,
+    )
+  );
+  const same = (/** @type {number[]} */ a, /** @type {number[]} */ b) => panDiff(a, b, 0).mean;
+  // Blank paper: on the sheet, a pan moves the texture; on the canvas it stays where it was.
+  expect(same(r.sheet.a, r.sheet.b)).toBeGreaterThan(0.1);
+  expect(panDiff(r.sheet.a, r.sheet.b, 16).mean).toBeLessThan(0.02);
+  expect(same(r.canvas.a, r.canvas.b)).toBe(0);
+  // Zoomed, the canvas's texture is sized by the zoom: not what it was at zoom 1.
+  expect(same(r.canvas.a, r.canvas.z)).toBeGreaterThan(0.1);
+  const d = panDiff(r.screens.a, r.screens.b, 16);
+  expect(d.mean).toBeLessThan(0.5);
+  expect(d.off).toBeLessThan(0.005);
+  expect(r.bad).toContain('display.texture is "sheet" or "canvas"');
+});

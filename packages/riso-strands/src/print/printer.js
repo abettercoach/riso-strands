@@ -35,6 +35,8 @@ import { bakeSources, printSource } from "./source.js";
  * @property {number} zoom Device pixels per sheet pixel.
  * @property {"fade" | "coarsen" | "exact"} [zoomedOut] What happens to detail too small for the
  *   screen (ADR-0013). Default "fade".
+ * @property {"sheet" | "canvas"} [texture] Where the paper's and ink's texture sits: on the sheet
+ *   with the screens (default), or held still on the canvas and sized by the zoom.
  * @property {number} [pxPerMm] Canvas pixels per millimeter of paper at this zoom: how big the
  *   paper looks, which sets how much of the edges' wander shows.
  */
@@ -63,6 +65,7 @@ import { bakeSources, printSource } from "./source.js";
  * @property {any} [at] Set by the printer: the view folded into texture offsets.
  * @property {any} [atPin] Set by the printer: the same for pinned drawing (the canvas at zoom 1).
  * @property {any} [bakeAt] Set by the printer: where the baked fields sit.
+ * @property {View} [textureView] Set by the printer: the view the texture is anchored by.
  */
 
 /** Rulings finer than this many device pixels per line on screen are coarsened (ADR-0009). */
@@ -115,8 +118,19 @@ export function place(state, config, size) {
     // cos − 1 without cancellation, for small rotations.
     d.misregister = [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]];
   }
-  const sheet = anchor(state, config, size, state.view ?? { at: [0, 0], zoom: 1 }, state.sheet ?? size);
+  const view = state.view ?? { at: [0, 0], zoom: 1 };
+  const sheet = anchor(state, config, size, view, state.sheet ?? size);
   state.at = sheet.at;
+  state.textureView = view;
+  if (view.texture === "canvas") {
+    // The texture held on the canvas and sized by the zoom: anchored as a view that zooms about the
+    // canvas's center and never pans. The screens, misregistration and grain screen keep the sheet's.
+    const tv = { ...view, at: [-size[0] / 2 / view.zoom, -size[1] / 2 / view.zoom] };
+    const t = anchor(state, config, size, tv, state.sheet ?? size).at;
+    const { zoom, sheetQ, sheetH, grain } = sheet.at;
+    state.at = { ...t, zoom, sheetQ, sheetH, grain };
+    state.textureView = tv;
+  }
   state.drums.forEach((d, i) => {
     d.cellShown = sheet.cells[i];
     d.phase = sheet.phases[i];
@@ -283,7 +297,7 @@ export function createPrinter(p, config, state) {
 
   /** Bakes the still fields again when the view leaves the baked area or crosses a zoom step. */
   function bake(/** @type {number[]} */ size) {
-    const view = state.view ?? { at: [0, 0], zoom: 1 };
+    const view = state.textureView ?? state.view ?? { at: [0, 0], zoom: 1 };
     const z = view.zoom;
     const V = view.at;
     const tuS = state.tu ?? 1;

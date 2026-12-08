@@ -1,5 +1,12 @@
 # Changelog
 
+## Side line: 0.3.0-runs.3 (unreleased)
+
+- `press.display.texture = "canvas"`: the paper's and the ink's texture (tooth, paper texture,
+  mottle, streaks, edges, pinholes) held still on the canvas and sized by the zoom: it doesn't move
+  when the view pans or a card is dragged, and grows and shrinks with the zoom (about the canvas's
+  center). The screens stay on the sheet. Default `"sheet"`, as before.
+
 ## 0.3.0-runs.2 (2026-12-08), side line (#173): not a beta
 
 - A placement can be printed as its own run (#175, first part): `art.place(artwork, { run: { tint } })`
