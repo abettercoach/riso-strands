@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0-runs.10 (2026-12-08), side line (#173): not a beta
+
+- Fix: a card without a run laid over a card in its own inks printed in that card's inks (an app's
+  cover over a board card: its design came out in bubble gum and mint). Only shapes the board
+  took for paper claimed pixels, and a cover with an ink edge around inset paper wasn't one. Now
+  a placement owns a pixel wherever it covers every drum there (its paper, a knockout); an overlay
+  in some inks (a veil, a label, an ink edge) leaves it to the card under it.
+
 ## 0.3.0-runs.9 (2026-12-08), side line (#173): not a beta
 
 - Fix: with runs, ink was clipped by which card owns a pixel, so an overlay drawn over cards (an
