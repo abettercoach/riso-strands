@@ -36,6 +36,21 @@ Spike 17 split the engine into three layers and replayed the app's session (44 s
   aside); as data instead of rebuilt artwork they halve the 90th percentile.
 - First appearances are what's left of the slow frames: a card's separation costs ~2.6 ms.
 
+## Cost model
+P screen pixels, D drums (slots), S shapes on screen, k overdraw (shapes over an average pixel),
+L a separation's level, churn the new (content, level) pairs a second.
+
+| | Today, every moving frame | Board, every frame | Board, when content or level is new |
+|---|---|---|---|
+| CPU | scene O(S), batching O(S) | O(C) quads and lookups | scene of one artwork |
+| GPU | ink + marks O(D·k·P); print O(P·2^D·D) | composite O(k_vis·P), k_vis ≈ 1–2 after skipping covered cards; print O(P·2^D·D) | O(D·k_card·area·L²) per card |
+| Memory | D drums × P | tiles on screen ≈ 1.4 (level rounding) × P × 8 bytes × layers | budgeted cache |
+
+The choice rests on the first two columns: shape work per frame goes from O(D·k·P) to none, with k
+≈ 17 on the app's deck (~410 Mpx a frame, #169). What's left depends on the workload (churn, from the
+app's traces: fades are ~90% of card churn) and on constants (the print's per-pixel work), which are
+what the measurements below are for.
+
 ## Decision (proposed)
 1. **Three layers.**
    - *Separations:* each placed artwork is drawn (by today's artwork renderer, into the drums as
