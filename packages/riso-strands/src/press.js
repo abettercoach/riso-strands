@@ -72,6 +72,7 @@ const QUALITY = /** @type {Record<string, ["device" | number, "dense" | "light" 
   fastest: [1, "lightest"],
 });
 const ZOOMED_OUT = ["fade", "coarsen", "exact"];
+const TEXTURE = ["sheet", "canvas"];
 
 /** Old names and where they went (ADR-0013); each warns once. */
 const RENAMED = {
@@ -140,6 +141,10 @@ function makeView(display, start = {}) {
  * @property {"fade" | "coarsen" | "exact"} zoomedOut Detail too small for the screen: "fade"
  *   (default) fades the screen into its tone and the fine texture away; "coarsen" doubles the
  *   ruling so dots stay visible; "exact" keeps the true ruling and texture at any zoom.
+ * @property {"sheet" | "canvas"} texture Where the paper's and the ink's texture (tooth, paper
+ *   texture, mottle, streaks, edges, pinholes) sits as the view moves: on the sheet with the
+ *   screens ("sheet", default), or held still on the canvas and sized by the zoom ("canvas": it
+ *   doesn't pan, it zooms about the canvas's center). Pinned drawing keeps its own (ADR-0009).
  * @property {number} ppi Canvas pixels per inch of paper at zoom 1. Default 96, the web's inch
  *   (not the screen's physical ppi).
  * @property {number} antialias MSAA samples for shapes drawn into the drums. Default 4.
@@ -233,6 +238,7 @@ export class Press {
     this.display = {
       quality: /** @type {Quality} */ (options.quality ?? "normal"),
       zoomedOut: "fade",
+      texture: "sheet",
       ppi: options.dpi ?? 96,
       antialias: options.antialias ?? 4,
       show: "print",
@@ -596,10 +602,15 @@ export class Press {
     if (!ZOOMED_OUT.includes(zoomedOut)) {
       throw new Error(`riso: display.zoomedOut is "fade", "coarsen" or "exact", got "${zoomedOut}"`);
     }
+    const texture = this.display.texture ?? "sheet";
+    if (!TEXTURE.includes(texture)) {
+      throw new Error(`riso: display.texture is "sheet" or "canvas", got "${texture}"`);
+    }
     this.state.view = {
       at: [v.x * k, v.y * k],
       zoom: v.zoom,
       zoomedOut,
+      texture,
       pxPerMm: (this.display.ppi / 25.4) * v.zoom,
     };
     this.state.sheet = this.sheet && [this.sheet[0] * k, this.sheet[1] * k];
