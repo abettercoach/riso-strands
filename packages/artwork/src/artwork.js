@@ -18,6 +18,13 @@ import { createTypesetter } from "./text.js";
  * @property {boolean} [pinned] Drawn in canvas pixels, the screen and texture anchored to the
  *   canvas (ADR-0009). Default false.
  * @property {boolean} [frame] Print the root frame's border and clip. Default true.
+ * @property {Run} [run] Printed as its own run (side line, #173, #175).
+ */
+
+/**
+ * @typedef {object} Run
+ * @property {number} [tint] 0–1: every ink amount multiplied, as printing it with less ink (a
+ *   fade; never opacity: the paper stays). Default 1. On the board, changing it makes nothing new.
  */
 
 /**
@@ -57,10 +64,12 @@ export class Placed {
     this.rotate = options.rotate ?? 0;
     this.pinned = options.pinned ?? false;
     this.frame = options.frame ?? true;
+    /** @type {Run} */
+    this.run = { ...options.run };
   }
 
   /**
-   * Moves, scales or turns it.
+   * Moves, scales or turns it, or changes its run (`run` fields given replace those set).
    * @param {PlaceOptions} options
    */
   move(options) {
@@ -71,6 +80,12 @@ export class Placed {
         moved = true;
       }
     }
+    if (options.run)
+      for (const [k, v] of Object.entries(options.run))
+        if (/** @type {any} */ (this.run)[k] !== v) {
+          /** @type {any} */ (this.run)[k] = v;
+          moved = true;
+        }
     // Moving to where it is changes nothing, so the next draw can be skipped.
     if (moved) this.art.changed();
   }

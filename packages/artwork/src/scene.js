@@ -86,6 +86,7 @@ function child(
  * @property {number} rotate Degrees, about the root frame's center.
  * @property {boolean} pinned
  * @property {boolean} frame Print the root frame's border and clip.
+ * @property {{tint?: number}} [run] Printed as its own run: `tint` multiplies every ink amount.
  */
 
 /**
@@ -128,6 +129,8 @@ export function buildScene(placements, ctx) {
   /** @type {number[]} */
   const masks = [];
   let pinned = false;
+  /** The placement's run's tint: every ink amount multiplied (a fade: less ink, never opacity). */
+  let tint = 1;
   /** The stencil of what's being emitted: −1 by kind, 0 screened, 1 cut (ADR-0016). */
   let stencil = -1;
   /** Drawing coords → canvas CSS px, for batching. @type {(x: number, y: number) => [number, number]} */
@@ -244,6 +247,7 @@ export function buildScene(placements, ctx) {
   function begin(pl) {
     const art = pl.artwork;
     pinned = pl.pinned;
+    tint = Math.min(1, Math.max(0, pl.run?.tint ?? 1));
     const { W, H, k, view } = ctx;
     const unitScale =
       INCHES[/** @type {keyof typeof INCHES} */ (art.units ?? "px")] /
@@ -531,13 +535,15 @@ export function buildScene(placements, ctx) {
     for (const [key, v] of Object.entries(src)) {
       const d = /^\d+$/.test(key) ? Number(key) : ctx.drumOf(key);
       if (!(d >= 0 && d < ctx.drums)) continue;
-      if (typeof v === "number") amounts[d] = v;
+      // Tinted down, an ink stays an ink (never paper or a knockout), however little of it is left.
+      if (typeof v === "number") amounts[d] = v > 0 ? Math.max(v * tint, 2e-6) : v;
       else {
         // The gradient's amounts ride with the shape, so shapes with different gradients on the
         // same inks share a batch; the batch's amount is 1 (or 0 when it never inks).
         const peak = Math.max(v.from, v.to);
         amounts[d] = peak > 0 ? 1 : 0;
-        if (peak > 0) grads.set(d, { from: v.from, to: v.to, radial: !!v.radial, angle: v.angle ?? 0 });
+        if (peak > 0)
+          grads.set(d, { from: v.from * tint, to: v.to * tint, radial: !!v.radial, angle: v.angle ?? 0 });
       }
     }
     const base = {
