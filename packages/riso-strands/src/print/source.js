@@ -310,7 +310,17 @@ ${
     // angle doesn't apply, nor ragged edges (dither dots are pixels). Each drum's matrix is
     // offset so overprints don't line up dot for dot.
     s += `  const bc${i} = p.mod(p.floor(sp${i} / cell${i} + [ph${i}.x, ph${i}.y]) + [ph${i}.z, ph${i}.w] + ${vec(3 * i, 5 * i)}, 8.0);
-  const th${i} = p.getTexture(bayer, (bc${i} + 0.5) / 8.0).r;
+${
+  runs
+    ? // The matrix in closed form (no lookup texture: runs need the sampler): each bit level adds
+      // 2 (x xor y) + y, the finest level weighted most, as bayerTexture builds it.
+      `  const bq${i} = [p.mod(p.floor(bc${i}.x / 4.0), 2.0), p.mod(p.floor(bc${i}.y / 4.0), 2.0)];
+  const bm${i} = [p.mod(p.floor(bc${i}.x / 2.0), 2.0), p.mod(p.floor(bc${i}.y / 2.0), 2.0)];
+  const bf${i} = [p.mod(bc${i}.x, 2.0), p.mod(bc${i}.y, 2.0)];
+  const bv${i} = (2.0 * p.abs(bf${i}.x - bf${i}.y) + bf${i}.y) * 16.0 + (2.0 * p.abs(bm${i}.x - bm${i}.y) + bm${i}.y) * 4.0 + 2.0 * p.abs(bq${i}.x - bq${i}.y) + bq${i}.y;
+  const th${i} = p.floor((bv${i} + 0.5) / 64.0 * 255.0 + 0.5) / 255.0;`
+    : `  const th${i} = p.getTexture(bayer, (bc${i} + 0.5) / 8.0).r;`
+}
   let a${i} = p.step(th${i}, v${i}) * p.step(0.004, v${i});
 `;
   } else if (screen === "line") {
@@ -431,7 +441,8 @@ export function printSource(config) {
       "  const bxf = p.uniformVector3(() => state.bakeAt.xf);\n  const bsz = p.uniformVector2(() => state.bakeAt.size);\n";
   if (screens.includes("grain")) s += "  const blue = p.uniformTexture(() => state.blue);\n";
   if (screens.includes("elliptical")) s += "  const lut = p.uniformTexture(() => state.elliptical);\n";
-  if (screens.includes("bayer")) s += "  const bayer = p.uniformTexture(() => state.bayer);\n";
+  if (screens.includes("bayer") && !config.runs)
+    s += "  const bayer = p.uniformTexture(() => state.bayer);\n";
   if (fx.has("pinholes")) {
     s += `  const pinBase = p.uniformFloat(() => state.pins.base);
   const pinPull = p.uniformFloat(() => state.pins.pull);
@@ -447,9 +458,12 @@ export function printSource(config) {
   // Each drum's marks layer, one sampler for both of its marks: a GPU has 16 texture units, and
   // five drums with their marks and the print's own textures come close. The artwork's board
   // (runs) also writes each drum's cut and pinned marks into the drum's own green and blue, so the
-  // print reads them there and binds only the first drum's marks (its blue holds the owner).
+  // print reads them there and binds only the first drum's marks (its blue holds the owner, its
+  // alpha 1: p5's getTexture divides colour by alpha). The first drum is read as the filter's own
+  // input (the printer binds it there), one sampler fewer.
   if (config.runs) {
-    for (let i = 0; i < drums; i++)
+    s += "  const drum0 = p.filterColor.canvasContent;\n";
+    for (let i = 1; i < drums; i++)
       s += `  const drum${i} = p.uniformTexture(() => state.drums[${i}].framebuffer);\n`;
     s += "  const mk0 = p.uniformTexture(() => state.drums[0].marks);\n";
   } else if (pinned || config.cut)

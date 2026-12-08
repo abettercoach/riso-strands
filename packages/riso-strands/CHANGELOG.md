@@ -1,5 +1,16 @@
 # Changelog
 
+## Side line: 0.3.0-runs.7 (unreleased)
+
+- A run's own screens (#176, board only): `run: { screens: [{ kind: "line", lpi: 30, angle: 45 }] }`,
+  per drum (the press's where it names none). Each combination of screen kinds in use is a print
+  variant, compiled when it first appears and sharing the press's baked texture; ruling and angle
+  are per pass. Changing them makes nothing new.
+- The print of runs fits 16 texture units with six drums, every effect and all three lookup screens:
+  the first drum is read as the filter's input, the owner mark is written with alpha 1 (p5's
+  getTexture divides colour by alpha, which also skewed it at anti-aliased edges), and the bayer
+  matrix is computed in the shader (prints the same as from its texture).
+
 ## 0.3.0-runs.6 (2026-12-08), side line (#173): not a beta
 
 - A run's own registration (#175, board only): `run: { registration: [{ offset: [x, y], rotation }] }`,
