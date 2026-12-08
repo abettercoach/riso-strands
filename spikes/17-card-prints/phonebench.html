@@ -145,6 +145,34 @@ void main() {
 const TABLE_ONLY = PER_CARD.replace("a[i] = slot(g[i], px, vec2(0), int(sc.x + 0.5), sc.y, sc.z, i);", "a[i] = slot(g[i], px, vec2(0), i == 2 ? 4 : i == 3 ? 6 : 1, sc.y, sc.z, i);");
 const BRANCH_ONLY = PER_CARD.replace("acc += texelFetch(prim, ivec2(m, row), 0).rgb * w;", "acc += pow(P[m], vec3(invN)) * w;").replace("uniform sampler2D prim;", "uniform vec3 P[" + M + "]; uniform sampler2D prim;");
 
+// Unrolled per-card variants: the slot work written out per slot (as today's generated shader is),
+// so only the colour table, or only the per-pixel screen kind, differs from today's shape.
+const unrolled = (kindExpr, colourExpr) => common + `
+uniform vec3 P[${M}]; uniform vec3 scr[${N}];
+uniform sampler2D prim; uniform sampler2D scrTable;
+void main() {
+  vec2 px = floor(vUv * size) + 0.5;
+  vec4 A = texture(slotsA, vUv), B = texture(slotsB, vUv);
+  int row = int(B.b * 255.0);
+  float a[${N}];
+${["A.r", "A.g", "A.b", "A.a", "B.r"].map((g, i) => `  { vec4 sc = ${kindExpr.includes("sc.") ? `texelFetch(scrTable, ivec2(${i}, row), 0)` : "vec4(0)"}; a[${i}] = slot(${g}, px, vec2(0), ${kindExpr.replaceAll("$i", String(i)).replaceAll("$k", String([1, 1, 4, 6, 1][i]))}, scr[${i}].y, scr[${i}].z, ${i}); }`).join("\n")}
+  vec3 acc = vec3(0.0);
+  for (int m = 0; m < ${M}; m++) {
+    float w = 1.0;
+    for (int i = 0; i < ${N}; i++) w *= ((m >> i) & 1) == 1 ? a[i] : 1.0 - a[i];
+    acc += ${colourExpr} * w;
+  }
+  outColor = vec4(finish(acc, px), 1.0);
+}`;
+/** Per-card inks from a uniform array (8 ink sets on screen × 2^N colours), screens as today. */
+const UNROLLED_UNIFORM = unrolled("$k", `PS[(row & 7) * ${M} + m]`).replace(`uniform vec3 P[${M}];`, `uniform vec3 P[${M}]; uniform vec3 PS[${8 * M}];`);
+/** Per card, as it would be built: unrolled, screens chosen per pixel, inks from the uniform sets. */
+const UNROLLED_BOTH = unrolled("int(sc.x + 0.5)", `PS[(row & 7) * ${M} + m]`).replace(`uniform vec3 P[${M}];`, `uniform vec3 P[${M}]; uniform vec3 PS[${8 * M}];`);
+/** Per-card inks, screens as today (kinds compiled in). */
+const UNROLLED_TABLE = unrolled("$k", "texelFetch(prim, ivec2(m, row), 0).rgb");
+/** Per-card screen kinds, colours as today (uniforms). */
+const UNROLLED_BRANCH = unrolled("int(sc.x + 0.5)", "pow(P[m], vec3(invN))");
+
 /** Runs both shaders `n` times each on a W × H canvas; ms per frame (GPU finished), median of rounds. */
 function run(W, H, n = 40, rounds = 5) {
   const c = document.createElement("canvas");
@@ -191,6 +219,7 @@ function run(W, H, n = 40, rounds = 5) {
     for (const [name, t] of Object.entries(T)) { const l = gl.getUniformLocation(p, name); if (!l) continue; gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(l, unit++); }
     gl.uniform2f(gl.getUniformLocation(p, "size"), W, H); gl.uniform1f(gl.getUniformLocation(p, "invN"), 1 / 1.6); gl.uniform1f(gl.getUniformLocation(p, "nYN"), 1.6);
     const P = gl.getUniformLocation(p, "P"); if (P) gl.uniform3fv(P, new Float32Array(M * 3).map(() => rnd()));
+    const PS = gl.getUniformLocation(p, "PS"); if (PS) gl.uniform3fv(PS, new Float32Array(8 * M * 3).map(() => rnd()));
     const S = gl.getUniformLocation(p, "scr"); if (S) gl.uniform3fv(S, new Float32Array(N * 3).map((_, k) => (k % 3 === 1 ? 4 : 0.3)));
   };
   gl.viewport(0, 0, W, H);
@@ -208,14 +237,13 @@ function run(W, H, n = 40, rounds = 5) {
   };
   const trivial = prog(`#version 300 es
 precision highp float; in vec2 vUv; out vec4 outColor; void main() { outColor = vec4(vUv, 0.0, 1.0); }`);
-  const tableOnly = prog(TABLE_ONLY), branchOnly = prog(BRANCH_ONLY);
-  const res = { fixed: [], perCard: [], trivial: [], tableOnly: [], branchOnly: [] };
-  for (let r = 0; r < rounds; r++) { res.trivial.push(time(trivial)); res.fixed.push(time(fixed)); res.perCard.push(time(perCard)); res.tableOnly.push(time(tableOnly)); res.branchOnly.push(time(branchOnly)); }
+  const tableOnly = prog(UNROLLED_TABLE), branchOnly = prog(UNROLLED_BRANCH), uniformSets = prog(UNROLLED_UNIFORM), both = prog(UNROLLED_BOTH);
+  const res = { fixed: [], perCard: [], trivial: [], tableOnly: [], branchOnly: [], uniformSets: [], both: [] };
+  for (let r = 0; r < rounds; r++) { res.trivial.push(time(trivial)); res.fixed.push(time(fixed)); res.perCard.push(time(perCard)); res.tableOnly.push(time(tableOnly)); res.branchOnly.push(time(branchOnly)); res.uniformSets.push(time(uniformSets)); res.both.push(time(both)); }
   const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
   c.remove();
-  return { trivial: +med(res.trivial).toFixed(2), fixed: +med(res.fixed).toFixed(2), perCard: +med(res.perCard).toFixed(2), tableOnly: +med(res.tableOnly).toFixed(2), branchOnly: +med(res.branchOnly).toFixed(2), compile: { fixed: +fixedCompile.toFixed(0), perCard: +perCardCompile.toFixed(0) } };
+  return { trivial: +med(res.trivial).toFixed(2), fixed: +med(res.fixed).toFixed(2), perCard: +med(res.perCard).toFixed(2), tableOnly: +med(res.tableOnly).toFixed(2), branchOnly: +med(res.branchOnly).toFixed(2), uniformSets: +med(res.uniformSets).toFixed(2), both: +med(res.both).toFixed(2), compile: { fixed: +fixedCompile.toFixed(0), perCard: +perCardCompile.toFixed(0) } };
 }
-
 
 // Compositing a board: 25 card quads of 512 × 512 textures over the screen, blended, two passes.
 function composite(W, H, n = 30) {
@@ -264,9 +292,11 @@ $("run").onclick = async () => {
       ["Screen (device px)", `${W} × ${H}`],
       ["A bare wait (ms)", pr.trivial],
       ["Print, today's shape (ms)", `${pr.fixed}  (+${net(pr.fixed)})`],
-      ["Print, per card (ms)", `${pr.perCard}  (+${net(pr.perCard)})`],
-      ["Per card, colours from table only", `${pr.tableOnly}`],
-      ["Per card, screens chosen only", `${pr.branchOnly}`],
+      ["Print, per card as built (ms)", `${pr.both}  (+${net(pr.both)})`],
+      ["Per card: inks only (uniform sets)", `${pr.uniformSets}`],
+      ["Per card: screens only", `${pr.branchOnly}`],
+      ["Per card: inks from a texture table", `${pr.tableOnly}`],
+      ["Per card, first try (loop, table)", `${pr.perCard}`],
       ["Board composite, 25 cards (ms)", comp],
     ];
     const tb = $("out").querySelector("tbody"); tb.textContent = "";
