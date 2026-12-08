@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0-runs.11 (2026-12-08), side line (#173): not a beta
+
+- Fix: on iPhones every run feature failed (the board stopped printing): the runs table was a
+  float framebuffer, which their WebGL can't render to, so p5 made it 8-bit and rejected the
+  data. The table is now 8-bit RGB, each value in 24-bit fixed point (positions to 1/256 px).
+
 ## 0.3.0-runs.10 (2026-12-08), side line (#173): not a beta
 
 - Fix: a card without a run laid over a card in its own inks printed in that card's inks (an app's
