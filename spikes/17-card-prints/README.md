@@ -75,3 +75,46 @@ for the most any one frame used. Three causes:
   places it (the #169 replay script reused `set()` with options, so swapped artworks kept their old
   places there); p5 drops a `redraw()` called before `setup` returns; framebuffer textures are
   stored bottom row first.
+
+## Second part: memory bounded (`tiles.js`)
+
+Same session and page. Separations become tiles of 512 × 512 device px, made only where on screen
+(several per library draw), two textures a tile (8 bytes a pixel), keyed by the artwork's content,
+kept to a byte budget (least recently used out). Measured step by step (`--modes=tiles:<MB>[:options]`):
+
+| Board | over 33 ms (cold / warm) | 90th (ms) | 99th (ms) | made | most one frame needs |
+|---|---|---|---|---|---|
+| tiles, 256–1024 MB | 13–16% / 12–13% | 54–90 | 170–220 | 7,000+ tiles, most evicted again | 670 MB |
+| + ink amounts as data (fades), 1–2 GB | 8–9% / 7–8% | 22–28 | 170–220 | 4,000 tiles | 670 MB |
+| + cards under cards skipped, nearest level | 2.2% / 0% | 8 | 35 / 23 | 2,000 tiles | 159 MB |
+| + 6 ms making budget a frame, 384 MB | 2.2% / 0.6% | 11 / 10 | 35 / 31 | 2,700 tiles | 159 MB |
+| the same, 192 MB | 2.2% / 0.6% | 14 | 35 / 33 | 3,000 tiles | 159 MB |
+| app as it is (fades rebuild artwork), 384 MB | 2.2% / 0.6% | 20 / 18 | 35 / 33 | 3,800 tiles | 157 MB |
+| today's press | 8.4% | 22 | 274 | | |
+
+- **What churns.** 1,251 artwork objects, 979 different; of the cards, 325 different, but **37**
+  once ink amounts are set aside: fades are ~90% of the cards' churn. Each card is seen at 6 levels
+  on average (up to 11) as the view zooms. With ink amounts as a per-placement value in the table
+  (as ink sets are), the cache stops chasing fades.
+- **What fills memory** is cards: zoomed cards and piles. Skipping tiles under a later card's paper
+  (cards are opaque) and levels to the nearest half-octave (not the one above) take one frame's
+  need from 670 to 159 MB (cards 108 MB, the app's screen overlays 86 MB).
+- **The making budget** (6 ms a frame; past it, the nearest level already made stands in, scaled,
+  refined next frames) rarely triggers here (22–255 stand-ins); the 33-ms frames left (2.2% cold)
+  are first appearances, which have nothing to stand in.
+- **Look.** Frame 107 matches today's card for card. Tiles of type made while its glyphs were
+  pending stay rougher (not remade; a real build would remake them when type is ready).
+- **The print pass** alone costs 0.2 ms median in today's press on this page, so the stand-in print
+  doesn't flatter the board.
+- **A bug found on the way:** framebuffer textures sampled from the drums have their top rows at
+  v = 0 (`bench.js`'s first part read them the other way and was right only where two flips
+  cancelled; tiles exposed it).
+
+### What it showed, both parts
+On this session the board does what today's press can't: per-card inks, screens and
+misregistration, with 2.2% of frames over 33 ms cold and almost none warm (today 8.4%), and a
+memory budget of about 200–400 MB. It needs, beyond the three layers: tiles made where on screen,
+skipping what later cards cover, nearest levels, a content-keyed cache with a budget; and from the
+app's side, fades as data rather than rebuilt artwork (otherwise the 90th percentile doubles). Not
+measured yet: the real print pass with measured colour per ink set (a 32-row table of 2^N primaries),
+non-card overlays drawn as today instead of tiled, edges between cards at 1×, and phones (memory).

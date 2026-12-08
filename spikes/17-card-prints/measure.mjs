@@ -18,7 +18,7 @@ for (const d of rec.draws) {
   if (d.scene !== "same") last = d.scene;
   all.push(last);
 }
-const frames = all.filter((_, i) => i % Number(opt.every ?? 4) === 0);
+const frames = all.filter((_, i) => i % Number(opt.every ?? 4) === 0).map((f) => (opt.only ? f.filter((pl) => opt.only.split(",").includes(String(pl[0]))) : f));
 const shotAt = Number(opt.frame ?? Math.floor(frames.length * 0.6));
 
 const b = await chromium.launch({ args: ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", "--disable-frame-rate-limit", "--disable-gpu-vsync"] });
@@ -26,11 +26,13 @@ const results = {};
 for (const mode of (opt.modes ?? "today,board").split(",")) {
   const page = await b.newPage({ viewport: { width: rec.window[0], height: rec.window[1] }, deviceScaleFactor: rec.dpr });
   page.on("pageerror", (e) => console.log("ERR", String(e).slice(0, 300)));
+  page.on("console", (m) => { if (m.text().startsWith("TILE")) console.log(m.text()); });
   await page.goto("http://127.0.0.1:8040/spikes/17-card-prints/index.html");
   await page.waitForFunction(() => window.p5 && window.riso && window.riso.artwork);
   results[mode] = await page.evaluate(
-    async ({ mode, frames, artworks, shotAt, W, H }) => {
+    async ({ mode, frames, artworks, shotAt, W, H, opt_log }) => {
       const B = await import("/spikes/17-card-prints/bench.js");
+      const TB = await import("/spikes/17-card-prints/tiles.js");
       const INKS = ["black", "fluorescentPink", "blue", "yellow", "teal"];
       let p, press, art, board, job = () => {};
       await new Promise((res) => {
@@ -47,6 +49,7 @@ for (const mode of (opt.modes ?? "today,board").split(",")) {
         });
       });
       const gl = p.drawingContext;
+      if (opt_log) globalThis.__log = true;
       const tick = () => new Promise((r) => setTimeout(r, 0));
       // Ink sets and screens: row 0 is the press's own inks with dot screens; each card gets a row of
       // its own, from a few palettes, screens and misregistrations.
@@ -66,6 +69,7 @@ for (const mode of (opt.modes ?? "today,board").split(",")) {
       const isCard = (aid) => { const a = artworks[aid]; return a.items.length === 1 && a.items[0].type === "frame" && a.items[0].w < 600; };
       const rowOf = (aid) => (isCard(aid) ? 1 + ((Number(aid) * 2654435761) >>> 0) % 31 : 0);
       if (mode === "board") board = B.createBoard(p, press, art, { rowOf, rows, paper: [0.95, 0.93, 0.88] });
+      if (mode.startsWith("tiles")) board = TB.createTileBoard(p, press, art, { rowOf, rows, paper: [0.95, 0.93, 0.88], budgetMB: Number(mode.split(":")[1] ?? 256), amountsAsData: mode.includes(":amounts"), occlude: mode.includes(":occlude"), nearest: mode.includes(":nearest"), makeBudgetMs: mode.includes(":budget") ? 6 : undefined });
 
       // Today: every placement placed and drawn every frame, as the replay of #169 did.
       const slots = [];
@@ -80,20 +84,21 @@ for (const mode of (opt.modes ?? "today,board").split(",")) {
         art.order(slots.map((s) => s.pl));
       };
       let shot = null;
+      const printMs = [];
       const run = async (label) => {
         const rows2 = [];
         for (let i = 0; i < frames.length; i++) {
           const fr = frames[i];
-          const made0 = board ? board.stats.made : 0, ms0 = board ? board.stats.makeMs : 0;
+          const made0 = board ? board.stats.made ?? board.stats.draws : 0, ms0 = board ? board.stats.makeMs : 0;
           gl.finish();
           const t = performance.now();
           job = mode === "today"
-            ? () => { place(fr); art.lastKey = ""; art.draw(); press.print(); }
+            ? () => { place(fr); art.lastKey = ""; art.draw(); gl.finish(); const tp = performance.now(); press.print(); gl.finish(); printMs.push(performance.now() - tp); }
             : () => board.frame(fr, artworks);
           await p.redraw();
           gl.finish();
           const ms = performance.now() - t;
-          rows2.push([ms, board ? board.stats.made - made0 : 0, board ? board.stats.makeMs - ms0 : 0]);
+          rows2.push([ms, board ? (board.stats.made ?? board.stats.draws) - made0 : 0, board ? board.stats.makeMs - ms0 : 0]);
           if (label === "warm" && i === shotAt) shot = p.canvas.toDataURL("image/png");
           await tick();
         }
@@ -105,12 +110,12 @@ for (const mode of (opt.modes ?? "today,board").split(",")) {
         for (const fr of frames) { job = () => { place(fr); art.draw(); }; await p.redraw(); await tick(); }
         for (let i = 0; i < 300 && art.stats.pending; i++) { await p.redraw(); await tick(); }
       }
-      const cold = mode === "board" ? await run("cold") : null;
+      const cold = mode !== "today" ? await run("cold") : null;
       const warm = await run("warm");
       // Today's look at the same frame (toDataURL after print in the same task).
-      return { cold, warm, shot, stats: board ? { ...board.stats, cached: board.cache.size } : null };
+      return { printMs, cold, warm, shot, stats: board ? { ...board.stats, cached: (board.cache ?? board.tiles).size } : null };
     },
-    { mode, frames, artworks: rec.artworks, shotAt, W: rec.window[0], H: rec.window[1] },
+    { mode, frames, artworks: rec.artworks, shotAt, W: rec.window[0], H: rec.window[1], opt_log: !!opt.log },
   );
   await page.close();
 }
@@ -118,10 +123,12 @@ await b.close();
 
 const q = (a, p) => { const s = [...a].sort((x, y) => x - y); return +s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(1); };
 const sum = (rows) => { const t = rows.map((r) => r[0]); return { n: rows.length, median: q(t, 0.5), p90: q(t, 0.9), p99: q(t, 0.99), over33: +((100 * t.filter((v) => v > 33.4).length) / t.length).toFixed(1) }; };
-if (results.today) console.log("today (warm)      ", JSON.stringify(sum(results.today.warm)));
-if (results.board) console.log("board, cold       ", JSON.stringify(sum(results.board.cold)), "separations made:", results.board.cold.reduce((s, r) => s + r[1], 0), "in", Math.round(results.board.cold.reduce((s, r) => s + r[2], 0)), "ms");
-if (results.board) console.log("board, warm       ", JSON.stringify(sum(results.board.warm)), "made:", results.board.warm.reduce((s, r) => s + r[1], 0));
-if (results.board) console.log("board stats       ", JSON.stringify(results.board.stats));
+for (const [m, r] of Object.entries(results)) {
+  if (r.cold) console.log(`${m.padEnd(12)} cold`, JSON.stringify(sum(r.cold)), "draws/made:", r.cold.reduce((s, x) => s + x[1], 0), "in", Math.round(r.cold.reduce((s, x) => s + x[2], 0)), "ms");
+  console.log(`${m.padEnd(12)} warm`, JSON.stringify(sum(r.warm)));
+  if (r.printMs.length) console.log(`${m.padEnd(12)} print pass alone`, JSON.stringify({ median: q(r.printMs, 0.5), p90: q(r.printMs, 0.9) }));
+  if (r.stats) console.log(`${m.padEnd(12)} stats`, JSON.stringify(r.stats));
+}
 if (opt.shots) {
   for (const m of Object.keys(results)) if (results[m].shot) fs.writeFileSync(`${opt.shots}/${m}.png`, Buffer.from(results[m].shot.split(",")[1], "base64"));
   console.log("shots in", opt.shots, "(frame", shotAt, "of", frames.length + ")");
