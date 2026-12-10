@@ -77,6 +77,11 @@ fmt:
 bench:
     cd spikes && python3 -m http.server 8766 --bind 127.0.0.1
 
+# Replay an app's recorded sessions (.devdata/captures) on engine builds, GPU-timed (not in CI).
+# e.g. just bench-app --engines=0.3.0-runs.13,head --app=<the app's public folder>
+bench-app *args:
+    node tools/bench-app/run.mjs {{args}}
+
 # Create or update the GitHub labels in .github/labels.txt (safe to re-run)
 labels:
     #!/usr/bin/env bash
