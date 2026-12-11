@@ -1,5 +1,12 @@
 # A fresh architecture: proposal
 
+> **Settled since (owner, 2026-12-11), see `docs/decisions/NNNN-drumroll-packages-and-frame.md`:**
+> - Three packages, not four:
+>   - `drumroll` is the core: riso-ink and riso-press below, as modules, with prepress as a module too;
+>   - `drumroll-p5` replaces riso-strands;
+>   - `drumroll-layout` replaces riso-artwork.
+> - The names below are the proposal's placeholders.
+
 **Status:** proposal for the owner, 2026-12-10. Not a decision. Each part that touches the public API,
 the look, dependencies or process is the owner's call (working agreement), and every speed claim
 below is a **prediction** to be checked on the recorded sessions and the iPhone before anything is
