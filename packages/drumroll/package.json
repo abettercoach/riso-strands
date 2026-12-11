@@ -1,0 +1,17 @@
+{
+  "name": "drumroll",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Real-time risograph printing on the GPU: inks and the colour model, prepress, and the print engine.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "dist/types"
+  ]
+}

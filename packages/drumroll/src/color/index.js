@@ -1,4 +1,4 @@
-// The color model: ink spectra → overlap colors. Internal; the press exposes what users need.
+// The color model: ink spectra → overlap colors.
 export { CIE, INKS } from "./data.js";
 export { deltaE2000, spectrumToLab, white, xyzToLab } from "./lab.js";
 export {
@@ -17,3 +17,4 @@ export {
   TRAP,
   xyzToLinearRGB,
 } from "./model.js";
+export { demichelMix, overprintTable, sampleOverprintTable, YN } from "./table.js";

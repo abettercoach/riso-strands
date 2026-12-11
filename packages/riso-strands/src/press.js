@@ -1,8 +1,7 @@
 // The press: what a sketch makes and draws into (ADR-0005). It owns one drum per ink, keeps the
 // overlap colors current, and prints through the generated shader.
 
-import { xyzToLab } from "./color/lab.js";
-import { getInk, linearToSrgb8, MAX_DRUMS, neugebauerPrimaries } from "./color/model.js";
+import { getInk, linearToSrgb8, MAX_DRUMS, neugebauerPrimaries, xyzToLab } from "drumroll";
 import { createComposer } from "./print/compose.js";
 import { fit } from "./print/draw.js";
 import { blueNoiseTexture, NOISE_TILE, noiseTexture } from "./print/noise.js";
@@ -118,7 +117,7 @@ function makeView(display, start = {}) {
 }
 
 /**
- * @typedef {import("./color/data.js").InkName | import("./color/types.js").Ink} InkSpec
+ * @typedef {import("drumroll").InkName | import("drumroll").Ink} InkSpec
  * @typedef {(typeof SCREENS)[number]} ScreenType
  * @typedef {"print" | number | string} ViewShow
  * @typedef {object} PressView Where you're looking (ADR-0009, ADR-0013).
@@ -531,7 +530,7 @@ export class Press {
    * @returns {number[][]}
    */
   overlapColors() {
-    const inks = this.drums.map((d) => /** @type {import("./color/types.js").Ink} */ (d.ink));
+    const inks = this.drums.map((d) => /** @type {import("drumroll").Ink} */ (d.ink));
     const density = this.drums.map((d) => d.density);
     const paper = paperRGB(this.paper);
     const key = JSON.stringify([this.drums.map((d) => d.inkName ?? d.ink), density, this.order, paper]);
@@ -687,7 +686,7 @@ export class Drum {
   constructor(press, index, ink, init) {
     this.press = press;
     this.index = index;
-    /** @type {import("./color/types.js").Ink} */
+    /** @type {import("drumroll").Ink} */
     this._ink = getInk(ink);
     /** @type {string | undefined} */
     this.inkName = typeof ink === "string" ? ink : undefined;
@@ -755,7 +754,7 @@ export class Drum {
 
   /**
    * The drum's ink. Can change while the sketch runs.
-   * @returns {import("./color/types.js").Ink}
+   * @returns {import("drumroll").Ink}
    */
   get ink() {
     return this._ink;

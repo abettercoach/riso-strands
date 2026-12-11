@@ -1,11 +1,11 @@
 """Generate riso.strands' ink table and the color-model test fixtures.
 
 Run with `just fixtures` (or `uv run python gen.py` here). Writes:
-- packages/riso-strands/src/color/data.js        CIE tables + ink table (generated, don't edit)
-- packages/riso-strands/test/fixtures/color.json  expected values for the JS color model
+- packages/drumroll/src/color/data.js        CIE tables + ink table (generated, don't edit)
+- packages/drumroll/test/fixtures/color.json  expected values for the JS color model
 
 This file is the Python reference for the color model (HANDOFF section 2). The JS model in
-packages/riso-strands/src/color/ must agree with it; the fixtures check that.
+packages/drumroll/src/color/ must agree with it; the fixtures check that.
 
 Data (credits in packages/riso-strands/NOTICE.md, ADR-0012):
 - source/measured.json: Exploriso ICC-profile spectra (Studio Tillack Knöll, Sven Tillack; MIT by
@@ -25,7 +25,7 @@ import colour  # noqa: E402
 
 HERE = Path(__file__).parent
 ROOT = HERE.parent.parent
-LIB = ROOT / "packages" / "riso-strands"
+LIB = ROOT / "packages" / "drumroll"
 
 RS = 0.035  # surface reflection (fitted, HANDOFF 2.1)
 TRAP = 0.7  # transfer of an ink printed onto ink (fitted, HANDOFF 2.1)

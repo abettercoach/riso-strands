@@ -1,6 +1,7 @@
 # Every command for this project. Run `just` to list them. Tools come from mise (mise.toml);
 # the stack is ADR-0004.
 
+core := "packages/drumroll"
 lib := "packages/riso-strands"
 art := "packages/artwork"
 
@@ -15,6 +16,7 @@ setup:
 
 # Build the library (ESM + single file) and its type declarations
 build:
+    cd {{core}} && pnpm exec tsc -p tsconfig.json
     cd {{lib}} && node build.mjs && pnpm exec tsc -p tsconfig.json
     cd {{art}} && node build.mjs && pnpm exec tsc -p tsconfig.json
 
@@ -31,6 +33,7 @@ check: lint typecheck test
 
 # Run all tests: unit (node:test) and browser (Playwright, on a fresh build)
 test: build
+    cd {{core}} && node --test test/
     cd {{lib}} && node --test test/
     cd {{art}} && node --test test/
     cd {{lib}} && pnpm exec playwright test
@@ -42,6 +45,7 @@ lint:
 
 # Typecheck the JSDoc-typed sources
 typecheck:
+    cd {{core}} && pnpm exec tsc -p tsconfig.json
     cd {{lib}} && pnpm exec tsc -p tsconfig.json --noEmit
     cd {{art}} && pnpm exec tsc -p tsconfig.json --noEmit
 
