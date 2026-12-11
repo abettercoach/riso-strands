@@ -38,7 +38,7 @@ export function framesOf(rec, every = 1) {
 
 /** The faces an app supplies (its own list and its stylesheets' Latin files), only the families the
  *  session's artworks name. */
-async function appFonts(app, artworks) {
+export async function appFonts(app, artworks) {
   if (!app) return [];
   const named = new Set();
   const walk = (o) => {
@@ -65,7 +65,7 @@ async function appFonts(app, artworks) {
 }
 
 /** Sets a press to the session's settings (press.json), as the app does. */
-function applyPress(press, cfg) {
+export function applyPress(press, cfg) {
   press.drums.forEach((d, i) => {
     const s = cfg.drums[i];
     d.screen.lpi = s.lpi;

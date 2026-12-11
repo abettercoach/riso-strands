@@ -4,13 +4,13 @@
 // per pixel: one texture read replaces a four-octave simplex noise. The texture is generated on
 // the GPU; on the CPU it took 15.6 s on an iPhone 15 (spike 05).
 
-import { BLUE_NOISE } from "./blue-noise.js";
+import { BLUE_NOISE, NOISE_TILE } from "drumroll";
 import { drawFilter, repeat } from "./draw.js";
 
 /** Texels per tile side. */
 const SIZE = 512;
-/** Noise units per tile: shader code divides noise coordinates by this. */
-export const NOISE_TILE = 64;
+
+export { NOISE_TILE };
 
 // Periodic gradient noise, three octaves (lattice periods 64, 128 and 256 per tile, weights 1,
 // 0.5, 0.25). Its raw SD is 0.247 (measured on the CPU, ±0.5% between seeds). It is rescaled to

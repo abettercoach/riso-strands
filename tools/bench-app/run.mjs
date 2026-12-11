@@ -11,10 +11,10 @@
 // the fallback path, which isn't what the app runs.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { summarize } from "./replay.js";
+import { serve } from "./serve.mjs";
 
 const root = path.resolve(new URL("../..", import.meta.url).pathname);
 const { chromium } = createRequire(path.join(root, "package.json"))("@playwright/test");
@@ -41,20 +41,8 @@ for (const e of engines) {
   fs.rmSync(path.join(dir, zip));
 }
 
-// A static server: the repo at /, the app's public folder at /app/.
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".css": "text/css", ".otf": "font/otf", ".ttf": "font/ttf", ".woff2": "font/woff2", ".woff": "font/woff", ".png": "image/png", ".wasm": "application/wasm" };
-const server = http.createServer((req, res) => {
-  const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
-  const file = url.startsWith("/app/") && app ? path.join(app, url.slice(5)) : path.join(root, url);
-  if (!file.startsWith(root) && !(app && file.startsWith(path.resolve(app)))) return res.writeHead(403).end();
-  fs.readFile(file, (err, data) => {
-    if (err) return res.writeHead(404).end();
-    res.writeHead(200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream", "cache-control": "no-store" });
-    res.end(data);
-  });
-});
-await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-const base = `http://127.0.0.1:${server.address().port}`;
+const server = await serve({ root, app });
+const base = server.base;
 
 // Every (recording, engine) pair `repeats` times, in shuffled order, so drift in the machine's
 // state (heat, other load) doesn't favour one build.

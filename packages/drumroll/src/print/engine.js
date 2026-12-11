@@ -1,0 +1,400 @@
+// The print engine: one WebGL2 context, its own programs and textures, and one pass that prints the
+// plates onto a target (the drumroll ADR). It shares the context politely: every call puts back the
+// GL state it changed.
+
+import { overprintTable } from "../color/table.js";
+import { BLUE_NOISE } from "./blue-noise.js";
+import { preserving, program, target, texture2D } from "./gl.js";
+import { NOISE_SIZE, TILE_NOISE_FRAGMENT } from "./noise.js";
+import { bakeRegion, bakeTransform, place } from "./place.js";
+import { bayerMatrix, ellipticalTable, LUT_SIZE } from "./screens.js";
+import { bakeFragments, FULLSCREEN_VERTEX, plateLayout, printFragment, RUN_INK_VEC4 } from "./shader.js";
+
+/** Most runs one print can hold (the Runs block's size; a phone's uniform blocks hold 16 KB). */
+export const MAX_RUNS = 16;
+/** Overprint tables kept, so switching between a few ink sets doesn't rebuild one. */
+const TABLES_KEPT = 4;
+
+/**
+ * @typedef {object} Run One ink set and its screens and registration (the drumroll ADR).
+ * @property {import("./place.js").DrumState[]} drums One per ink: screen, registration, visible, invert.
+ * @property {ArrayLike<number> | number[][]} primaries The 2^N overprint colours (neugebauerPrimaries).
+ * @property {number} [tint] Every ink amount multiplied, 0–1. Default 1.
+ */
+
+/**
+ * @typedef {object} PrintOptions
+ * @property {import("./shader.js").ShaderConfig} config What to compile: inks, screens, effects,
+ *   what boils, pinned, cut. `runs` is taken from `runs.length`.
+ * @property {Omit<import("./place.js").PrintState, "drums" | "P">} state The view, sheet, texture
+ *   units, effect strengths and this pull's fields.
+ * @property {Run[]} runs At least one.
+ * @property {WebGLTexture[]} plates RGBA textures, channels as plateLayout(config) says, top row first.
+ * @property {{fb: WebGLFramebuffer | null, width: number, height: number, flipY?: boolean}} target
+ *   `fb` null is the canvas (bottom row first, so flipped).
+ */
+
+/** @param {WebGL2RenderingContext} gl */
+export function createEngine(gl) {
+  const vao = gl.createVertexArray();
+  /** Work done beyond the print itself, counted (for benches). */
+  const stats = { bakes: 0, tables: 0, compiles: 0 };
+  /** @type {Map<string, ReturnType<typeof program>>} */
+  const programs = new Map();
+  const prog = (/** @type {string} */ fragment) => {
+    let p = programs.get(fragment);
+    if (!p) {
+      p = program(gl, FULLSCREEN_VERTEX, fragment);
+      stats.compiles++;
+      programs.set(fragment, p);
+    }
+    return p;
+  };
+  const ubo = gl.createBuffer();
+  /** @type {Map<string, string>} */
+  const fragments = new Map();
+  /** @type {Record<string, WebGLTexture>} */
+  const tex = {};
+  /** @type {{region: import("./place.js").BakeRegion | null, key: string, targets: ReturnType<typeof target>[]}} */
+  const bakes = { region: null, key: "", targets: [] };
+  /** Overprint tables by their ink colours, the most recently used last. */
+  /** @type {Map<string, {texture: WebGLTexture, depth: number}>} */
+  const tableCache = new Map();
+
+  /** Draws one fullscreen triangle into `fb` with program `p`. */
+  const pass = (
+    /** @type {WebGLFramebuffer | null} */ fb,
+    /** @type {number} */ w,
+    /** @type {number} */ h,
+  ) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.STENCIL_TEST);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.colorMask(true, true, true, true);
+    gl.bindVertexArray(vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  };
+
+  function noise() {
+    if (!tex.noise) {
+      const t = target(gl, NOISE_SIZE, NOISE_SIZE, { wrap: gl.REPEAT });
+      gl.useProgram(prog(TILE_NOISE_FRAGMENT).program);
+      pass(t.fb, NOISE_SIZE, NOISE_SIZE);
+      gl.deleteFramebuffer(t.fb);
+      tex.noise = t.tex;
+    }
+    return tex.noise;
+  }
+  function blue() {
+    tex.blue ??= texture2D(gl, {
+      width: 64,
+      height: 64,
+      internal: gl.R8,
+      format: gl.RED,
+      type: gl.UNSIGNED_BYTE,
+      data: Uint8Array.from(atob(BLUE_NOISE), (c) => c.charCodeAt(0)),
+      filter: gl.NEAREST,
+    });
+    return tex.blue;
+  }
+  function bayer() {
+    tex.bayer ??= texture2D(gl, {
+      width: 8,
+      height: 8,
+      internal: gl.R8,
+      format: gl.RED,
+      type: gl.UNSIGNED_BYTE,
+      data: bayerMatrix(),
+      filter: gl.NEAREST,
+    });
+    return tex.bayer;
+  }
+  function lut() {
+    tex.lut ??= texture2D(gl, {
+      width: LUT_SIZE,
+      height: 1,
+      internal: gl.R32F,
+      format: gl.RED,
+      type: gl.FLOAT,
+      data: ellipticalTable(),
+      filter: gl.NEAREST,
+    });
+    return tex.lut;
+  }
+
+  /** Bakes the still fields when the view leaves the baked area or crosses a zoom step. */
+  function bake(
+    /** @type {import("./shader.js").ShaderConfig} */ config,
+    /** @type {any} */ state,
+    /** @type {number[]} */ size,
+  ) {
+    const sources = bakeFragments(config);
+    if (sources.length === 0) return null;
+    const key = sources.join("");
+    const region = bakeRegion(state, size, key === bakes.key ? bakes.region : null);
+    if (region !== bakes.region || key !== bakes.key) {
+      sources.forEach((src, k) => {
+        let t = bakes.targets[k];
+        if (!t || t.width !== region.w || t.height !== region.h) {
+          if (t) {
+            gl.deleteTexture(t.tex);
+            gl.deleteFramebuffer(t.fb);
+          }
+          t = bakes.targets[k] = target(gl, region.w, region.h);
+        }
+        const p = prog(src);
+        gl.useProgram(p.program);
+        gl.uniform1f(p.loc("uTu"), region.tu);
+        gl.uniform2f(p.loc("uPu"), region.pu[0], region.pu[1]);
+        pass(t.fb, region.w, region.h);
+      });
+      bakes.region = region;
+      stats.bakes++;
+      bakes.key = key;
+    }
+    return { region, ...bakeTransform(state, region) };
+  }
+
+  /** The overprint tables of every run, stacked along z: one 3D texture. */
+  function tables(/** @type {Run[]} */ runs, /** @type {number} */ yn) {
+    const flat = runs.map((r) =>
+      Array.isArray(r.primaries[0])
+        ? /** @type {number[][]} */ (r.primaries).flat()
+        : Array.from(/** @type {ArrayLike<number>} */ (r.primaries)),
+    );
+    const key = `${yn}|${flat.map((f) => f.join(",")).join("|")}`;
+    let t = tableCache.get(key);
+    if (t) {
+      // Most recently used last.
+      tableCache.delete(key);
+      tableCache.set(key, t);
+      return t;
+    }
+    const parts = flat.map((p) => overprintTable(p, yn));
+    const depth = parts.reduce((s, t) => s + 2 * t.blocks, 0);
+    const data = new Float32Array(depth * 4 * 4);
+    let at = 0;
+    for (const t of parts) {
+      data.set(t.data, at);
+      at += t.data.length;
+    }
+    const texture = /** @type {WebGLTexture} */ (gl.createTexture());
+    gl.bindTexture(gl.TEXTURE_3D, texture);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, 2, 2, depth, 0, gl.RGBA, gl.FLOAT, data);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R])
+      gl.texParameteri(gl.TEXTURE_3D, w, gl.CLAMP_TO_EDGE);
+    t = { texture, depth };
+    tableCache.set(key, t);
+    if (tableCache.size > TABLES_KEPT) {
+      const [oldest, old] = /** @type {[string, {texture: WebGLTexture}]} */ (
+        tableCache.entries().next().value
+      );
+      gl.deleteTexture(old.texture);
+      tableCache.delete(oldest);
+    }
+    stats.tables++;
+    return t;
+  }
+
+  /**
+   * Prints the plates onto the target.
+   * @param {PrintOptions} o
+   */
+  function print(o) {
+    const runs = o.runs;
+    if (runs.length < 1 || runs.length > MAX_RUNS)
+      throw new Error(`drumroll: 1 to ${MAX_RUNS} runs, got ${runs.length}`);
+    const config = { ...o.config, runs: runs.length };
+    const n = config.inks;
+    const size = [o.target.width, o.target.height];
+    return preserving(gl, () => {
+      // Where the print sits, per run (screens and registration are the run's; the view is shared).
+      const placed = runs.map((r) => {
+        const st = /** @type {any} */ ({ ...o.state, drums: r.drums.map((d) => ({ ...d })) });
+        place(st, { drums: n, screens: config.screens, pinned: config.pinned }, size);
+        return st;
+      });
+      const st = placed[0];
+      const baked = bake(config, o.state, size);
+      const tb = tables(runs, o.state.yn ?? 1.6);
+
+      // The Runs block: per run, (table index, tint), then per ink five vec4s.
+      const stride = n * RUN_INK_VEC4 + 1;
+      const data = new Float32Array(runs.length * stride * 4);
+      let tableAt = 0;
+      runs.forEach((r, k) => {
+        const base = k * stride * 4;
+        data.set([tableAt, r.tint ?? 1, 0, 0], base);
+        tableAt += 1;
+        placed[k].drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
+          const at = base + (1 + i * RUN_INK_VEC4) * 4;
+          data.set(d.misregister, at);
+          data.set(d.phase, at + 4);
+          data.set(d.phasePin ?? d.phase, at + 8);
+          data.set(
+            [d.cellShown, d.cellPin ?? d.cellShown, d.screenShown, d.screenPin ?? d.screenShown],
+            at + 12,
+          );
+          data.set([Math.cos(d.angle), Math.sin(d.angle), d.visible, d.invert], at + 16);
+        });
+      });
+      gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
+      gl.bufferData(gl.UNIFORM_BUFFER, data, gl.DYNAMIC_DRAW);
+
+      const ckey = JSON.stringify(config);
+      let fragment = fragments.get(ckey);
+      if (!fragment) {
+        fragment = printFragment(config);
+        fragments.set(ckey, fragment);
+      }
+      const p = prog(fragment);
+      // Make every texture first: making one runs its own program.
+      const fixed = {
+        uNoise: p.loc("uNoise") !== null ? noise() : null,
+        uBlue: p.loc("uBlue") !== null ? blue() : null,
+        uLut: p.loc("uLut") !== null ? lut() : null,
+        uBayer: p.loc("uBayer") !== null ? bayer() : null,
+      };
+      gl.useProgram(p.program);
+      const block = gl.getUniformBlockIndex(p.program, "Runs");
+      gl.uniformBlockBinding(p.program, block, 0);
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
+
+      const anchor = (/** @type {string} */ name, /** @type {any} */ a) => {
+        const u = (/** @type {string} */ f) => p.loc(`${name}.${f}`);
+        gl.uniform2fv(u("sheetQ"), a.sheetQ);
+        gl.uniform2fv(u("sheetH"), a.sheetH);
+        gl.uniform1f(u("zoom"), a.zoom);
+        gl.uniform1f(u("tu"), a.tu);
+        gl.uniform4fv(u("grain"), a.grain);
+        for (const e of [
+          "edges",
+          "tooth",
+          "paperTexture",
+          "pinholes",
+          "streaks",
+          "drift",
+          "mottle",
+          "wobble",
+        ])
+          gl.uniform1f(u(`fx${e[0].toUpperCase()}${e.slice(1)}`), a.fx[e] ?? 0);
+        for (const f of ["streaks", "drift", "mottle", "wobble", "edges", "reach"]) {
+          const key = `o${f[0].toUpperCase()}${f.slice(1)}`;
+          for (let i = 0; i < n; i++) gl.uniform2fv(u(`${key}[${i}]`), a[f][i]);
+        }
+        gl.uniform4fv(u("oSheet"), a.sheet);
+        gl.uniform2fv(u("oSheetPh"), a.sheetPh);
+        gl.uniform4fv(u("pinAt"), a.pins);
+      };
+      anchor("uS", st.at);
+      if (config.pinned) anchor("uP", st.atPin);
+      gl.uniform2f(p.loc("uSize"), size[0], size[1]);
+      gl.uniform1f(p.loc("uFlipY"), (o.target.flipY ?? o.target.fb === null) ? 1 : 0);
+      gl.uniform1f(p.loc("uSpread"), o.state.spread ?? 0.05);
+      gl.uniform1f(p.loc("uYN"), o.state.yn ?? 1.6);
+      gl.uniform1f(p.loc("uTableDepth"), tb.depth);
+      const pins = o.state.pins ?? { base: 0, pull: 0, move: 0 };
+      gl.uniform3f(p.loc("uPins"), pins.base, pins.pull, pins.move);
+
+      let unit = 0;
+      const bind = (/** @type {string} */ name, /** @type {WebGLTexture | null} */ t, three = false) => {
+        const l = p.loc(name);
+        if (l === null) return;
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(three ? gl.TEXTURE_3D : gl.TEXTURE_2D, t);
+        gl.bindSampler(unit, null);
+        gl.uniform1i(l, unit++);
+      };
+      bind("uTable", tb.texture, true);
+      const layout = plateLayout(config);
+      for (let k = 0; k < layout.plates; k++) bind(`uPlate${k}`, o.plates[k]);
+      if (fixed.uNoise) bind("uNoise", fixed.uNoise);
+      if (baked) {
+        for (const [k, t] of bakes.targets.entries()) bind(`uBake${k}`, t.tex);
+        gl.uniform3fv(p.loc("uBakeXf"), baked.xf);
+        gl.uniform2fv(p.loc("uBakeSize"), baked.size);
+      }
+      if (fixed.uBlue) bind("uBlue", fixed.uBlue);
+      if (fixed.uLut) bind("uLut", fixed.uLut);
+      if (fixed.uBayer) bind("uBayer", fixed.uBayer);
+      gl.useProgram(p.program);
+      pass(o.target.fb, size[0], size[1]);
+    });
+  }
+
+  /**
+   * Packs single channels of other textures into plates: for each plate channel, the maximum of its
+   * sources (e.g. the pinned mark of every drum), read texel for texel. Returns new plate textures
+   * (reused across calls of the same size).
+   * @param {{tex: WebGLTexture, comp: string}[][]} channels Sources per channel, in plate order.
+   * @param {number} width
+   * @param {number} height
+   */
+  function pack(channels, width, height) {
+    return preserving(gl, () => {
+      const plates = [];
+      for (let k = 0; k * 4 < channels.length; k++) {
+        const chans = channels.slice(k * 4, k * 4 + 4);
+        const srcs = [...new Set(chans.flat().map((c) => c.tex))];
+        const expr = (/** @type {{tex: WebGLTexture, comp: string}[] | undefined} */ c) =>
+          c?.length
+            ? c
+                .map((s) => `texelFetch(uSrc${srcs.indexOf(s.tex)}, q, 0).${s.comp}`)
+                .reduce((a, b) => `max(${a}, ${b})`)
+            : "0.0";
+        const frag = `#version 300 es
+precision highp float;
+${srcs.map((_, j) => `uniform sampler2D uSrc${j};`).join("\n")}
+out vec4 color;
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy);
+  color = vec4(${[0, 1, 2, 3].map((j) => expr(chans[j])).join(", ")});
+}
+`;
+        const key = `plate${k}`;
+        let t = packed[key];
+        if (!t || t.width !== width || t.height !== height) {
+          if (t) {
+            gl.deleteTexture(t.tex);
+            gl.deleteFramebuffer(t.fb);
+          }
+          t = packed[key] = target(gl, width, height);
+        }
+        const p = prog(frag);
+        gl.useProgram(p.program);
+        srcs.forEach((s, j) => {
+          gl.activeTexture(gl.TEXTURE0 + j);
+          gl.bindTexture(gl.TEXTURE_2D, s);
+          gl.bindSampler(j, null);
+          gl.uniform1i(p.loc(`uSrc${j}`), j);
+        });
+        pass(t.fb, width, height);
+        plates.push(t.tex);
+      }
+      return plates;
+    });
+  }
+  /** @type {Record<string, ReturnType<typeof target>>} */
+  const packed = {};
+
+  /** Frees every GL object the engine made. */
+  function remove() {
+    for (const p of programs.values()) gl.deleteProgram(p.program);
+    for (const t of Object.values(tex)) gl.deleteTexture(t);
+    for (const t of [...bakes.targets, ...Object.values(packed)]) {
+      gl.deleteTexture(t.tex);
+      gl.deleteFramebuffer(t.fb);
+    }
+    for (const t of tableCache.values()) gl.deleteTexture(t.texture);
+    gl.deleteBuffer(ubo);
+    gl.deleteVertexArray(vao);
+  }
+
+  return { print, pack, remove, stats };
+}

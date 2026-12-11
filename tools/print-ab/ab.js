@@ -1,0 +1,304 @@
+// Today's print pass (p5.strands, riso-strands) against drumroll's (raw WebGL2), on the same drums:
+// one frame of an app's recorded session drawn by today's artwork into today's press, then printed
+// both ways onto the canvas and compared pixel for pixel; then each pass timed alone, alternating,
+// the GPU finished after each (a one-pixel read-back). With `runs` > 1, drumroll's pass is also timed
+// with that many runs on screen, each its own inks, screens' ruling and angle, and registration.
+
+import { createEngine, EFFECTS, neugebauerPrimaries, plateLayout } from "/packages/drumroll/src/index.js";
+import { appFonts, applyPress, framesOf } from "/tools/bench-app/replay.js";
+
+const script = (/** @type {string} */ src) =>
+  new Promise((ok, fail) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = ok;
+    s.onerror = () => fail(new Error(`couldn't load ${src}`));
+    document.head.append(s);
+  });
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const quantile = (/** @type {number[]} */ a, /** @type {number} */ p) => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(p * a.length))];
+
+/**
+ * @param {{rec: string, frame?: number, app?: string, iterations?: number, runs?: number,
+ *   width?: number, height?: number, say?: (s: string) => void}} o
+ */
+export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, runs = 8, width, height, say = () => {} }) {
+  say("loading…");
+  await script("/packages/artwork/node_modules/p5/lib/p5.min.js");
+  await script("/packages/riso-strands/dist/riso-strands.js");
+  await script("/packages/artwork/dist/riso-strands-artwork.js");
+  const { riso, p5 } = /** @type {any} */ (globalThis);
+  const cfg = await (await fetch("/tools/bench-app/press.json")).json();
+  const rec = await (await fetch(recUrl)).json();
+  const frames = framesOf(rec, 1);
+  const f = frames[frame < 0 ? Math.floor(frames.length * 0.6) : frame];
+  const fonts = await appFonts(app, rec.artworks);
+  const W = width ?? rec.window[0];
+  const H = height ?? rec.window[1];
+
+  /** @type {any} */
+  let p;
+  await new Promise((ok) => {
+    new p5((/** @type {any} */ pp) => {
+      pp.setup = () => {
+        pp.createCanvas(W, H, pp.WEBGL);
+        pp.noLoop();
+        p = pp;
+        ok(undefined);
+      };
+      pp.draw = () => {};
+    });
+  });
+  const press = riso.createPress(p, { inks: cfg.inks, paper: cfg.paper, screens: cfg.screens, seed: cfg.seed, units: "px", display: cfg.display });
+  applyPress(press, cfg);
+  press.time = 10;
+  const art = riso.artwork(press, { atlasSize: cfg.atlasSize, defaultFont: cfg.defaultFont, fonts });
+  for (const [id, x, y, scale, rotate, pinned, fr] of f.scene)
+    art.place(riso.artwork.parse(rec.artworks[id]).artwork, { x, y, scale, rotate, pinned: !!pinned, frame: !!fr });
+  if (f.view) Object.assign(press.view, f.view);
+  say("drawing the frame…");
+  for (let i = 0; i < 600; i++) {
+    art.lastKey = "";
+    art.draw();
+    press.print();
+    if (!art.stats?.pending && i > 2) break;
+    await new Promise((r) => setTimeout(r, 16));
+  }
+  const gl = /** @type {WebGL2RenderingContext} */ (p.drawingContext);
+  const size = [gl.drawingBufferWidth, gl.drawingBufferHeight];
+  const read = () => {
+    const px = new Uint8Array(size[0] * size[1] * 4);
+    gl.readPixels(0, 0, size[0], size[1], gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return px;
+  };
+
+  // Today's print, on the canvas.
+  press.lastKey = "";
+  press.print();
+  const A = read();
+
+  // drumroll's, from the same drums packed into plates, with the same state.
+  const engine = createEngine(gl);
+  const [effectList, boilList, pinnedS, cutS] = press.printerKey.split("|");
+  const config = {
+    inks: press.drums.length,
+    screens: press.screens,
+    effects: effectList ? effectList.split(",").filter((/** @type {string} */ e) => EFFECTS.includes(e)) : [],
+    boiling: boilList ? boilList.split(",") : [],
+    pinned: pinnedS === "true",
+    cut: cutS === "true",
+  };
+  const drumTex = press.drums.map((/** @type {any} */ d) => d.framebuffer.colorTexture);
+  const markTex = press.drums.map((/** @type {any} */ d) => d.marks.colorTexture);
+  const pw = press.drums[0].framebuffer.width * press.drums[0].framebuffer.density;
+  const ph = press.drums[0].framebuffer.height * press.drums[0].framebuffer.density;
+  /** @param {WebGLTexture | null} idTex */
+  const channels = (idTex) => {
+    const out = drumTex.map((/** @type {WebGLTexture} */ t) => [{ tex: t, comp: "r" }]);
+    if (config.cut) for (const t of markTex) out.push([{ tex: t, comp: "r" }]);
+    if (config.pinned) out.push(markTex.map((/** @type {WebGLTexture} */ t) => ({ tex: t, comp: "g" })));
+    if (idTex) out.push([{ tex: idTex, comp: "r" }]);
+    return out;
+  };
+  const plates = engine.pack(channels(null), pw, ph);
+  const runOf = () => ({ drums: press.state.drums, primaries: press.state.P });
+  const printNew = (/** @type {any} */ target, /** @type {any[]} */ rs = [runOf()], /** @type {WebGLTexture[]} */ pl = plates) =>
+    engine.print({ config, state: press.state, runs: rs, plates: pl, target });
+  // Wipe the canvas first, so a pass that draws nothing can't pass for a match.
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.clearColor(1, 0, 1, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  while (gl.getError() !== gl.NO_ERROR);
+  printNew({ fb: null, width: size[0], height: size[1] });
+  const glError = gl.getError();
+  const B = read();
+
+  // How far apart: per pixel, the largest channel difference.
+  let sum = 0;
+  let max = 0;
+  let over2 = 0;
+  let over16 = 0;
+  const diff = new Uint8ClampedArray(size[0] * size[1] * 4);
+  for (let k = 0; k < A.length; k += 4) {
+    const d = Math.max(Math.abs(A[k] - B[k]), Math.abs(A[k + 1] - B[k + 1]), Math.abs(A[k + 2] - B[k + 2]));
+    sum += d;
+    if (d > max) max = d;
+    if (d > 2) over2++;
+    if (d > 16) over16++;
+    diff[k] = diff[k + 1] = diff[k + 2] = 255 - Math.min(255, d * 8);
+    diff[k + 3] = 255;
+  }
+  const npx = A.length / 4;
+  const image = (/** @type {Uint8Array | Uint8ClampedArray} */ px) => {
+    const c = document.createElement("canvas");
+    c.width = size[0];
+    c.height = size[1];
+    const ctx = /** @type {CanvasRenderingContext2D} */ (c.getContext("2d"));
+    const img = ctx.createImageData(size[0], size[1]);
+    // readPixels is bottom row first.
+    for (let y = 0; y < size[1]; y++) img.data.set(px.subarray((size[1] - 1 - y) * size[0] * 4, (size[1] - y) * size[0] * 4), y * size[0] * 4);
+    ctx.putImageData(img, 0, 0);
+    return c.toDataURL("image/png");
+  };
+  const look = { meanDiff: +(sum / npx).toFixed(4), maxDiff: max, pixelsOver2: over2, pixelsOver16: over16, pixels: npx };
+
+  // Timing, as throughput: with the GPU idle, BATCH prints of one pass back to back, rotating over
+  // three targets of its own (a GPU may skip a full, opaque draw the next one covers: Apple's
+  // hidden-surface removal), then one read-back of the last; the time over BATCH. Passes alternate
+  // in shuffled order, a new pull each round. (The GPU timer extension gives nonsense on ANGLE/Metal.)
+  const BATCH = Number(new URLSearchParams(location.search).get("batch") ?? 30);
+  const rawTarget = () => {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, size[0], size[1], 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    const f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { fb: f, width: size[0], height: size[1], flipY: false };
+  };
+  const newTargets = [rawTarget(), rawTarget(), rawTarget()];
+  const oldTargets = [0, 1, 2].map(() => p.createFramebuffer({ antialias: false, depth: false, density: p.pixelDensity() }));
+  const px1 = new Uint8Array(4);
+  /** Waits for the GPU to finish the drawing into `f`, and everything queued before it. */
+  const wait = (/** @type {WebGLFramebuffer | null} */ f) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1);
+  };
+  /** Every target: a read-back may wait only for work on its own target. */
+  const drain = () => {
+    for (const f of [press.cache.framebuffer, ...newTargets.map((t) => t.fb), ...oldTargets.map((t) => t.framebuffer)]) wait(f);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  };
+  /** @param {(b: number) => WebGLFramebuffer | null} fn Print number b; returns its target. */
+  const time = (fn) => {
+    drain();
+    const t = performance.now();
+    let last = null;
+    for (let b = 0; b < BATCH; b++) last = fn(b);
+    wait(last);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return (performance.now() - t) / BATCH;
+  };
+
+  // Several runs: ids in a grid of card-sized cells; each run its own inks, ruling, angle, shift.
+  const K = Math.max(1, runs);
+  const ids = new Uint8Array(pw * ph);
+  const cellPx = Math.max(64, Math.round(pw / 8));
+  for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) ids[y * pw + x] = (Math.floor(x / cellPx) + 3 * Math.floor(y / cellPx)) % K;
+  const idTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, idTex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, pw, ph, 0, gl.RED, gl.UNSIGNED_BYTE, ids);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  const runPlates = K > 1 ? engine.pack(channels(idTex).map((c) => c), pw, ph).slice() : plates;
+  const SETS = [
+    ["black", "fluorescentPink", "blue", "yellow"],
+    ["midnight", "orange", "aqua", "sunflower"],
+    ["burgundy", "cornflower", "apricot", "black"],
+    ["green", "brightRed", "blue", "yellow"],
+  ];
+  const runSet = Array.from({ length: K }, (_, k) => ({
+    drums: press.state.drums.map((/** @type {any} */ d, i) => ({
+      ...d,
+      angle: d.angle + k * 0.13,
+      cell: d.cell * (1 + 0.1 * (k % 3)),
+      offset: [d.offset[0] + (k % 2) * 1.5, d.offset[1] - (k % 3) * 0.7],
+    })),
+    primaries: neugebauerPrimaries({ inks: SETS[k % SETS.length].slice(0, press.drums.length) }),
+    tint: k % 4 === 3 ? 0.6 : 1,
+  }));
+  const runConfig = { ...config };
+  const runLayoutOk = plateLayout({ ...runConfig, runs: K }).plates === runPlates.length;
+  if (!runLayoutOk) throw new Error("plate layout mismatch for runs");
+
+  const fx = press.effectStrengths();
+  const pull = (/** @type {number} */ k) => {
+    press.time = 10 + k / 8;
+    const { jitter } = press.updatePull(fx);
+    for (const d of press.drums) d.updateUniforms(press.pxPerUnit(), press.density(), jitter[d.index]);
+  };
+  /** @type {Record<string, number[]>} */
+  const ms = { today: [], drumroll: [], [`drumroll, ${K} runs`]: [] };
+  for (let k = 0; k < iterations; k++) {
+    pull(k);
+    const order = [0, 1, 2].sort(() => Math.random() - 0.5);
+    for (const which of order) {
+      if (which === 0)
+        ms.today.push(
+          time((b) => {
+            const t = oldTargets[b % 3];
+            press.printer.draw(t);
+            return t.framebuffer;
+          }),
+        );
+      else if (which === 1)
+        ms.drumroll.push(
+          time((b) => {
+            const t = newTargets[b % 3];
+            printNew(t);
+            return t.fb;
+          }),
+        );
+      else
+        ms[`drumroll, ${K} runs`].push(
+          time((b) => {
+            const t = newTargets[b % 3];
+            printNew(t, runSet, runPlates);
+            return t.fb;
+          }),
+        );
+    }
+    if (k % 5 === 0) {
+      say(`timing ${k}/${iterations}`);
+      await tick();
+    }
+  }
+  // Drop the first rounds (compiles, first uploads).
+  const timing = Object.fromEntries(
+    Object.entries(ms).map(([k, v]) => {
+      const t = v.slice(3);
+      return [k, { median: +quantile(t, 0.5).toFixed(2), p90: +quantile(t, 0.9).toFixed(2), all: t.map((x) => +x.toFixed(2)) }];
+    }),
+  );
+  // Where the time goes: the new pass with parts switched off (same plates, same targets).
+  const parts = {
+    "no effects": { effects: [] },
+    "no effects, solid screens": { effects: [], screens: config.screens.map(() => "solid") },
+    "effects, solid screens": { screens: config.screens.map(() => "solid") },
+    ...Object.fromEntries(config.effects.map((/** @type {string} */ e) => [`without ${e}`, { effects: config.effects.filter((/** @type {string} */ x) => x !== e) }])),
+  };
+  /** @type {Record<string, number[]>} */
+  const partMs = Object.fromEntries(Object.keys(parts).map((k) => [k, []]));
+  partMs.all = [];
+  const names = Object.keys(partMs);
+  for (let k = 0; k < Math.max(8, iterations / 3); k++) {
+    pull(k);
+    for (const name of [...names].sort(() => Math.random() - 0.5)) {
+      const c = name === "all" ? config : { ...config, .../** @type {any} */ (parts)[name] };
+      partMs[name].push(
+        time((b) => {
+          const t = newTargets[b % 3];
+          engine.print({ config: c, state: press.state, runs: [runOf()], plates, target: t });
+          return t.fb;
+        }),
+      );
+    }
+  }
+  const breakdown = Object.fromEntries(Object.entries(partMs).map(([k, v]) => [k, +quantile(v.slice(2), 0.5).toFixed(2)]));
+  // A picture of the runs, for the eye.
+  printNew({ fb: null, width: size[0], height: size[1] }, runSet, runPlates);
+  const runsShot = image(read());
+  return {
+    size,
+    glError,
+    engineStats: engine.stats,
+    config,
+    look,
+    timing,
+    breakdown,
+    ua: navigator.userAgent,
+    shots: { today: image(A), drumroll: image(B), diff: image(diff), runs: runsShot },
+  };
+}

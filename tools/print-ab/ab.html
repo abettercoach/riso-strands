@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Print A/B</title>
+<style>
+  body { margin: 0; background: #fff; font: 13px/1.4 system-ui, sans-serif; }
+  #out { position: fixed; left: 0; top: 0; right: 0; background: #fffe; padding: 8px 10px; white-space: pre-wrap; z-index: 1; }
+</style>
+<body>
+<div id="out">loading…</div>
+<script type="module">
+  // Today's print pass against drumroll's on one recorded frame; see ab.js and run.mjs.
+  import { ab } from "./ab.js";
+  const q = new URLSearchParams(location.search);
+  const out = document.getElementById("out");
+  const say = (s) => { out.textContent = s; };
+  window.__ab = ab({
+    rec: q.get("rec") ?? "/.devdata/captures/rec-2026-12-07T06-02-04-954Z.json",
+    frame: Number(q.get("frame") ?? -1),
+    app: q.get("app") ?? "",
+    iterations: Number(q.get("iterations") ?? 40),
+    runs: Number(q.get("runs") ?? 8),
+    say,
+  }).then(
+    (r) => { say(`${r.size.join("×")}\nlook ${JSON.stringify(r.look)}\nms ${JSON.stringify(r.timing, null, 1)}`); return r; },
+    (e) => { say(`failed: ${e.stack ?? e}`); throw e; },
+  );
+</script>
+</body>
