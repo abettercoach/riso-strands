@@ -7,9 +7,9 @@
   are, instead of from textures baked around the view and baked again when the view left them or
   crossed a zoom step (the still-fields ADR, proposed). A field that doesn't boil holds still as
   before: its place doesn't change from pull to pull.
-  - Measured with this switched on in the passes swapped into 0.2.0-beta.5, in an app on an iPhone
-    15, not yet with this build: zooming went from 28 to 37–39 frames a second, frames over 42 ms
-    while zooming from 22% to under 3%, the slowest print step from 72 to 19 ms.
+  - In an app on an iPhone 15, against 0.3.0-fresh.1: zooming went from 27 to 41 frames a second,
+    frames over 42 ms while zooming from 23% to 0.6%, the slowest print step from 98 to 21 ms. The
+    print baked again twice a second while zooming before, 57 ms each time.
   - The fine grain of the ink's texture lands differently pixel by pixel (a baked field is a
     resampled copy of the live one); the look is the same. On a 400 × 240 test page at 1× with every
     effect on, 2 to 12% of pixels differ from the baked print by more than 2 levels, up to 3% by
@@ -28,9 +28,9 @@
   - Same picture in an app (5 inks, on a Mac): about 250 of 2.46 million pixels differ by more than
     2 levels, drawn drum by drum against drawn onto plates. Each drum's ink and cut mark come out
     the same but for a pixel or two on the edge of type.
-  - Measured with these passes swapped into 0.2.0-beta.5 in an app on an iPhone 15, not yet with
-    this build: dragging went from 21 to 37 frames a second, the artwork's GPU time from 17 to 8 ms
-    a frame.
+  - In an app on an iPhone 15, against 0.2.0-beta.5: moving cards went from 20 to 42 frames a
+    second, frames over 42 ms from 29% to 0.4%, a redrawn frame from 32 to 20 ms (the artwork's GPU
+    time from 17 to 8 ms, script from 7 to 5).
   - With dot screens the print differs from the press's own at the edges of dots: on a 400 × 240
     test page at 1×, 23% of pixels by more than 2 levels, 0.2% by more than 32. It looks the same;
     the cause isn't isolated.

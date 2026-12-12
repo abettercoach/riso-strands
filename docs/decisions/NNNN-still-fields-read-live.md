@@ -34,6 +34,10 @@ In the app, zooming baked again 2.7 times a second. Those frames took 68 ms to t
 against 25 for the others, and were 65 of the 69 frames over 42 ms. With nothing baked, the same
 gesture ran at 37–39 frames a second against 28, with no print step over 19 ms (72 with the bake).
 
+Built into the engine as two builds a change apart (0.3.0-fresh.1 bakes, 0.3.0-fresh.2 doesn't), in
+the app on the iPhone: zooming at 41 frames a second against 27, 0.6% of zooming frames over 42 ms
+against 23%, the slowest print step 21 ms against 98.
+
 The picture is the same within what the two prints already differ by: against today's print, 304
 to 418 of 2.46 million pixels differ by more than 2 levels with nothing baked, 200 to 311 with the
 bake (the Mac, an app's page, the pull held still).
