@@ -656,6 +656,16 @@
     }
     frames["whole, ¼ of the pixels"] = whole;
     onto["whole, ¼ of the pixels"] = [art.drawing.plates(inks, pw >> 1, ph >> 1), art.drawing.plates(inks, pw >> 1, ph >> 1)];
+    // A build that masks off the plates a draw leaves alone: the same frames without the masks.
+    const masks = art.drawing.masks === true;
+    /** @type {Set<string>} */
+    const unmasked = new Set();
+    if (masks)
+      for (const k of ["whole", "papers only"]) {
+        frames[`${k}, no masks`] = frames[k];
+        onto[`${k}, no masks`] = full;
+        unmasked.add(`${k}, no masks`);
+      }
     for (const k of Object.keys(onto)) if (onto[k] !== full) made.push(...onto[k]);
     const names = Object.keys(frames);
     const px = new Uint8Array(4);
@@ -676,6 +686,7 @@
       for (let round = 0; round < ROUNDS; round++) {
         for (const k of [...names].sort(() => Math.random() - 0.5)) {
           const targets = onto[k];
+          if (masks) art.drawing.masks = !unmasked.has(k);
           for (const t of targets) art.drawing.draw(t, frames[k], { flipY: true });
           for (const t of targets) wait(t);
           const t0 = now();
@@ -693,6 +704,7 @@
       }
     } finally {
       // The plates as the app drew them, and the type's frame as the app left it.
+      if (masks) art.drawing.masks = true;
       art.drawing.draw(art.plates, build(true), { flipY: true });
       for (const t of made) t.remove();
     }
@@ -702,12 +714,12 @@
     const v = art.press.view;
     const text = [
       `parts ${new Date().toISOString()}  ${location.href}  engine ${riso.VERSION}  JavaScript ${js.loop} ns a step`,
-      `  plates ${pw} × ${ph}, ${inks} inks; zoom ${r1(v.zoom * 100) / 100}; ${art.placed.length} placements, ${count(whole)} instances (type ${count(whole) - count(frames["without type"])}, papers ${whole.papers.length}), draws ${names.map((k) => `${k} ${frames[k].draws.length}`).join(" · ")}`,
+      `  plates ${pw} × ${ph}, ${inks} inks${masks ? ", plates masked off per draw" : art.drawing.masks === false ? ", no per-plate masks on this GPU" : ""}; zoom ${r1(v.zoom * 100) / 100}; ${art.placed.length} placements, ${count(whole)} instances (type ${count(whole) - count(frames["without type"])}, papers ${whole.papers.length}), draws ${names.map((k) => `${k} ${frames[k].draws.length}`).join(" · ")}`,
       `  GPU, ms a frame (issued and waited for; ${BATCH} frames a wait, median of ${ROUNDS}): ${row(gpu)}`,
       `  of that, until the draws were issued (on a phone the calls wait for the GPU, so this isn't script alone): ${row(issue)}`,
       `  building the frame (script), ms: ${row(script)}`,
     ].join("\n");
-    note({ kind: "parts", text, js, gpu, issue, script, plates: [pw, ph, inks], view: { ...v }, placements: art.placed.length, instances: names.map((k) => count(frames[k])), ua: navigator.userAgent });
+    note({ kind: "parts", text, js, gpu, issue, script, masks, plates: [pw, ph, inks], view: { ...v }, placements: art.placed.length, instances: names.map((k) => count(frames[k])), ua: navigator.userAgent });
     return `GPU ${names.map((k) => med(gpu[k]).toFixed(1)).join(" / ")} · build ${Object.keys(script).map((k) => med(script[k]).toFixed(1)).join(" / ")}`;
   };
   if (new URLSearchParams(location.search).has("parts")) {
