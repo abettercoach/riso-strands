@@ -392,6 +392,7 @@
           }
         }
         const f = { art: 0, print: 0, artGpu: 0, printGpu: 0, own: 0, artCalls: 0, printCalls: 0, what: 0 };
+        const ab = abSet(rec);
         const sync = !!R.sync && Math.random() < rec.rate;
         // What the GPU still had to do from the frame before, waited for first, so it isn't
         // counted as this frame's.
@@ -425,7 +426,8 @@
           // the rest, the recorder's own time, waited for the GPU, what was redrawn (0 nothing,
           // 1 the same scene, 2 the view moved, 3 placements changed), draw calls, print calls,
           // GPU left from the frame before, what the new passes ran (1 the artwork passes, 2 the
-          // print; -1 without them), times the new print baked its textures, shaders it compiled]
+          // print; -1 without them), times the new print baked its textures, shaders it compiled,
+          // how ?ab's switch stood (1 on, 0 off; -1 without it)]
           rec.frames.push([
             r1(t - rec.t0),
             r1(t1 - t),
@@ -443,6 +445,7 @@
             told ? told.ran : -1,
             (told?.bakes ?? 0) - bakes,
             (told?.compiles ?? 0) - compiles,
+            ab,
           ]);
         }
       };
@@ -532,6 +535,73 @@
     }
     return art;
   }, make);
+
+  // With ?ab=settle (any internal switch of the artwork, art._<name>), a recording flips the switch
+  // every second, so both settings meet the same dragging and the same phone, drift and all; the
+  // report compares the animation-frame intervals of the two, each block against the next (on
+  // then off, off then on, in turn, so a steady drift cancels).
+  const AB = new URLSearchParams(location.search).get("ab");
+  const AB_BLOCK = 1000;
+  const abSet = (/** @type {any} */ rec) => {
+    const art = R.art;
+    if (!AB || !art || !(`_${AB}` in art)) return -1;
+    const on = 1 - (Math.floor((now() - rec.t0) / AB_BLOCK) % 2);
+    art[`_${AB}`] = !!on;
+    return on;
+  };
+  const abReport = (/** @type {any} */ rec) => {
+    const F = rec.frames;
+    if (!AB || !F.some((/** @type {number[]} */ f) => f[16] >= 0)) return;
+    if (R.art) R.art[`_${AB}`] = true;
+    const mean = (/** @type {number[]} */ v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : Number.NaN);
+    const med = (/** @type {number[]} */ v) => [...v].sort((x, y) => x - y)[v.length >> 1];
+    /** Per block: the intervals after frames that moved cards and weren't waited for. @type {{on: number, ms: number[]}[]} */
+    const blocks = [];
+    const all = { 0: { ms: /** @type {number[]} */ ([]), art: /** @type {number[]} */ ([]), print: /** @type {number[]} */ ([]) }, 1: { ms: /** @type {number[]} */ ([]), art: /** @type {number[]} */ ([]), print: /** @type {number[]} */ ([]) } };
+    let since = 0;
+    let k = -1;
+    for (let i = 0; i < F.length - 1; i++) {
+      const f = F[i];
+      if (k < 0 || f[16] !== blocks[k].on) {
+        blocks[++k] = { on: f[16], ms: [] };
+        since = 0;
+      }
+      // The first frames after a flip still carry the other setting's work on the GPU.
+      if (since++ < 4 || f[9] !== 3 || f[16] < 0) continue;
+      const o = all[/** @type {0 | 1} */ (f[16])];
+      if (f[8]) {
+        o.art.push(f[4]);
+        o.print.push(f[5]);
+        continue;
+      }
+      const ms = F[i + 1][0] - f[0];
+      if (ms > 200 || F[i + 1][8]) continue;
+      blocks[k].ms.push(ms);
+      o.ms.push(ms);
+    }
+    /** Each on block against a neighbour that is off: ms a frame saved with the switch on. */
+    const saved = [];
+    for (let j = 0; j + 1 < blocks.length; j++) {
+      const a = blocks[j];
+      const b = blocks[j + 1];
+      if (a.on < 0 || b.on < 0 || a.ms.length < 12 || b.ms.length < 12) continue;
+      saved.push(+(a.on ? mean(b.ms) - mean(a.ms) : mean(a.ms) - mean(b.ms)).toFixed(2));
+    }
+    const line = (/** @type {0 | 1} */ on) => {
+      const o = all[on];
+      return `${on ? "on " : "off"}: ${o.ms.length} frames, ${r1(1000 / mean(o.ms))} a second, ${Math.round((100 * o.ms.filter((v) => v <= 17.5).length) / Math.max(1, o.ms.length))}% within 17.5 ms; GPU after the artwork ${mean(o.art).toFixed(2)} ms, after the print ${mean(o.print).toFixed(2)} (means of ${o.art.length} waited-for frames)`;
+    };
+    const text = [
+      `on and off in turn: art._${AB}, a second each, frames that moved cards  ${new Date().toISOString()}  ${location.href}  engine ${riso.VERSION}  JavaScript ${rec.js?.loop} ns a step`,
+      `  ${line(1)}`,
+      `  ${line(0)}`,
+      saved.length
+        ? `  ms a frame saved with it on, block against the next block (${saved.length} pairs): ${[...saved].sort((x, y) => x - y).join(" ")}; median ${med(saved)}; on faster in ${saved.filter((v) => v > 0).length} of ${saved.length}`
+        : "  no two neighbouring blocks had 12 moving frames each: drag for the whole recording",
+    ].join("\n");
+    rec.ab = { name: AB, saved, on: { fps: r1(1000 / mean(all[1].ms)), frames: all[1].ms.length, art: mean(all[1].art), print: mean(all[1].print) }, off: { fps: r1(1000 / mean(all[0].ms)), frames: all[0].ms.length, art: mean(all[0].art), print: mean(all[0].print) } };
+    note({ kind: "ab", text, js: rec.js, ...rec.ab, ua: navigator.userAgent });
+  };
 
   const save = (/** @type {any} */ rec) => {
     say("Saving…");
@@ -625,6 +695,7 @@
     rec.seconds = r1((now() - rec.t0) / 1000);
     delete rec.trace;
     delete rec.view;
+    abReport(rec);
     if (PROFILE) {
       const keys = Object.keys(prof.self).sort((x, y) => prof.self[y] - prof.self[x]).slice(0, 60);
       rec.profile = { draws: prof.draws, ms: r1(prof.ms), rows: keys.map((k) => [k, prof.n[k] ?? prof.draws, r1(prof.self[k])]) };
