@@ -31,7 +31,9 @@ test("ellipse, triangle, outline, line and arrow cover what they should", async 
        ellIn: drumAt(0, 20, 20), ellCorner: drumAt(0, 3, 3),
        triIn: drumAt(0, 64, 30), triCorner: drumAt(0, 46, 2),
        strokeEdge: drumAt(0, 90, 18), strokeHole: drumAt(0, 106, 18),
-       line: drumAt(0, 60, 50), offLine: drumAt(0, 60, 56), arrow: drumAt(0, 118, 53),
+       line: drumAt(0, 60, 50), offLine: drumAt(0, 60, 56),
+       // The head is a triangle: inked beside the shaft near its base, not in the corner of its box.
+       arrow: drumAt(0, 104, 55), offArrow: drumAt(0, 118, 56),
      };`,
   );
   expect(r.ellIn).toBe(255);
@@ -43,6 +45,7 @@ test("ellipse, triangle, outline, line and arrow cover what they should", async 
   expect(r.line).toBe(255);
   expect(r.offLine).toBe(0);
   expect(r.arrow).toBe(255);
+  expect(r.offArrow).toBe(0);
 });
 
 test("a line toward the canvas's top or left covers only its stroke, not its box", async ({ page }) => {
@@ -303,6 +306,7 @@ test("ink and marks drawn in one pass come out the same as in two", async ({ pag
     `p.resizeCanvas(400, 240);
      const press = riso.createPress(p, { inks: ["black", "blue"], screens: "dot", effects: false, units: "px" });
      const art = riso.artwork(press);
+     art._plates = false; // the drum-by-drum renderer is what this compares
      const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
      art.place(doc([
        { type: "rect", x: 0, y: 0, w: 400, h: 240, inks: { 0: 0.3, 1: 0.2 } },
@@ -334,4 +338,96 @@ test("ink and marks drawn in one pass come out the same as in two", async ({ pag
   expect(r.twoPass).toBe(0);
   expect(r.marked).toBeGreaterThan(1000);
   expect(r.diff, `differing bytes (max ${r.maxd})`).toBe(0);
+});
+
+test("one pass over every ink's plate draws what a pass per drum draws", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(400, 240);
+     const press = riso.createPress(p, { inks: ["black", "blue"], screens: "dot", effects: false, units: "px" });
+     const art = riso.artwork(press);
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     art.place(doc([
+       { type: "rect", x: 0, y: 0, w: 400, h: 240, inks: { 0: 0.3, 1: 0.2 } },
+       { type: "ellipse", x: 20, y: 20, w: 160, h: 120, inks: { 1: 0.8 }, mode: "add" },
+       { type: "rect", x: 120, y: 60, w: 160, h: 120, inks: { 0: 1 }, mode: "invert" },
+       { type: "rect", x: 220, y: 20, w: 160, h: 90, inks: { 1: 0.7 }, pattern: { kind: "lines", angle: 45, spacing: 8, weight: 0.4 } },
+       { type: "text", x: 10, y: 150, w: 220, h: 60, text: "One pass", size: 36, inks: { 0: 1 } },
+       { type: "text", x: 200, y: 150, w: 200, h: 60, text: "Gap", size: 40, inks: { 1: 1 }, knockout: true, overlap: -3 },
+       { type: "line", points: [10, 230, 390, 230], weight: 0.5, inks: { 0: 1 } },
+       { type: "rect", x: 300, y: 120, w: 60, h: 40, swatch: "paper", knockout: true },
+     ]));
+     art.place(doc([{ type: "rect", x: 0, y: 0, w: 60, h: 30, inks: { 1: 1 } }]), { x: 20, y: 200, pinned: true });
+     const tick = () => new Promise((res) => setTimeout(res, 0));
+     const layers = () => press.drums.map((d) => [d.framebuffer, d.marks].map((fb) => { fb.loadPixels(); return Array.from(fb.pixels); }));
+     return (async () => {
+       const out = [], onPlates = [];
+       for (const plates of [true, false]) {
+         art._plates = plates;
+         for (let i = 0; i < 200 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
+         art.lastKey = ""; art.draw();
+         onPlates.push(press.platesCurrent());
+         out.push(layers());
+       }
+       // Ink and the cut mark, drum by drum; the pinned mark is one for the whole print (on any drum).
+       const [a, b] = out;
+       let ink = 0, cut = 0, pin = 0, inked = 0, pinned = 0;
+       for (let i = 0; i < a[0][0].length; i += 4) {
+         let pa = 0, pb = 0;
+         for (let d = 0; d < a.length; d++) {
+           if (Math.abs(a[d][0][i] - b[d][0][i]) > 2) ink++;
+           if (Math.abs(a[d][1][i] - b[d][1][i]) > 2) cut++;
+           if (a[d][0][i] > 0) inked++;
+           pa = Math.max(pa, a[d][1][i + 1]); pb = Math.max(pb, b[d][1][i + 1]);
+         }
+         if (pa !== pb) pin++;
+         if (pa > 0) pinned++;
+       }
+       return { ink, cut, pin, inked, pinned, onPlates };
+     })();`,
+  );
+  expect(r.onPlates).toEqual([true, false]);
+  expect(r.inked).toBeGreaterThan(100000);
+  expect(r.pinned).toBe(1800); // the pinned rect, 60 × 30
+  // A pixel or two on the edge of type falls the other way.
+  expect(r.ink).toBeLessThanOrEqual(4);
+  expect(r.cut).toBeLessThanOrEqual(4);
+  expect(r.pin).toBe(0);
+});
+
+test("the artwork prints straight from its plates; what a sketch draws into a drum after it prints too", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${SETUP()}
+     art.place(doc([{ type: "rect", x: 8, y: 8, w: 40, h: 40, inks: { 0: 1 } }]));
+     art.draw();
+     press.print();
+     // Nothing else wrote to the drum: the print came from the plates, the press's own print never built.
+     const direct = press.platesCurrent() && press.printer === null;
+     const first = { art: p.get(28, 28)[0], bare: p.get(100, 28)[0] };
+     // A sketch draws into the drum, over the artwork.
+     press.drum(0).draw(() => { p.noStroke(); p.fill(255); p.rect(90 - 64, 18 - 32, 20, 20); }, { clear: false });
+     press.print();
+     const both = { art: p.get(28, 28)[0], drawn: p.get(100, 28)[0], direct: press.platesCurrent() };
+     // The drum changed, so the artwork draws again, replacing what the drum held.
+     art.draw();
+     press.print();
+     const again = { art: p.get(28, 28)[0], drawn: p.get(100, 28)[0], direct: press.platesCurrent() };
+     art.remove();
+     return { direct, first, both, again, kept: drumAt(0, 28, 28), gone: press.plates === null };`,
+  );
+  expect(r.direct).toBe(true);
+  expect(r.first.art).toBeLessThan(80);
+  expect(r.first.bare).toBeGreaterThan(200);
+  expect(r.both.art).toBeLessThan(80);
+  expect(r.both.drawn).toBeLessThan(80);
+  expect(r.both.direct).toBe(false);
+  expect(r.again.art).toBeLessThan(80);
+  expect(r.again.drawn).toBeGreaterThan(200);
+  expect(r.again.direct).toBe(true);
+  // Removed, its plates are freed and the drum keeps the drawing.
+  expect(r.gone).toBe(true);
+  expect(r.kept).toBe(255);
 });

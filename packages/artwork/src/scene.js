@@ -41,6 +41,7 @@ const INCHES = { px: 1 / 96, mm: 1 / 25.4, in: 1 };
  * @property {number} start First instance.
  * @property {number} count
  * @property {[number, number, number, number]} box On the canvas, CSS px: x0, y0, x1, y1.
+ * @property {number} placement The placement it is in, by its place in the list.
  */
 
 /**
@@ -174,7 +175,14 @@ export function buildScene(placements, ctx) {
     const [x0, y0] = toCanvas(cx - rx, cy - ry);
     const [x1, y1] = toCanvas(cx + rx, cy + ry);
     const key = `${ink.amounts.join()}|${ink.mode}|${ink.knockout ? 1 : 0}|${ink.overlap}|${ink.holdback}|${ink.pinned ? 1 : 0}`;
-    items.push({ ink: { ...ink, pinned }, key, start, count: n - start, box: [x0, y0, x1, y1] });
+    items.push({
+      ink: { ...ink, pinned },
+      key,
+      start,
+      count: n - start,
+      box: [x0, y0, x1, y1],
+      placement: placing,
+    });
   }
 
   /** @type {Emit} */

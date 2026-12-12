@@ -1,6 +1,9 @@
 // The package's API: place artwork on a press's sheet (or pinned to the screen), move it, and
-// draw everything into the drums. Built on the press's public API (ADR-0011).
+// draw everything onto the press's plates (the drumroll ADR), or into its drums where the GPU
+// can't draw that many plates at once (ADR-0011).
 
+import { createDrawing, ROW } from "drumroll/draw";
+import { frameBuilder } from "./frame.js";
 import { boundsOf, hitTest, inside, placementFrame } from "./hit.js";
 import { createRenderer } from "./render.js";
 import { buildScene } from "./scene.js";
@@ -121,7 +124,20 @@ export class Art {
     this.lastKey = "";
     /** Stats from the last draw. */
     this.stats = { batches: 0, instances: 0, drawn: false, pending: false };
-    this.renderer = createRenderer(this.p, press);
+    const gl = /** @type {WebGL2RenderingContext} */ (this.p.drawingContext);
+    /**
+     * Draw every ink's plate in one pass (the drumroll ADR). Off where the GPU has too few draw
+     * buffers for an ink each and the marks: each drum is then drawn in a pass of its own, into
+     * its own buffer, as before. An internal switch, for tests and A/Bs.
+     */
+    this._plates = gl.getParameter(gl.MAX_DRAW_BUFFERS) > press.drums.length;
+    /** @type {ReturnType<typeof createDrawing> | null} */
+    this.drawing = null;
+    /** @type {ReturnType<ReturnType<typeof createDrawing>["plates"]> | null} */
+    this.plates = null;
+    this.buildFrame = frameBuilder(this);
+    /** @type {ReturnType<typeof createRenderer> | null} */
+    this._renderer = null;
     /** How far ink spreads past the edge of type, in the press's units (0 or more). */
     this.inkSpread = options.inkSpread ?? 0;
     this.type = createTypesetter(this.p, options);
@@ -130,6 +146,12 @@ export class Art {
     this.waiting = [];
     /** The last draw finished everything, and nothing has changed since. */
     this.settled = false;
+  }
+
+  /** The drum-by-drum renderer, made when first used. */
+  get renderer() {
+    this._renderer ??= createRenderer(this.p, this.press);
+    return this._renderer;
   }
 
   /**
@@ -264,23 +286,71 @@ export class Art {
     const p = this.p;
     const v = press.view;
     const darkest = this.darkest();
-    const key = JSON.stringify([
-      this.version,
-      this.type.version,
-      v.x,
-      v.y,
-      v.zoom,
-      p.width,
-      p.height,
-      press.drumDensity(),
-      darkest,
-      press.drums.map((/** @type {any} */ d) => d.version),
-      this.inkSpread,
-    ]);
-    if (key === this.lastKey) {
+    const key = () =>
+      JSON.stringify([
+        this.version,
+        this.type.version,
+        v.x,
+        v.y,
+        v.zoom,
+        p.width,
+        p.height,
+        press.drumDensity(),
+        darkest,
+        press.drums.map((/** @type {any} */ d) => d.version),
+        this.inkSpread,
+        this._plates,
+      ]);
+    if (key() === this.lastKey) {
       this.stats.drawn = false;
       return;
     }
+    const r = this._plates ? this.drawPlates() : this.drawDrums(darkest);
+    const pending = this.type.pending;
+    this.settled = !pending;
+    this.stats = { ...r, drawn: true, pending };
+    // Type still waiting for the atlas: draw again next frame.
+    this.lastKey = pending ? "" : key();
+    if (!pending && this.waiting.length) {
+      this.type.fontsReady.then(() => {
+        for (const w of this.waiting.splice(0)) w();
+      });
+    }
+  }
+
+  /** Every ink's plate in one pass; the press prints straight from the plates. */
+  drawPlates() {
+    const press = this.press;
+    const p = this.p;
+    this.drawing ??= createDrawing(/** @type {WebGL2RenderingContext} */ (p.drawingContext));
+    const built = this.buildFrame();
+    // The size of the drums' own buffers (p5 cuts a framebuffer's size down to whole pixels).
+    const dd = press.drumDensity();
+    const w = Math.floor(p.width * dd);
+    const h = Math.floor(p.height * dd);
+    const old = this.plates;
+    if (!old || old.width !== w || old.height !== h || old.inks !== press.drums.length)
+      this.plates = this.drawing.plates(press.drums.length, w, h);
+    const plates = /** @type {NonNullable<Art["plates"]>} */ (this.plates);
+    // Top row first, as the drums' own buffers are.
+    this.drawing.draw(plates, built.frame, { flipY: true });
+    // The print reads the cut mark, and the pinned mark once anything is pinned.
+    press.cutUsed = true;
+    if (built.anyPinned) press.pinnedUsed = true;
+    press.setPlates(plates.textures);
+    if (old && old !== plates) old.remove();
+    return { batches: built.batches, instances: built.frame.instances.length / ROW };
+  }
+
+  /**
+   * Each drum in a pass of its own, into its own buffer.
+   * @param {number} darkest
+   */
+  drawDrums(darkest) {
+    const press = this.press;
+    const p = this.p;
+    // Plates from before are let go: the drums' own buffers hold the drawing from here on.
+    this.freePlates();
     const k = press.pxPerUnit() / press.density();
     this.type.frame();
     const scene = buildScene(this.placed, {
@@ -288,7 +358,7 @@ export class Art {
       H: p.height,
       k,
       units: press.units,
-      view: v,
+      view: press.view,
       drums: press.drums.length,
       darkest,
       drumOf: (/** @type {string} */ name) =>
@@ -298,31 +368,15 @@ export class Art {
     });
     // Drawing is in CSS px at zoom 1, pinned or not.
     const spread = Math.max(0, Number(this.inkSpread) || 0) * k;
-    const r = this.renderer.draw(scene, { darkest, atlas: this.type.atlas, inkSpread: spread });
-    const pending = this.type.pending;
-    this.settled = !pending;
-    this.stats = { ...r, drawn: true, pending };
-    // Type still waiting for the atlas: draw again next frame.
-    this.lastKey = pending
-      ? ""
-      : JSON.stringify([
-          this.version,
-          this.type.version,
-          v.x,
-          v.y,
-          v.zoom,
-          p.width,
-          p.height,
-          press.drumDensity(),
-          darkest,
-          press.drums.map((/** @type {any} */ d) => d.version),
-          this.inkSpread,
-        ]);
-    if (!pending && this.waiting.length) {
-      this.type.fontsReady.then(() => {
-        for (const w of this.waiting.splice(0)) w();
-      });
-    }
+    return this.renderer.draw(scene, { darkest, atlas: this.type.atlas, inkSpread: spread });
+  }
+
+  /** Frees the plates; the drums keep what they held. */
+  freePlates() {
+    if (!this.plates) return;
+    this.press.dropPlates(this.plates.textures);
+    this.plates.remove();
+    this.plates = null;
   }
 
   /**
@@ -339,6 +393,8 @@ export class Art {
   remove() {
     this.waiting = [];
     this.type.remove();
-    this.renderer.remove();
+    this.freePlates();
+    this.drawing?.remove();
+    this._renderer?.remove();
   }
 }

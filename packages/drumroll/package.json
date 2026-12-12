@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/types/index.d.ts",
       "default": "./src/index.js"
+    },
+    "./draw": {
+      "types": "./dist/types/draw/index.d.ts",
+      "default": "./src/draw/index.js"
     }
   },
   "files": [

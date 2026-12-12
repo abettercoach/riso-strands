@@ -3,10 +3,12 @@
 // the page, and a recording of where each frame's time goes, posted back here.
 //
 //   node tools/bench-app/phone-record.mjs [--from=8009] [--port=8091] [--engine=<a release's folder>]
-//     [--passes=new]
+//     [--own=<a release's folder>] [--passes=new]
 //
 // With --engine, the app's side-release scripts (riso-strands-runs/riso-strands*.js) come from that
 // folder instead of the app's own copy, to try another release without changing the app.
+// With --own, the app's own engine scripts (riso-strands*.js beside the page, which the app loads
+// with ?engine=beta) come from that folder.
 // With --passes=new, the app's own engine (riso-strands-artwork.js) draws the artwork and prints
 // with drumroll's passes (new-passes.js); its other release is left alone.
 //
@@ -28,6 +30,7 @@ const outDir = path.join(root, ".devdata/phone");
 fs.mkdirSync(outDir, { recursive: true });
 const recorder = () => fs.readFileSync(new URL("./phone-record.page.js", import.meta.url), "utf8");
 const ENGINE = opt.engine ? path.resolve(opt.engine) : "";
+const OWN = opt.own ? path.resolve(opt.own) : "";
 const PASSES = opt.passes === "new";
 /** new-passes.js and what it imports, as one script (built per request, so edits show). */
 const newPasses = () =>
@@ -91,12 +94,18 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  // Another release's scripts in place of the app's side-release copy.
-  const swap = ENGINE && req.method === "GET" && /\/riso-strands-runs\/(riso-strands(-artwork)?\.js)(\?|$)/.exec(url);
-  if (swap) {
-    const body = fs.readFileSync(path.join(ENGINE, swap[1]), "utf8");
+  // Another release's scripts in place of the app's side-release copy, or of its own engine.
+  /** @type {[string, RegExp][]} */
+  const places = [
+    [ENGINE, /\/riso-strands-runs\/(riso-strands(-artwork)?\.js)(\?|$)/],
+    [OWN, /^\/(riso-strands(-artwork)?\.js)(\?|$)/],
+  ];
+  for (const [dir, re] of places) {
+    const m = dir && req.method === "GET" ? re.exec(url) : null;
+    if (!m) continue;
+    const body = fs.readFileSync(path.join(dir, m[1]), "utf8");
     res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
-    res.end(swap[2] ? `${body}\n;${recorder()}` : body);
+    res.end(m[2] ? `${body}\n;${recorder()}` : body);
     return;
   }
   // The artwork script gets the recorder; everything else passes through as it is.
@@ -136,5 +145,5 @@ server.on("upgrade", (req, socket, head) => {
 });
 server.listen(PORT, "0.0.0.0", () => {
   const lan = Object.values(os.networkInterfaces()).flat().find((a) => a && a.family === "IPv4" && !a.internal)?.address;
-  console.log(`the app at localhost:${FROM}, with the recorder${ENGINE ? ` and the engine in ${ENGINE}` : ""}${PASSES ? " and the new passes (open with ?engine=beta)" : ""}: http://${lan ?? "localhost"}:${PORT}/`);
+  console.log(`the app at localhost:${FROM}, with the recorder${ENGINE ? ` and the engine in ${ENGINE}` : ""}${OWN ? ` and, with ?engine=beta, the engine in ${OWN}` : ""}${PASSES ? " and the new passes (open with ?engine=beta)" : ""}: http://${lan ?? "localhost"}:${PORT}/`);
 });

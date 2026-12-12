@@ -252,7 +252,13 @@
   // Times the artwork's draw and its press's print (and, on first use, the sketch's draw function).
   const pressed = new WeakSet();
   const sketches = new WeakSet();
+  // A build with the new passes inside (the artwork draws onto plates, the press prints from them)
+  // tells per frame what the passes swapped into an older build tell (new-passes.js): what ran, and
+  // the print's own counters.
+  const builtIn = { on: false, name: "built-in", ran: 0, bakes: 0, compiles: 0 };
+  const passes = () => /** @type {any} */ (globalThis).__newPasses ?? (builtIn.on ? builtIn : null);
   const hook = (/** @type {any} */ art) => {
+    if (art._plates !== undefined) builtIn.on = true;
     const draw = art.draw.bind(art);
     art.draw = () => {
       const rec = R.rec;
@@ -293,6 +299,7 @@
       let what = 0;
       try {
         drawn = !!art.stats?.drawn;
+        if (drawn && art._plates) builtIn.ran |= 1;
         const v = art.press.view;
         const scene = drawn ? rec.trace(art) : null;
         const view = `${v.x} ${v.y} ${v.zoom}`;
@@ -331,10 +338,16 @@
       press.print = (/** @type {any[]} */ ...args) => {
         const f = R.frame;
         if (!R.rec) return print(...args);
+        const renders = press.renders;
         const t = now();
         let out;
         try {
           out = print(...args);
+          if (press.renders > renders && press.platesCurrent?.()) builtIn.ran |= 2;
+          if (press.engine) {
+            builtIn.bakes = press.engine.stats.bakes;
+            builtIn.compiles = press.engine.stats.compiles;
+          }
         } catch (e) {
           if (f) {
             f.print += now() - t;
@@ -380,7 +393,7 @@
           R.sync();
           before = now() - t0;
         }
-        const told = /** @type {any} */ (globalThis).__newPasses;
+        const told = passes();
         if (told) told.ran = 0;
         const bakes = told?.bakes ?? 0;
         const compiles = told?.compiles ?? 0;
@@ -474,7 +487,7 @@
       dpr: devicePixelRatio,
       canvas: [art.p.width, art.p.height, art.p.canvas.width, art.p.canvas.height],
       engine: riso.VERSION,
-      passes: /** @type {any} */ (globalThis).__newPasses?.name ?? "",
+      passes: passes()?.name ?? "",
       skip: /** @type {any} */ (globalThis).__newPasses?.half ? "half" : "",
       bake: /** @type {any} */ (globalThis).__newPasses?.bake === false ? "off" : "",
       gpu,

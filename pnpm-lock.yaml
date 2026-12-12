@@ -35,6 +35,9 @@ importers:
 
   packages/artwork:
     dependencies:
+      drumroll:
+        specifier: workspace:*
+        version: link:../drumroll
       p5:
         specifier: '>=2.4.0 <3'
         version: 2.4.0

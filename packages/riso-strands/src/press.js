@@ -1,7 +1,7 @@
 // The press: what a sketch makes and draws into (ADR-0005). It owns one drum per ink, keeps the
 // overlap colors current, and prints through the generated shader.
 
-import { getInk, linearToSrgb8, MAX_DRUMS, neugebauerPrimaries, xyzToLab } from "drumroll";
+import { createEngine, getInk, linearToSrgb8, MAX_DRUMS, neugebauerPrimaries, xyzToLab } from "drumroll";
 import { createComposer } from "./print/compose.js";
 import { fit } from "./print/draw.js";
 import { blueNoiseTexture, NOISE_TILE, noiseTexture } from "./print/noise.js";
@@ -297,7 +297,21 @@ export class Press {
     if (screens.includes("bayer")) this.state.bayer = bayerTexture(p);
     /** @type {ReturnType<typeof createPrinter> | null} */
     this.printer = null;
+    /** The print's configuration now, and the one `printer` was built for. */
     this.printerKey = "";
+    this.printerBuilt = "";
+    /**
+     * Plates drawn for every drum at once (the drumroll ADR), standing in for the drums' own
+     * buffers: `versions` is each drum's version when they were drawn, `unpacked` whether the
+     * drums' buffers have them yet. Internal: see setPlates().
+     * @type {{textures: WebGLTexture[], versions: number[], unpacked: boolean} | null}
+     */
+    this.plates = null;
+    /**
+     * Drumroll's print engine, made when plates are first printed.
+     * @type {ReturnType<typeof createEngine> | null}
+     */
+    this.engine = null;
     this.cache = p.createFramebuffer({ antialias: false, depth: false });
     this.lastKey = "";
     /** @type {{key: string, P: number[][]}} */
@@ -379,6 +393,69 @@ export class Press {
   }
 
   /**
+   * Takes plates drawn for every drum at once as what the drums hold, replacing it. Internal: the
+   * artwork package's draw. One RGBA texture per ink (coverage in red, the cut mark in green), then
+   * the marks plate (the pinned mark in green), top row first, at the drums' size: as drumroll's
+   * plateLayout({ perInk: true }). Until something else writes to a drum, the press prints straight
+   * from them; a drum's own buffer gets its plate when it is read or written to.
+   * @param {WebGLTexture[]} textures
+   */
+  setPlates(textures) {
+    for (const d of this.drums) {
+      d.writes = [];
+      d.fresh = false;
+      d.version++;
+    }
+    this.plates = { textures, versions: this.drums.map((d) => d.version), unpacked: false };
+  }
+
+  /**
+   * Lets go of plates about to be freed; the drums keep what they held. Internal.
+   * @param {WebGLTexture[]} textures
+   */
+  dropPlates(textures) {
+    if (this.plates?.textures !== textures) return;
+    this.unpackPlates();
+    this.plates = null;
+  }
+
+  /** The plates are what every drum holds: nothing has written to a drum since. */
+  platesCurrent() {
+    const pl = this.plates;
+    return !!pl && this.drums.every((d, i) => d.version === pl.versions[i]);
+  }
+
+  /** Copies the plates into the drums' own buffers, once, for whatever reads or writes those. */
+  unpackPlates() {
+    const pl = this.plates;
+    if (!pl || pl.unpacked) return;
+    pl.unpacked = true;
+    const engine = this.plateEngine();
+    const n = this.drums.length;
+    for (const d of this.drums) {
+      d.fit();
+      const size = {
+        width: Math.floor(d.current.width * d.current.density),
+        height: Math.floor(d.current.height * d.current.density),
+      };
+      const ink = { tex: pl.textures[d.index], comp: "r" };
+      engine.unpack({ fb: d.current.framebuffer, ...size }, [ink, ink, ink, 1]);
+      engine.unpack({ fb: d.marksCurrent.framebuffer, ...size }, [
+        { tex: pl.textures[d.index], comp: "g" },
+        { tex: pl.textures[n], comp: "g" },
+        0,
+        1,
+      ]);
+    }
+  }
+
+  /** @returns {ReturnType<typeof createEngine>} */
+  plateEngine() {
+    this.engine ??= createEngine(/** @type {WebGL2RenderingContext} */ (this.p.drawingContext));
+    return this.engine;
+  }
+
+  /**
    * Builds the print shader, or rebuilds it when the effects in it, or which of the static ones
    * boil, changed.
    * @param {Record<Effect, number | false>} fx
@@ -387,7 +464,8 @@ export class Press {
   ensurePrinter(fx, boiling) {
     const effects = EFFECTS.filter((e) => fx[e] !== false);
     const key = `${effects}|${boiling}|${this.pinnedUsed}|${this.cutUsed}`;
-    if (this.printer && key === this.printerKey) return;
+    this.printerKey = key;
+    if (this.printer && key === this.printerBuilt) return;
     if (effects.length > 0) this.state.noise = noiseTexture(this.p);
     this.printer?.remove();
     this.printer = createPrinter(
@@ -402,7 +480,7 @@ export class Press {
       },
       this.state,
     );
-    this.printerKey = key;
+    this.printerBuilt = key;
   }
 
   /**
@@ -587,7 +665,10 @@ export class Press {
     const k = this.pxPerUnit();
     const pd = this.density();
     for (const d of this.drums) d.fit();
-    this.composer.flush();
+    // Plates nothing has written over are printed as they are (drumroll's print), and nothing
+    // waits to be applied; otherwise the drums' own buffers are, by the press's own print.
+    const plates = this.platesCurrent() ? this.plates : null;
+    if (!plates) this.composer.flush();
     fit(p, this.cache, pd);
     const v = this.view;
     if (!(v.zoom > 0)) throw new Error(`riso: view.zoom must be above 0, got ${v.zoom}`);
@@ -608,7 +689,9 @@ export class Press {
     this.state.fx = Object.fromEntries(EFFECTS.map((e) => [e, show === "print" ? fx[e] || 0 : 0]));
     this.state.tu = (this.display.ppi * pd) / 120;
     const { jitter, boiling } = this.updatePull(fx);
-    this.ensurePrinter(fx, boiling);
+    const effects = EFFECTS.filter((e) => fx[e] !== false);
+    if (plates) this.printerKey = `${effects}|${boiling}|${this.pinnedUsed}|${this.cutUsed}`;
+    else this.ensurePrinter(fx, boiling);
     for (const d of this.drums) d.updateUniforms(k, pd, jitter[d.index]);
     if (show === "print") {
       this.updateColors();
@@ -617,6 +700,7 @@ export class Press {
     }
     const key = JSON.stringify([
       this.printerKey,
+      !!plates,
       [p.width, p.height, pd],
       this.state.view,
       this.state.sheet,
@@ -637,7 +721,29 @@ export class Press {
     ]);
     if (key !== this.lastKey) {
       this.lastKey = key;
-      /** @type {NonNullable<Press["printer"]>} */ (this.printer).draw(this.cache);
+      if (plates) {
+        this.plateEngine().print({
+          config: {
+            inks: this.drums.length,
+            screens: this.screens,
+            effects,
+            boiling,
+            pinned: this.pinnedUsed,
+            cut: this.cutUsed,
+            perInk: true,
+          },
+          state: this.state,
+          runs: [{ drums: this.state.drums, primaries: this.state.P }],
+          plates: plates.textures,
+          target: {
+            fb: this.cache.framebuffer,
+            width: Math.floor(this.cache.width * this.cache.density),
+            height: Math.floor(this.cache.height * this.cache.density),
+          },
+        });
+      } else {
+        /** @type {NonNullable<Press["printer"]>} */ (this.printer).draw(this.cache);
+      }
       this.renders++;
     }
     const blit = () => {
@@ -670,6 +776,8 @@ export class Press {
   /** Frees the drums and the print cache. */
   remove() {
     this.printer?.remove();
+    this.engine?.remove();
+    this.plates = null;
     for (const d of this.drums) d.remove();
     this.composer.remove();
     this.cache.remove();

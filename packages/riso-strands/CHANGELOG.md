@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.0-fresh.1 (2026-12-12), side line (next/fresh): not a beta
+
+- Artwork is drawn onto plates, every ink in one pass (drumroll's artwork passes: one plate per
+  ink and one for the marks, drawn at once), instead of each drum in a pass of its own; pixels a
+  later placement's paper hides are skipped. The press prints straight from the plates with
+  drumroll's print. The API is unchanged, and so is what a sketch can do: a drum's own buffer
+  (`drum.framebuffer`, `drum.marks`) gets its plate when something reads it or draws into the drum,
+  and the press then prints the drums as before.
+  - Same picture in an app (5 inks, on a Mac): about 250 of 2.46 million pixels differ by more than
+    2 levels, drawn drum by drum against drawn onto plates. Each drum's ink and cut mark come out
+    the same but for a pixel or two on the edge of type.
+  - Measured with these passes swapped into 0.2.0-beta.5 in an app on an iPhone 15, not yet with
+    this build: dragging went from 21 to 37 frames a second, the artwork's GPU time from 17 to 8 ms
+    a frame.
+  - With dot screens the print differs from the press's own at the edges of dots: on a 400 × 240
+    test page at 1×, 23% of pixels by more than 2 levels, 0.2% by more than 32. It looks the same;
+    the cause isn't isolated.
+  - Where the GPU can't draw that many plates at once (fewer draw buffers than inks plus one), each
+    drum is drawn in a pass of its own, as before.
+- An arrowhead pointing right or down and right prints as a triangle. Drawn drum by drum, its
+  whole box was filled; it still is where drums are drawn that way.
+
 ## 0.2.0-beta.5 (2026-12-07)
 
 - Artwork draws each drum's ink and its marks layer in one pass (two outputs, each blended its own

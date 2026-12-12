@@ -527,6 +527,49 @@ void main() {
   /** @type {Record<string, ReturnType<typeof target>>} */
   const packed = {};
 
+  /**
+   * Unpacks plate channels into a buffer of another layout (a drum of its own, say): each of the
+   * four channels written is one channel of a texture, or a number. The textures may be another
+   * size than the buffer.
+   * @param {{fb: WebGLFramebuffer | null, width: number, height: number}} to
+   * @param {({tex: WebGLTexture, comp: string} | number)[]} channels Red, green, blue, alpha.
+   */
+  function unpack(to, channels) {
+    /** @type {WebGLTexture[]} */
+    const srcs = [];
+    const expr = channels.map((c) => {
+      if (typeof c === "number") return c.toFixed(4);
+      if (!srcs.includes(c.tex)) srcs.push(c.tex);
+      return `texture(uSrc${srcs.indexOf(c.tex)}, uv).${c.comp}`;
+    });
+    const frag = `#version 300 es
+precision highp float;
+${srcs.map((_, j) => `uniform sampler2D uSrc${j};`).join("\n")}
+uniform vec2 uSize;
+out vec4 color;
+void main() {
+  vec2 uv = gl_FragCoord.xy / uSize;
+  color = vec4(${expr.join(", ")});
+}
+`;
+    preserving(
+      gl,
+      () => {
+        const p = prog(frag);
+        gl.useProgram(p.program);
+        srcs.forEach((s, j) => {
+          gl.activeTexture(gl.TEXTURE0 + j);
+          gl.bindTexture(gl.TEXTURE_2D, s);
+          gl.bindSampler(j, null);
+          gl.uniform1i(p.loc(`uSrc${j}`), j);
+        });
+        gl.uniform2f(p.loc("uSize"), to.width, to.height);
+        pass(to.fb, to.width, to.height);
+      },
+      Math.max(1, srcs.length),
+    );
+  }
+
   /** Frees every GL object the engine made. */
   function remove() {
     for (const p of programs.values()) gl.deleteProgram(p.program);
@@ -543,5 +586,5 @@ void main() {
     gl.deleteVertexArray(vao);
   }
 
-  return { print, pack, remove, stats };
+  return { print, pack, unpack, remove, stats };
 }
