@@ -12,7 +12,8 @@
 // With --passes=new, the app's own engine (riso-strands-artwork.js) draws the artwork and prints
 // with drumroll's passes (new-passes.js); its other release is left alone.
 //
-// Recordings go to .devdata/phone/ with a summary beside each (phone-report.mjs).
+// Recordings go to .devdata/phone/ with a summary beside each (phone-report.mjs); the scripts of
+// staged sessions (?capture=<name>, ?script=<name>: see phone-record.page.js) to .devdata/phone/scripts/.
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -20,7 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
-import { report } from "./phone-report.mjs";
+import { report, runStats, seriesReport } from "./phone-report.mjs";
 
 const root = path.resolve(new URL("../..", import.meta.url).pathname);
 const opt = Object.fromEntries(process.argv.slice(2).map((a) => [...a.replace(/^--/, "").split("="), "1"].slice(0, 2)));
@@ -50,6 +51,24 @@ const server = http.createServer((req, res) => {
         const text = report(rec);
         fs.writeFileSync(path.join(outDir, `${name}.txt`), `${text}\n`);
         console.log(`\n${text}\n`);
+        // A staged session: the captured one is kept in short beside its script, and the played
+        // runs of a series (which may come to recorders on two ports) are put beside each other.
+        const g = rec.staged;
+        if (g && /^[a-z0-9-]{1,40}$/.test(g.name) && /^[a-z0-9]{1,16}$/.test(g.series)) {
+          const hand = path.join(outDir, "scripts", `${g.name}.hand.json`);
+          if (g.mode === "capture") {
+            fs.mkdirSync(path.dirname(hand), { recursive: true });
+            fs.writeFileSync(hand, JSON.stringify({ ...runStats(rec), file: name }));
+          } else {
+            const file = path.join(outDir, `series-${g.series}.json`);
+            const series = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { name: g.name, alt: g.alt, hand: fs.existsSync(hand) ? JSON.parse(fs.readFileSync(hand, "utf8")) : undefined, runs: {} };
+            series.runs[g.run] = { ...runStats(rec), file: name };
+            fs.writeFileSync(file, JSON.stringify(series));
+            const all = seriesReport(series);
+            fs.writeFileSync(file.replace(/\.json$/, ".txt"), `${all}\n`);
+            console.log(`${all}\n`);
+          }
+        }
         res.end(`${rec.seconds} s`);
       } catch (e) {
         console.error(e);
@@ -112,6 +131,38 @@ const server = http.createServer((req, res) => {
       } catch {}
       res.end("ok");
     });
+    return;
+  }
+  // A staged session's script (the touches of one captured session): kept on the Mac, served back.
+  const script = /^\/__phone-script\/([a-z0-9-]{1,40})$/.exec(url.split("?")[0]);
+  if (script) {
+    const file = path.join(outDir, "scripts", `${script[1]}.json`);
+    if (req.method === "POST") {
+      /** @type {Buffer[]} */
+      const parts = [];
+      req.on("data", (d) => parts.push(d));
+      req.on("end", () => {
+        try {
+          const o = JSON.parse(Buffer.concat(parts).toString("utf8"));
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          // An earlier script of the same name is kept beside it.
+          if (fs.existsSync(file)) fs.renameSync(file, file.replace(/\.json$/, `.${fs.statSync(file).mtime.toISOString().replace(/[:.]/g, "-")}.json`));
+          fs.writeFileSync(file, JSON.stringify(o));
+          console.log(`\nscript "${script[1]}" kept: ${o.events?.length} touches over ${o.seconds} s, window ${o.window?.join(" × ")}${o.unnamed ? `; ${o.unnamed} touches landed on something without a name and aren't in it` : ""}${o.late ? "; the page was late to be ready, so it started late" : ""}\n`);
+          res.end("ok");
+        } catch (e) {
+          console.error(e);
+          res.writeHead(500).end(String(e));
+        }
+      });
+      return;
+    }
+    if (!fs.existsSync(file)) {
+      res.writeHead(404).end("no such script");
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    res.end(fs.readFileSync(file));
     return;
   }
   // Another release's scripts in place of the app's side-release copy, or of its own engine.

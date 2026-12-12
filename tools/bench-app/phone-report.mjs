@@ -44,6 +44,16 @@ export function report(rec) {
   out.push(`${rec.at}  ${rec.seconds} s  ${rec.href}`);
   out.push(`  ${rec.ua}`);
   out.push(`  window ${rec.window.join(" × ")} at ${rec.dpr}×, canvas ${rec.canvas?.slice(2).join(" × ")} px${rec.context ? ` (${rec.context.samples ? `${rec.context.samples} samples a pixel` : "not multisampled"}, ${rec.context.kept ? "kept" : "not kept"} after showing)` : ""}, engine ${rec.engine}${rec.passes === "built-in" ? " (the new passes inside)" : rec.passes ? ` with the ${rec.passes} passes` : ""}${rec.skip ? " (each skipped on a random half of the redrawn frames)" : ""}${rec.bake === "off" ? " (nothing baked)" : ""}, quality ${rec.display?.quality}, ${rec.inks} inks, GPU "${rec.gpu}"`);
+  if (rec.staged) {
+    const g = rec.staged;
+    const f = g.follows;
+    const dice = g.wantDraws >= 0 ? `; the app drew ${g.draws} random numbers (captured: ${g.wantDraws})` : "";
+    out.push(
+      g.mode === "capture"
+        ? `  a staged session, captured as "${g.name}": ${g.touches} touches over ${g.seconds} s${g.unnamed ? `; ${g.unnamed} touches landed on something without a name and aren't in the script` : ""}${g.late ? "; the page was late to be ready, so it started late" : ""}`
+        : `  a staged session: "${g.name}" played back${g.runs > 1 ? `, run ${g.run + 1} of ${g.runs}${g.alt ? ` (in turn with ${g.alt})` : ""}` : ""}: ${g.touches} of ${g.of} touches${g.missed ? `, ${g.missed} with nothing to land on` : ""}${g.late ? "; the page was late to be ready, so it started late" : ""}; ${f ? `everything was where the captured session had it (within 40) at ${f.same} of ${f.seconds} checks, a second apart, the largest gap ${f.worst}${f.other ? `; at ${f.other} the placements weren't the same in number` : ""}` : ""}${dice}`,
+    );
+  }
   if (rec.js?.loop > 15) out.push("NOT VALID: JavaScript ran without the fast compiler (iOS 27 does this on plain http pages). Script times, frame rates and anything waiting on script are not the app's; only the GPU waits can be read, as a lower bound.");
   if (rec.js) out.push(`JavaScript speed: ${rec.js.loop} ns a step in a number loop, ${rec.js.objects} over small objects (the fast compiler on: about 0.5 to 1.5 and 1.5 to 6; off: 25 or more and 17 or more)`);
   const c = rec.syncCheck?.draws;
@@ -115,6 +125,98 @@ export function report(rec) {
     for (const [k, n, ms] of P.rows.slice(0, 40)) out.push(`  ${String(k).padEnd(44)} ${f1(n / P.draws).padStart(9)} calls ${(ms / P.draws).toFixed(2).padStart(8)} ms  ${f1((100 * ms) / P.ms).padStart(5)}%`);
   }
   if (rec.errors?.length) out.push(`Errors: ${[...new Set(rec.errors)].slice(0, 5).join("; ")}`);
+  return out.join("\n");
+}
+
+/**
+ * One staged session in short: the frames that moved cards (the GPU not waited for), all together
+ * and second by second of the session, with the setting of a switch flipped every second (?ab).
+ * @param {any} rec
+ */
+export function runStats(rec) {
+  const F = rec.frames;
+  const g = rec.staged;
+  /** @type {number[][]} */
+  const seconds = Array.from({ length: g.seconds }, () => []);
+  /** @type {number[]} */
+  const on = new Array(g.seconds).fill(-1);
+  const art = [];
+  const print = [];
+  let last = -1;
+  let since = 0;
+  for (let i = 0; i + 1 < F.length; i++) {
+    const f = F[i];
+    const ab = f[16] ?? -1;
+    if (ab !== last) since = 0;
+    last = ab;
+    // The first frames after a flip still carry the other setting's work on the GPU.
+    if ((ab >= 0 && since++ < 4) || f[9] !== 3) continue;
+    if (f[8]) {
+      art.push(f[4]);
+      print.push(f[5]);
+      continue;
+    }
+    const ms = F[i + 1][0] - f[0];
+    const k = Math.floor(f[0] / 1000);
+    if (ms > 200 || F[i + 1][8] || k >= g.seconds) continue;
+    seconds[k].push(ms);
+    on[k] = ab;
+  }
+  const all = seconds.flat();
+  return {
+    run: g.run,
+    port: new URL(rec.href).port,
+    engine: rec.engine,
+    context: rec.context,
+    js: rec.js?.loop,
+    late: g.late,
+    follows: g.follows,
+    frames: all.length,
+    ms: mean(all),
+    within: all.length ? (100 * all.filter((v) => v <= 17.5).length) / all.length : Number.NaN,
+    art: mean(art),
+    print: mean(print),
+    seconds: seconds.map((a, k) => [a.length, a.length ? +mean(a).toFixed(2) : 0, on[k]]),
+  };
+}
+
+/**
+ * A staged series: the session as it was captured by hand, its played runs, and each pair of runs
+ * (the first as the address says, the second with the alternative) compared second by second of
+ * the session. With a switch flipped every second, in the other order on the second run of a pair
+ * (alt abflip), the comparison is of the switch instead: the same second with it on and with it off.
+ * @param {{name: string, alt: string, hand?: ReturnType<typeof runStats>, runs: Record<string, ReturnType<typeof runStats>>}} series
+ */
+export function seriesReport(series) {
+  const runs = Object.values(series.runs).sort((a, b) => a.run - b.run);
+  const flip = /^abflip/.test(series.alt);
+  const row = (/** @type {ReturnType<typeof runStats>} */ r) =>
+    `${f1(1000 / r.ms)} a second (${r.frames} frames), ${f1(r.within)}% within 17.5 ms; GPU after the artwork ${f1(r.art)}, after the print ${f1(r.print)}${r.js > 15 ? "; NOT VALID: no fast compiler" : ""}${r.late ? "; started late" : ""}`;
+  const out = [`staged series "${series.name}"${series.alt ? (flip ? "; a switch flipped every second, in the other order on every second run" : `; A as the address says, B with ${series.alt}`) : ""}; frames that moved cards`];
+  if (series.hand) out.push(`  by hand, when it was captured: ${row(series.hand)}`);
+  for (const r of runs) {
+    const f = r.follows;
+    out.push(`  run ${r.run + 1}${series.alt && !flip ? (r.run % 2 ? " B" : " A") : ""}: ${row(r)}; as captured at ${f.same} of ${f.seconds} checks (largest gap ${f.worst}); port ${r.port}${r.context ? `, canvas ${r.context.samples ? `${r.context.samples} samples` : "not multisampled"}, ${r.context.kept ? "kept" : "not kept"}` : ""}, engine ${r.engine}`);
+  }
+  /** @type {number[]} */
+  const every = [];
+  const what = flip ? "with the switch on" : "in the second of them";
+  for (const a of runs) {
+    const b = series.runs[a.run + 1];
+    if (a.run % 2 || !b) continue;
+    const saved = [];
+    for (let k = 0; k < a.seconds.length; k++) {
+      const [na, ma, ona] = a.seconds[k];
+      const [nb, mb, onb] = b.seconds[k] ?? [0, 0, -1];
+      if (na < 12 || nb < 12) continue;
+      if (!flip) saved.push(+(ma - mb).toFixed(2));
+      else if (ona >= 0 && onb >= 0 && ona !== onb) saved.push(+(ona ? mb - ma : ma - mb).toFixed(2));
+    }
+    every.push(...saved);
+    saved.sort((x, y) => x - y);
+    out.push(`  runs ${a.run + 1} and ${a.run + 2}: ms a frame less ${what}, second by second of the session (${saved.length} seconds with 12 such frames in both): ${saved.join(" ")}; median ${saved.length ? q(saved, 0.5).toFixed(2) : "–"}; less in ${saved.filter((v) => v > 0).length} of ${saved.length}`);
+  }
+  if (every.length) out.push(`  all pairs together: median ${q(every, 0.5).toFixed(2)} ms a frame less ${flip ? what : "in the second run of a pair"}; less in ${every.filter((v) => v > 0).length} of ${every.length} seconds`);
   return out.join("\n");
 }
 
