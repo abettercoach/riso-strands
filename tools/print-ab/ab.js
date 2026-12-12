@@ -4,8 +4,8 @@
 // the GPU finished after each (a one-pixel read-back). With `runs` > 1, drumroll's pass is also timed
 // with that many runs on screen, each its own inks, screens' ruling and angle, and registration.
 
-import { createEngine, EFFECTS, neugebauerPrimaries, plateLayout } from "/packages/drumroll/src/index.js";
-import { appFonts, applyPress, framesOf } from "/tools/bench-app/replay.js";
+import { createEngine, EFFECTS, neugebauerPrimaries, plateLayout } from "../../packages/drumroll/src/index.js";
+import { appFonts, applyPress, framesOf } from "../bench-app/replay.js";
 
 const script = (/** @type {string} */ src) =>
   new Promise((ok, fail) => {
@@ -20,15 +20,31 @@ const quantile = (/** @type {number[]} */ a, /** @type {number} */ p) => [...a].
 
 /**
  * @param {{rec: string, frame?: number, app?: string, iterations?: number, runs?: number,
- *   width?: number, height?: number, say?: (s: string) => void}} o
+ *   width?: number, height?: number, base?: string, quality?: string, pictures?: boolean,
+ *   breakdown?: boolean, runsSplit?: boolean, say?: (s: string) => void}} o
  */
-export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, runs = 8, width, height, base = "", say = () => {} }) {
+export async function ab({
+  rec: recUrl,
+  frame = -1,
+  app = "",
+  iterations = 40,
+  runs = 8,
+  width,
+  height,
+  base = "",
+  quality = "",
+  pictures = true,
+  breakdown: doBreakdown = true,
+  runsSplit: doRunsSplit = false,
+  say = () => {},
+}) {
   say("loading…");
-  await script("/packages/artwork/node_modules/p5/lib/p5.min.js");
-  await script("/packages/riso-strands/dist/riso-strands.js");
-  await script("/packages/artwork/dist/riso-strands-artwork.js");
+  await script(new URL("../../packages/artwork/node_modules/p5/lib/p5.min.js", import.meta.url).href);
+  await script(new URL("../../packages/riso-strands/dist/riso-strands.js", import.meta.url).href);
+  await script(new URL("../../packages/artwork/dist/riso-strands-artwork.js", import.meta.url).href);
   const { riso, p5 } = /** @type {any} */ (globalThis);
-  const cfg = await (await fetch("/tools/bench-app/press.json")).json();
+  const cfg = await (await fetch(new URL("../bench-app/press.json", import.meta.url))).json();
+  if (quality) cfg.display = { ...cfg.display, quality };
   const rec = await (await fetch(recUrl)).json();
   const frames = framesOf(rec, 1);
   const f = frames[frame < 0 ? Math.floor(frames.length * 0.6) : frame];
@@ -41,7 +57,11 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
   await new Promise((ok) => {
     new p5((/** @type {any} */ pp) => {
       pp.setup = () => {
+        // The canvas at the density the press prints at (its quality preset), so both passes print
+        // the same pixels.
+        const want = { full: devicePixelRatio, normal: 2, fast: 2, fastest: 1 }[cfg.display?.quality ?? "full"] ?? devicePixelRatio;
         pp.createCanvas(W, H, pp.WEBGL);
+        pp.pixelDensity(Math.min(devicePixelRatio, want));
         pp.noLoop();
         p = pp;
         ok(undefined);
@@ -318,7 +338,7 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
   partMs.all = [];
   const names = Object.keys(partMs);
   // Each variant in its own block after a warm-up print (its bakes), twice over in shuffled order.
-  for (let rep = 0; rep < 2; rep++) {
+  for (let rep = 0; rep < (doBreakdown ? 2 : 0); rep++) {
     for (const name of [...names].sort(() => Math.random() - 0.5)) {
       const base = holdPull ? stillConfig : config;
       const c = name === "all" ? base : { ...base, .../** @type {any} */ (parts)[name] };
@@ -336,10 +356,46 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
     }
     await tick();
   }
-  const breakdown = Object.fromEntries(Object.entries(partMs).map(([k, v]) => [k, +quantile(v, 0.5).toFixed(2)]));
+  const breakdown = doBreakdown
+    ? Object.fromEntries(Object.entries(partMs).map(([k, v]) => [k, +quantile(v, 0.5).toFixed(2)]))
+    : null;
+  // Where the runs' extra time goes: a cost per print stays the same on a quarter of the pixels,
+  // a cost per pixel drops to a quarter. "Alike" is K copies of run 0: the same shader and
+  // block, without the runs' different inks and screens.
+  /** @type {Record<string, number> | null} */
+  let runsSplit = null;
+  if (doRunsSplit && K > 1) {
+    const alike = runSet.map(() => runSet[0]);
+    const quarter = (/** @type {any} */ t) => ({ ...t, width: Math.round(size[0] / 2), height: Math.round(size[1] / 2) });
+    const cases = {
+      "1 run": (/** @type {any} */ t) => printNew(t),
+      [`${K} runs alike`]: (/** @type {any} */ t) => printNew(t, alike, runPlates),
+      [`${K} runs`]: (/** @type {any} */ t) => printNew(t, runSet, runPlates),
+    };
+    /** @type {Record<string, number[]>} */
+    const got = {};
+    for (const [name, fn] of Object.entries(cases))
+      for (const area of ["full", "quarter"]) got[`${name}, ${area}`] = [];
+    for (let rep = 0; rep < Math.max(6, iterations / 4); rep++) {
+      pull(holdPull ? 0 : rep);
+      for (const key of Object.keys(got).sort(() => Math.random() - 0.5)) {
+        const [name, area] = key.split(", ");
+        const fn = /** @type {any} */ (cases)[name];
+        got[key].push(
+          time((b) => {
+            const t = area === "full" ? newTargets[b % 3] : quarter(newTargets[b % 3]);
+            fn(t);
+            return t.fb;
+          }),
+        );
+      }
+      await tick();
+    }
+    runsSplit = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, +quantile(v.slice(1), 0.5).toFixed(2)]));
+  }
   // A picture of the runs, for the eye.
   printNew({ fb: null, width: size[0], height: size[1] }, runSet, runPlates);
-  const runsShot = image(read());
+  const runsShot = pictures ? image(read()) : "";
   return {
     size,
     glError,
@@ -350,8 +406,11 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
     look,
     timing,
     breakdown,
+    runsSplit,
     ua: navigator.userAgent,
-    shots: { today: image(A), drumroll: image(B), baked: image(C), diff: image(diff), "diff-baked": image(stillVsLive.diff), runs: runsShot },
+    shots: pictures
+      ? { today: image(A), drumroll: image(B), baked: image(C), diff: image(diff), "diff-baked": image(stillVsLive.diff), runs: runsShot }
+      : {},
   };
 }
 
@@ -396,8 +455,8 @@ function compareImages(/** @type {Uint8Array} */ X, /** @type {Uint8Array} */ Y)
  */
 async function compareEngines(o) {
   const { gl, press, config, size, pw, ph, drumTex, markTex, runOf, A, B, read, image, iterations, say } = o;
-  const here = await import("/packages/drumroll/src/index.js");
-  const then = await import(`/.devdata/engines/drumroll-${o.base}/src/index.js`);
+  const here = await import("../../packages/drumroll/src/index.js");
+  const then = await import(`../../.devdata/engines/drumroll-${o.base}/src/index.js`);
   /** Plates for an engine, in its own layout. */
   const platesFor = (/** @type {any} */ mod, /** @type {any} */ engine) => {
     const L = mod.plateLayout(config);

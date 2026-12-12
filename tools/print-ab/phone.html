@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Print pass phone test</title>
+<meta name="claude:search" content="A benchmark page for a phone: it prints one recorded frame of risograph-style artwork with two print engines and times each on the phone's GPU. Press Run, wait about a minute, then copy the results. Plain light page with a results table.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111);--ink:light-dark(#121212,#eee);--soft:light-dark(#5a5a5a,#aaa);--line:light-dark(#ddd,#333);--accent:#e3120b}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif;overflow-x:clip}
+main{max-width:640px;margin:0 auto;padding:20px 16px 8px}
+h1{font-size:30px;line-height:1.1;margin:0 0 8px}
+p{margin:0 0 12px;color:var(--soft)}
+fieldset{border:0;padding:0;margin:16px 0;display:flex;gap:8px;flex-wrap:wrap}
+label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 20px;border-radius:10px;border:0;background:var(--accent);color:#fff}
+button.quiet{background:none;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.5}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+#status{margin:12px 0;font-weight:600;color:var(--ink)}
+table{width:100%;border-collapse:collapse;margin:8px 0 16px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+td.n{text-align:right;white-space:nowrap}
+h2{font-size:18px;margin:20px 0 4px}
+#out{display:none}
+canvas{display:block;max-width:100%;height:auto!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Print pass on this phone</h1>
+<p>Prints one recorded frame of an app's artwork with today's print pass and with drumroll's, then times each on this phone's GPU. Keep the screen on and the page in front; it takes about two minutes.</p>
+<fieldset>
+  <label><input type="radio" name="q" value="normal" checked> 2× (the app on phones)</label>
+  <label><input type="radio" name="q" value="full"> Full (3× here)</label>
+</fieldset>
+<button id="run">Run</button>
+<div id="status"></div>
+<section id="out">
+  <h2>Time per print</h2>
+  <table><thead><tr><th>Pass</th><th>Median</th><th>p90</th><th>vs today</th></tr></thead><tbody id="times"></tbody></table>
+  <h2>drumroll's pass with parts switched off</h2>
+  <table><thead><tr><th>Variant</th><th>Median</th></tr></thead><tbody id="parts"></tbody></table>
+  <h2>Runs: full screen and a quarter of it</h2>
+  <table><thead><tr><th>Case</th><th>Median</th></tr></thead><tbody id="split"></tbody></table>
+  <p id="facts"></p>
+  <button id="copy" class="quiet">Copy results</button>
+</section>
+</main>
+<script type="module">
+{
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  let result = null;
+  $("run").addEventListener("click", async () => {
+    $("run").disabled = true;
+    const quality = document.querySelector("input[name=q]:checked").value;
+    try {
+      const { ab } = await import("./tools/print-ab/ab.js");
+      const r = await ab({
+        rec: "rec.json",
+        app: "app/",
+        frame: 0,
+        quality,
+        width: innerWidth,
+        height: innerHeight,
+        iterations: 30,
+        pictures: false,
+        runsSplit: true,
+        say: (s) => { $("status").textContent = s; },
+      });
+      const { shots, ...rest } = r;
+      result = { quality, dpr: devicePixelRatio, ...rest };
+      const today = r.timing.today.median;
+      $("times").innerHTML = Object.entries(r.timing).map(([k, v]) =>
+        `<tr><td>${esc(k)}</td><td class="n">${v.median.toFixed(2)} ms</td><td class="n">${v.p90.toFixed(2)} ms</td><td class="n">${(v.median / today).toFixed(2)}×</td></tr>`).join("");
+      $("parts").innerHTML = Object.entries(r.breakdown ?? {}).sort((a, b) => b[1] - a[1]).map(([k, v]) =>
+        `<tr><td>${esc(k)}</td><td class="n">${v.toFixed(2)} ms</td></tr>`).join("");
+      $("split").innerHTML = Object.entries(r.runsSplit ?? {}).map(([k, v]) =>
+        `<tr><td>${esc(k)}</td><td class="n">${v.toFixed(2)} ms</td></tr>`).join("");
+      const d = r.look["drumroll vs today"];
+      $("facts").textContent = `${r.size[0]} × ${r.size[1]} device pixels. Pixels more than 2 levels apart from today's print: ${d.pixelsOver2} of ${d.pixels}.`;
+      $("out").style.display = "block";
+      $("status").textContent = "Done. Copy the results and paste them into the chat. To run again, reload the page.";
+    } catch (e) {
+      result = { error: String(e && e.stack || e), ua: navigator.userAgent };
+      $("status").textContent = `Failed: ${e && e.message || e}. Copy the results to send the error.`;
+      $("out").style.display = "block";
+    }
+  });
+  $("copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(result));
+      $("copy").textContent = "Copied";
+    } catch {
+      $("copy").textContent = "Couldn't copy";
+    }
+  });
+}
+</script>
+</body>
+</html>

@@ -21,6 +21,7 @@
     iterations: Number(q.get("iterations") ?? 40),
     runs: Number(q.get("runs") ?? 8),
     base: q.get("base") ?? "",
+    quality: q.get("quality") ?? "",
     say,
   }).then(
     (r) => { say(`${r.size.join("×")}\nlook ${JSON.stringify(r.look)}\nms ${JSON.stringify(r.timing)}`); return r; },
