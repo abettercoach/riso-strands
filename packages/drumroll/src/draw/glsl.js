@@ -62,11 +62,18 @@ void main() {
 
 /** Pass 1's fragment shader: the run into the marks plate (after the `inks` ink plates). */
 export function paperFragment(/** @type {number} */ inks) {
+  // Every plate is written (the ink plates' blue stays 0): see drawing.js on the draw buffers.
+  let outs = "";
+  let writes = "";
+  for (let j = 0; j < inks; j++) {
+    outs += `layout(location = ${j}) out vec4 o${j};\n`;
+    writes += `  o${j} = vec4(0.0);\n`;
+  }
   return `${HEAD}
 uniform float uRun;
-layout(location = ${inks}) out vec4 oMarks;
+${outs}layout(location = ${inks}) out vec4 oMarks;
 void main() {
-  oMarks = vec4(0.0, 0.0, uRun / 255.0, 0.0);
+${writes}  oMarks = vec4(0.0, 0.0, uRun / 255.0, 0.0);
 }
 `;
 }
@@ -136,12 +143,13 @@ export function shapeFragment(inks) {
   let writes = "";
   for (let j = 0; j < plates; j++) {
     outs += `layout(location = ${j}) out vec4 o${j};\n`;
-    writes += `  o${j} = vec4(uAmount[${j}] * ramp * mk, cutMark * mk, 0.0, mk);\n`;
+    writes += `  o${j} = vec4(uAmount[${j}] * ramp * mk, cutMark * mk, 0.0, mk) * uOn[${j}];\n`;
   }
   outs += `layout(location = ${plates}) out vec4 oMarks;\n`;
-  writes += "  oMarks = vec4(vPinned * mk, vPinned * mk, 0.0, mk);\n";
+  writes += `  oMarks = vec4(vPinned * mk, vPinned * mk, 0.0, mk) * uOn[${plates}];\n`;
   return `${HEAD}
 uniform float uAmount[${Math.max(plates, 1)}];
+uniform float uOn[${plates + 1}];
 uniform float uGrow;
 uniform float uPx;
 uniform float uSpread;

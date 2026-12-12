@@ -4,9 +4,12 @@
 // (coverage, cut), then a marks plate (the pinned mark in green, the run in blue): as the
 // print's plateLayout({ perInk: true }) reads them.
 //
-// What a draw writes is chosen by the GL state, not the shader: the draw buffers pick the inks,
-// the colour mask the channels, the blend the ink's mode. The shader writes (ink · m, cut · m, 0, m)
-// to each plate, so a cover blend (ONE, ONE_MINUS_SRC_ALPHA) is d(1 − m) + v·m per channel.
+// The shader writes (ink · m, cut · m, 0, m) to each plate, so a cover blend (ONE,
+// ONE_MINUS_SRC_ALPHA) is d(1 − m) + v·m per channel; the colour mask picks the channels and the
+// blend the ink's mode. The plates a draw leaves alone get zeros (uOn), which every blend here
+// keeps as it was. The draw buffers stay put for the whole frame: changing them ends the render
+// pass, and a tile-based GPU then saves every plate and loads it back (an iPhone at 786 × 1390:
+// 0.06 to 0.08 ms a change, and a frame of an app made 35 to 96).
 
 import { preserving, program } from "../print/gl.js";
 import { LOC, PAPER_VERTEX, paperFragment, SHAPE_VERTEX, shapeFragment } from "./glsl.js";
@@ -157,7 +160,8 @@ export function createDrawing(gl) {
    * Draws a frame's artwork into `target` (from plates()), replacing what it held.
    * @param {ReturnType<typeof plates>} target
    * @param {Frame} f
-   * @param {{flipY?: boolean}} [o]
+   * @param {{flipY?: boolean, switching?: boolean}} [o] `switching`: the way before, the draw
+   *   buffers changed per draw; here only until the phone A/B has compared the two.
    */
   function draw(target, f, o = {}) {
     const n = target.inks;
@@ -237,7 +241,7 @@ export function createDrawing(gl) {
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LESS);
         gl.disable(gl.BLEND);
-        gl.drawBuffers(all.map((a, j) => (j === n ? a : gl.NONE)));
+        if (o.switching) gl.drawBuffers(all.map((a, j) => (j === n ? a : gl.NONE)));
         gl.colorMask(false, false, true, false);
         const pp = paperProgram(n);
         gl.useProgram(pp.program);
@@ -275,6 +279,8 @@ export function createDrawing(gl) {
         let ramp = -1;
         let inksNow = "";
         let amountsNow = "";
+        const on = new Float32Array(n + 1).fill(1);
+        gl.uniform1fv(sp.loc("uOn[0]"), on);
         for (const d of f.draws) {
           if (d.count === 0) continue;
           if (d.blend !== blendNow) {
@@ -298,7 +304,13 @@ export function createDrawing(gl) {
           const inks = `${d.inks.join()}|${marks}`;
           if (inks !== inksNow) {
             inksNow = inks;
-            gl.drawBuffers(all.map((a, j) => (d.inks.includes(j) || (j === n && marks) ? a : gl.NONE)));
+            if (o.switching)
+              gl.drawBuffers(all.map((a, j) => (d.inks.includes(j) || (j === n && marks) ? a : gl.NONE)));
+            else {
+              for (let j = 0; j < n; j++) on[j] = +d.inks.includes(j);
+              on[n] = +marks;
+              gl.uniform1fv(sp.loc("uOn[0]"), on);
+            }
           }
           const amounts = d.amounts.join();
           if (amounts !== amountsNow) {

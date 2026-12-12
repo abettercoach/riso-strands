@@ -374,9 +374,19 @@ export async function ab({ rec: recUrl, frames: picks, app = "", iterations = 12
       for (const t of targets) wait(t.fb);
     };
     /** @type {Record<string, number[]>} */
-    const ms = { today: [], new: [], "new, CPU build": [], "new, build and draw": [] };
+    const ms = { today: [], new: [], "new, switching": [], "new, CPU build": [], "new, build and draw": [] };
+    // The new passes with the draw buffers changed per draw (the way before) against left alone:
+    // the plates must come out the same, byte for byte.
+    drawing.draw(targets[0], built.frame, { flipY, switching: true });
+    drawing.draw(targets[1], built.frame, { flipY });
+    let switchingDiffers = 0;
+    for (let j = 0; j < targets[0].textures.length; j++) {
+      const a = readTex(targets[0].textures[j]);
+      const b = readTex(targets[1].textures[j]);
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) switchingDiffers++;
+    }
     for (let k = 0; k < iterations; k++) {
-      for (const which of ["today", "new", "build", "both"].sort(() => Math.random() - 0.5)) {
+      for (const which of ["today", "new", "switching", "build", "both"].sort(() => Math.random() - 0.5)) {
         drain();
         const t = performance.now();
         if (which === "today") {
@@ -390,6 +400,10 @@ export async function ab({ rec: recUrl, frames: picks, app = "", iterations = 12
           for (let b = 0; b < BATCH; b++) drawing.draw(targets[b % 2], built.frame, { flipY });
           wait(targets[(BATCH - 1) % 2].fb);
           ms.new.push((performance.now() - t) / BATCH);
+        } else if (which === "switching") {
+          for (let b = 0; b < BATCH; b++) drawing.draw(targets[b % 2], built.frame, { flipY, switching: true });
+          wait(targets[(BATCH - 1) % 2].fb);
+          ms["new, switching"].push((performance.now() - t) / BATCH);
         } else if (which === "both") {
           for (let b = 0; b < BATCH; b++) drawing.draw(targets[b % 2], buildFrame().frame, { flipY });
           wait(targets[(BATCH - 1) % 2].fb);
@@ -420,6 +434,7 @@ export async function ab({ rec: recUrl, frames: picks, app = "", iterations = 12
         : undefined,
       print,
       timing,
+      switchingDiffers,
     });
   }
   const glErr = gl.getError();
