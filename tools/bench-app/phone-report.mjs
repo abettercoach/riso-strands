@@ -44,6 +44,7 @@ export function report(rec) {
   out.push(`${rec.at}  ${rec.seconds} s  ${rec.href}`);
   out.push(`  ${rec.ua}`);
   out.push(`  window ${rec.window.join(" × ")} at ${rec.dpr}×, canvas ${rec.canvas?.slice(2).join(" × ")} px, engine ${rec.engine}, quality ${rec.display?.quality}, ${rec.inks} inks, GPU "${rec.gpu}"`);
+  if (rec.js) out.push(`JavaScript speed: ${rec.js.loop} ns a step in a number loop, ${rec.js.objects} over small objects (a Mac in Chromium: about 0.5 and 1.4; without the fast compiler: about 28 and 17)`);
   const c = rec.syncCheck?.draws;
   if (c) {
     // The least of each case's repeats: other load only ever adds.
@@ -85,6 +86,11 @@ export function report(rec) {
   const ms = rec.seconds * 1000;
   out.push(`Share of the recording's time: script ${f1((100 * sum(F.map((f) => f.script))) / ms)}% (artwork draw ${f1((100 * sum(F.map((f) => f.art))) / ms)}%, print ${f1((100 * sum(F.map((f) => f.print))) / ms)}%, app ${f1((100 * sum(F.map((f) => f.rest))) / ms)}%)`);
   if (rec.outside.art || rec.outside.print) out.push(`Outside the sketch's draw: artwork draw ${f1(rec.outside.art)} ms, print ${f1(rec.outside.print)} ms`);
+  if (rec.profile) {
+    const P = rec.profile;
+    out.push(`Inside the artwork draw (${P.draws} draws, ${f1(P.ms / P.draws)} ms each while counted, which is slower than uncounted): calls and own time per draw`);
+    for (const [k, n, ms] of P.rows.slice(0, 40)) out.push(`  ${String(k).padEnd(44)} ${f1(n / P.draws).padStart(9)} calls ${(ms / P.draws).toFixed(2).padStart(8)} ms  ${f1((100 * ms) / P.ms).padStart(5)}%`);
+  }
   if (rec.errors?.length) out.push(`Errors: ${[...new Set(rec.errors)].slice(0, 5).join("; ")}`);
   return out.join("\n");
 }

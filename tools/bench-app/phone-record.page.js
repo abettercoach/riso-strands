@@ -170,6 +170,75 @@
     };
   };
 
+  // How fast plain JavaScript runs here: a number loop and a loop over small objects, ns per step.
+  // (A browser without its fast compiler, as an iPhone in Lockdown Mode, is 10 to 50 times slower.)
+  const jsSpeed = () => {
+    const t0 = now();
+    let s = 0;
+    for (let i = 0; i < 2e7; i++) s += i % 7;
+    const t1 = now();
+    const objs = Array.from({ length: 1000 }, (_, i) => ({ a: i, b: i * 2, c: [i, i, i, i] }));
+    for (let k = 0; k < 2000; k++)
+      for (let i = 0; i < 1000; i++) {
+        const o = objs[i];
+        s += o.a + o.b + o.c[k & 3];
+      }
+    return { loop: r1(((t1 - t0) * 1e6) / 2e7), objects: r1(((now() - t1) * 1e6) / 2e6), sum: s % 7 };
+  };
+
+  // With ?profile in the address: every method of p5's classes, the engine's objects and the two
+  // canvas contexts is counted and timed during the artwork draw (its own time, without the methods
+  // it calls). It slows the draw, so a profiled recording says where the time goes, not how much.
+  const PROFILE = new URLSearchParams(location.search).has("profile");
+  /** @type {any} */
+  const prof = { on: false, n: {}, self: {}, stack: [], draws: 0, ms: 0 };
+  const profiled = new Set();
+  const profile = (/** @type {string} */ tag, /** @type {any} */ P) => {
+    if (!P || profiled.has(P)) return;
+    profiled.add(P);
+    for (const k of Object.getOwnPropertyNames(P)) {
+      if (k === "constructor") continue;
+      const d = Object.getOwnPropertyDescriptor(P, k);
+      if (!d || typeof d.value !== "function" || !d.writable) continue;
+      const f = d.value;
+      const key = `${tag}.${k}`;
+      P[k] = function (/** @type {any[]} */ ...a) {
+        if (!prof.on) return f.apply(this, a);
+        const fr = { t: now(), kids: 0 };
+        prof.stack.push(fr);
+        try {
+          return f.apply(this, a);
+        } finally {
+          prof.stack.pop();
+          const dt = now() - fr.t;
+          prof.n[key] = (prof.n[key] || 0) + 1;
+          prof.self[key] = (prof.self[key] || 0) + dt - fr.kids;
+          if (prof.stack.length) prof.stack[prof.stack.length - 1].kids += dt;
+        }
+      };
+    }
+  };
+  const profileAll = (/** @type {any} */ art) => {
+    const p5 = /** @type {any} */ (globalThis).p5;
+    const proto = Object.getPrototypeOf;
+    profile("gl", WebGL2RenderingContext.prototype);
+    profile("2d", CanvasRenderingContext2D.prototype);
+    profile("2d", /** @type {any} */ (globalThis).OffscreenCanvasRenderingContext2D?.prototype);
+    for (const name of ["Framebuffer", "Shader", "Texture", "RendererGL", "Renderer3D", "Renderer", "Geometry", "Matrix", "Graphics", "Image", "Color"])
+      profile(`p5.${name}`, p5?.[name]?.prototype);
+    let r = art.p?._renderer && proto(art.p._renderer);
+    for (let i = 0; r && r !== Object.prototype && i < 4; i++, r = proto(r)) profile("p5.renderer", r);
+    profile("p5", p5?.prototype);
+    profile("artwork", proto(art));
+    profile("press", proto(art.press));
+    for (const [k, v] of Object.entries(art))
+      if (v && typeof v === "object" && !Array.isArray(v) && v !== art.p && v !== art.press) {
+        // The engine's parts: a class's methods, or a plain object of functions (the type setter).
+        if (proto(v) !== Object.prototype) profile(`artwork.${k}`, proto(v));
+        else if (Object.values(v).some((x) => typeof x === "function")) profile(`artwork.${k}`, v);
+      }
+  };
+
   // Times the artwork's draw and its press's print (and, on first use, the sketch's draw function).
   const pressed = new WeakSet();
   const sketches = new WeakSet();
@@ -179,10 +248,17 @@
       const rec = R.rec;
       if (!rec) return draw();
       const f = R.frame;
+      const root = { t: 0, kids: 0 };
+      if (PROFILE) {
+        prof.on = true;
+        prof.stack.length = 0;
+        prof.stack.push(root);
+      }
       const t = now();
       try {
         draw();
       } catch (e) {
+        prof.on = false;
         if (f) {
           f.art += now() - t;
           f.artCalls++;
@@ -191,6 +267,12 @@
         throw e;
       }
       const t1 = now();
+      if (PROFILE) {
+        prof.on = false;
+        prof.draws++;
+        prof.ms += t1 - t;
+        prof.self["(the engine's own code)"] = (prof.self["(the engine's own code)"] || 0) + (t1 - t) - root.kids;
+      }
       let gpu = 0;
       if (f?.sync) {
         R.sync();
@@ -206,12 +288,18 @@
         const view = `${v.x} ${v.y} ${v.zoom}`;
         if (drawn) what = scene !== "same" ? 3 : view !== rec.view ? 2 : 1;
         rec.view = view;
+        const ts = art.type?.stats ?? {};
         rec.draws.push({
           t: Math.round(t - rec.t0),
           ms: r1(t1 - t),
           drawn,
           pending: art.stats?.pending,
           instances: art.stats?.instances,
+          batches: art.stats?.batches,
+          glyphs: ts.glyphs,
+          mtsdf: ts.mtsdf,
+          made: ts.fields?.made,
+          madeOff: ts.fields?.madeOff,
           view: { x: v.x, y: v.y, zoom: v.zoom },
           scene,
         });
@@ -318,6 +406,7 @@
     R.art = art;
     try {
       hook(art);
+      if (PROFILE) profileAll(art);
     } catch (e) {
       R.hookError = String(e);
     }
@@ -361,6 +450,7 @@
       display: { quality: d.quality, ppi: d.ppi, show: d.show, zoomedOut: d.zoomedOut, texture: d.texture },
       inks: art.press.drums?.length,
       rate: 0.25,
+      js: jsSpeed(),
       syncCheck: checkSync(),
       ticks: [],
       frames: [],
@@ -377,6 +467,10 @@
       rec.errors.push(`sync: ${e}`);
     }
     rec.t0 = now();
+    prof.n = {};
+    prof.self = {};
+    prof.draws = 0;
+    prof.ms = 0;
     R.rec = rec;
     // Every animation frame's start (the time the browser gives all of a frame's callbacks).
     let shown = -1;
@@ -397,6 +491,10 @@
     rec.seconds = r1((now() - rec.t0) / 1000);
     delete rec.trace;
     delete rec.view;
+    if (PROFILE) {
+      const keys = Object.keys(prof.self).sort((x, y) => prof.self[y] - prof.self[x]).slice(0, 60);
+      rec.profile = { draws: prof.draws, ms: r1(prof.ms), rows: keys.map((k) => [k, prof.n[k] ?? prof.draws, r1(prof.self[k])]) };
+    }
     save(rec);
   };
   btn.addEventListener("click", (e) => {
