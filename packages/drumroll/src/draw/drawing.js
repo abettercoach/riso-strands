@@ -10,6 +10,9 @@
 // keeps as it was. The draw buffers stay put for the whole frame: changing them ends the render
 // pass, and a tile-based GPU then saves every plate and loads it back (an iPhone at 786 × 1390:
 // 0.06 to 0.08 ms a change, and a frame of an app made 35 to 96).
+// Masking those plates off per draw instead (OES_draw_buffers_indexed) was tried and taken out: the
+// plates came out the same, and on that iPhone a frame of an app was no faster (40 pairs of batches
+// drawn in turn: faster in 9; commit 1fb4dfd).
 
 import { preserving, program } from "../print/gl.js";
 import { LOC, PAPER_VERTEX, paperFragment, SHAPE_VERTEX, shapeFragment } from "./glsl.js";

@@ -493,10 +493,16 @@
       () => false,
     );
 
+  // With ?quality=fast (or fastest, normal, full) in the address, the press prints at that display
+  // quality whatever the app asked for: "fast" draws the plates with a quarter of normal's pixels and
+  // prints as normal does, "fastest" quarters the print's pixels too. What a frame costs in pixels,
+  // told by the app's own frame rate.
+  const QUALITY = new URLSearchParams(location.search).get("quality");
   const make = riso.artwork;
   riso.artwork = Object.assign((/** @type {any[]} */ ...args) => {
     const art = make(...args);
     R.art = art;
+    if (QUALITY && art.press?.display) art.press.display.quality = QUALITY;
     load.created ||= Math.round(now());
     try {
       hook(art);
@@ -697,13 +703,18 @@
       for (const t of made) t.remove();
     }
     const med = (/** @type {number[]} */ a) => Math.round([...a].sort((x, y) => x - y)[a.length >> 1] * 100) / 100;
-    const row = (/** @type {Record<string, number[]>} */ o) => Object.keys(o).map((k) => `${k} ${med(o[k]).toFixed(2)}`).join(" · ");
+    // Every round, fastest first: a phone's rounds swing 2.5× for one and the same frame, so a
+    // median alone says little.
+    const row = (/** @type {Record<string, number[]>} */ o) =>
+      Object.keys(o)
+        .map((k) => `${k} ${[...o[k]].sort((x, y) => x - y).map((v) => v.toFixed(1)).join(" ")}`)
+        .join(" · ");
     const js = jsSpeed();
     const v = art.press.view;
     const text = [
       `parts ${new Date().toISOString()}  ${location.href}  engine ${riso.VERSION}  JavaScript ${js.loop} ns a step`,
       `  plates ${pw} × ${ph}, ${inks} inks; zoom ${r1(v.zoom * 100) / 100}; ${art.placed.length} placements, ${count(whole)} instances (type ${count(whole) - count(frames["without type"])}, papers ${whole.papers.length}), draws ${names.map((k) => `${k} ${frames[k].draws.length}`).join(" · ")}`,
-      `  GPU, ms a frame (issued and waited for; ${BATCH} frames a wait, median of ${ROUNDS}): ${row(gpu)}`,
+      `  GPU, ms a frame (issued and waited for; ${BATCH} frames a wait; each of ${ROUNDS} rounds, fastest first): ${row(gpu)}`,
       `  of that, until the draws were issued (on a phone the calls wait for the GPU, so this isn't script alone): ${row(issue)}`,
       `  building the frame (script), ms: ${row(script)}`,
     ].join("\n");
