@@ -2,7 +2,10 @@
 // recorder (phone-record.page.js, added to the end of the app's artwork script): a Record button on
 // the page, and a recording of where each frame's time goes, posted back here.
 //
-//   node tools/bench-app/phone-record.mjs [--from=8009] [--port=8091]
+//   node tools/bench-app/phone-record.mjs [--from=8009] [--port=8091] [--engine=<a release's folder>]
+//
+// With --engine, the app's side-release scripts (riso-strands-runs/riso-strands*.js) come from that
+// folder instead of the app's own copy, to try another release without changing the app.
 //
 // Recordings go to .devdata/phone/ with a summary beside each (phone-report.mjs).
 import fs from "node:fs";
@@ -19,6 +22,7 @@ const PORT = Number(opt.port ?? 8091);
 const outDir = path.join(root, ".devdata/phone");
 fs.mkdirSync(outDir, { recursive: true });
 const recorder = () => fs.readFileSync(new URL("./phone-record.page.js", import.meta.url), "utf8");
+const ENGINE = opt.engine ? path.resolve(opt.engine) : "";
 
 const server = http.createServer((req, res) => {
   const url = req.url ?? "/";
@@ -55,6 +59,14 @@ const server = http.createServer((req, res) => {
       } catch {}
       res.end("ok");
     });
+    return;
+  }
+  // Another release's scripts in place of the app's side-release copy.
+  const swap = ENGINE && req.method === "GET" && /\/riso-strands-runs\/(riso-strands(-artwork)?\.js)(\?|$)/.exec(url);
+  if (swap) {
+    const body = fs.readFileSync(path.join(ENGINE, swap[1]), "utf8");
+    res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
+    res.end(swap[2] ? `${body}\n;${recorder()}` : body);
     return;
   }
   // The artwork script gets the recorder; everything else passes through as it is.
@@ -94,5 +106,5 @@ server.on("upgrade", (req, socket, head) => {
 });
 server.listen(PORT, "0.0.0.0", () => {
   const lan = Object.values(os.networkInterfaces()).flat().find((a) => a && a.family === "IPv4" && !a.internal)?.address;
-  console.log(`the app at localhost:${FROM}, with the recorder: http://${lan ?? "localhost"}:${PORT}/`);
+  console.log(`the app at localhost:${FROM}, with the recorder${ENGINE ? ` and the engine in ${ENGINE}` : ""}: http://${lan ?? "localhost"}:${PORT}/`);
 });
