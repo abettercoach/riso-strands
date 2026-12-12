@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Workload</title>
+<body>
+<div id="out">loading…</div>
+<script type="module">
+  // Counts a recorded session's workload (?rec=<url>&app=<url>&every=8); see workload.mjs.
+  import { workload } from "./workload.js";
+  const q = new URLSearchParams(location.search);
+  const out = document.getElementById("out");
+  window.__work = workload({ rec: q.get("rec"), app: q.get("app") ?? "", every: Number(q.get("every") ?? 8), say: (s) => (out.textContent = s) });
+</script>
+</body>
