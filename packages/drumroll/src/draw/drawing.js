@@ -10,11 +10,6 @@
 // keeps as it was. The draw buffers stay put for the whole frame: changing them ends the render
 // pass, and a tile-based GPU then saves every plate and loads it back (an iPhone at 786 × 1390:
 // 0.06 to 0.08 ms a change, and a frame of an app made 35 to 96).
-//
-// Writing those zeros still costs: on that iPhone a frame of an app drawn onto two plates took
-// 5.9 ms against 10.9 onto six. Where the GPU has a write mask per draw buffer
-// (OES_draw_buffers_indexed), a plate a draw leaves alone is masked off instead, which changes
-// no pixel and doesn't end the render pass.
 
 import { preserving, program } from "../print/gl.js";
 import { LOC, PAPER_VERTEX, paperFragment, SHAPE_VERTEX, shapeFragment } from "./glsl.js";
@@ -113,27 +108,6 @@ export function createDrawing(gl) {
   gl.bindTexture(gl.TEXTURE_2D, null);
   let maskRows = 0;
   let rowCap = 0;
-  const indexed = gl.getExtension("OES_draw_buffers_indexed");
-  const api = {
-    plates,
-    draw,
-    remove,
-    /** Mask off the plates a draw leaves alone (where the GPU can). An internal switch, for tests and A/Bs. */
-    masks: !!indexed,
-  };
-  /**
-   * The colour mask of each plate: `r`, `g`, `b` on the plates `on` marks, nothing on the others
-   * (or, without per-buffer masks, the same mask on every plate: the others get zeros).
-   * @param {number} n Ink plates. @param {boolean} r @param {boolean} g @param {boolean} b
-   * @param {ArrayLike<number>} on Per plate (the marks plate last), 1 where it's written.
-   */
-  const maskPlates = (n, r, g, b, on) => {
-    if (!indexed || !api.masks) return gl.colorMask(r, g, b, false);
-    for (let j = 0; j <= n; j++) {
-      const w = on[j] > 0;
-      indexed.colorMaskiOES(j, r && w, g && w, b && w, false);
-    }
-  };
 
   /**
    * A set of plates (one RGBA8 texture per ink, then the marks plate) and their depth buffer,
@@ -266,9 +240,7 @@ export function createDrawing(gl) {
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LESS);
         gl.disable(gl.BLEND);
-        const on = new Float32Array(n + 1);
-        on[n] = 1;
-        maskPlates(n, false, false, true, on);
+        gl.colorMask(false, false, true, false);
         const pp = paperProgram(n);
         gl.useProgram(pp.program);
         gl.uniform2f(pp.loc("uCss"), f.css[0], f.css[1]);
@@ -300,13 +272,12 @@ export function createDrawing(gl) {
         gl.bindTexture(gl.TEXTURE_2D, maskTex);
         gl.uniform1i(sp.loc("uMasks"), 1);
         let blendNow = "";
-        let maskNow = "";
         let grow = Number.NaN;
         let pxNow = Number.NaN;
         let ramp = -1;
         let inksNow = "";
         let amountsNow = "";
-        on.fill(1);
+        const on = new Float32Array(n + 1).fill(1);
         gl.uniform1fv(sp.loc("uOn[0]"), on);
         for (const d of f.draws) {
           if (d.count === 0) continue;
@@ -315,12 +286,15 @@ export function createDrawing(gl) {
             if (d.blend === "add") {
               gl.blendEquation(gl.MAX);
               gl.blendFunc(gl.ONE, gl.ONE);
+              gl.colorMask(true, false, false, false);
             } else if (d.blend === "invert") {
               gl.blendEquation(gl.FUNC_ADD);
               gl.blendFunc(gl.ONE_MINUS_DST_COLOR, gl.ONE_MINUS_SRC_COLOR);
+              gl.colorMask(true, false, false, false);
             } else {
               gl.blendEquation(gl.FUNC_ADD);
               gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+              gl.colorMask(d.blend !== "marks", d.blend !== "coverInk", false, false);
             }
           }
           // The marks plate takes every draw that writes a cut (all but add's and invert's ink).
@@ -331,15 +305,6 @@ export function createDrawing(gl) {
             for (let j = 0; j < n; j++) on[j] = +d.inks.includes(j);
             on[n] = +marks;
             gl.uniform1fv(sp.loc("uOn[0]"), on);
-          }
-          // Red is the ink, green the cut: add and invert write the ink alone, a marks draw the cut
-          // alone, a coverInk draw the ink alone.
-          const red = d.blend !== "marks";
-          const green = marks && d.blend !== "coverInk";
-          const mask = `${red}${green}|${inks}`;
-          if (mask !== maskNow) {
-            maskNow = mask;
-            maskPlates(n, red, green, false, on);
           }
           const amounts = d.amounts.join();
           if (amounts !== amountsNow) {
@@ -386,5 +351,5 @@ export function createDrawing(gl) {
     gl.deleteTexture(blank);
   }
 
-  return api;
+  return { plates, draw, remove };
 }
