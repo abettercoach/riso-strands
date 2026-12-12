@@ -498,6 +498,26 @@
   // prints as normal does, "fastest" quarters the print's pixels too. What a frame costs in pixels,
   // told by the app's own frame rate.
   const QUALITY = new URLSearchParams(location.search).get("quality");
+  // With ?canvas=plain, the sketch's canvas is asked for without multisampling and without keeping
+  // its picture after it's shown. p5 asks for both, and a GPU pays for both every frame at the
+  // canvas's full size (the multisampled picture is resolved, the kept one copied); the print is
+  // drawn into the canvas as one quad that fills it, so neither should show. ?canvas=noaa and
+  // ?canvas=nokeep switch off one of the two.
+  const CANVAS = new URLSearchParams(location.search).get("canvas");
+  if (CANVAS) {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = /** @type {any} */ (
+      function (/** @type {string} */ type, /** @type {any} */ attrs) {
+        let a = attrs;
+        if (type === "webgl2" && a) {
+          a = { ...a };
+          if (CANVAS !== "nokeep") a.antialias = false;
+          if (CANVAS !== "noaa") a.preserveDrawingBuffer = false;
+        }
+        return get.call(this, type, a);
+      }
+    );
+  }
   const make = riso.artwork;
   riso.artwork = Object.assign((/** @type {any[]} */ ...args) => {
     const art = make(...args);
@@ -531,6 +551,16 @@
     if (!art) return say(R.hookError ? `Can't record: ${R.hookError}` : "No artwork on this page yet · tap again");
     /** @type {WebGL2RenderingContext | undefined} */
     const gl = art.p?.drawingContext;
+    // How the browser made the sketch's canvas: multisampled or not, kept after showing or not.
+    const context = () => {
+      try {
+        const g = art.p.drawingContext;
+        const at = g.getContextAttributes();
+        return { samples: at.antialias ? g.getParameter(g.SAMPLES) : 0, kept: !!at.preserveDrawingBuffer };
+      } catch {
+        return null;
+      }
+    };
     let gpu = "";
     try {
       const x = gl?.getExtension("WEBGL_debug_renderer_info");
@@ -545,6 +575,7 @@
       window: [innerWidth, innerHeight],
       dpr: devicePixelRatio,
       canvas: [art.p.width, art.p.height, art.p.canvas.width, art.p.canvas.height],
+      context: context(),
       engine: riso.VERSION,
       passes: passes()?.name ?? "",
       skip: /** @type {any} */ (globalThis).__newPasses?.half ? "half" : "",
