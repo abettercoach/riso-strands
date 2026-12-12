@@ -598,6 +598,7 @@
   // own passes whole and with parts left out (type, then everything but the cards' papers, then
   // everything), whole onto fewer plates (one ink and the marks) and onto plates with a quarter of
   // the pixels, and its frame built with and without type. For a build that draws onto plates.
+  const PAIRS = new URLSearchParams(location.search).get("parts") === "pairs";
   const parts = () => {
     const art = R.art;
     if (!art?._plates || !art.plates || !art.drawing) throw new Error("this build doesn't draw onto plates");
@@ -674,6 +675,64 @@
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     };
+    // With ?parts=pairs, for a build that masks plates off: the same frames with and without the
+    // masks, in turn, batch after batch without a pause. A phone's rounds swing 2.5× for one and the
+    // same frame (two speeds; the cause isn't known), so a median of five rounds says little; pairs
+    // drawn one right after the other meet the same speed, and their difference is what counts.
+    if (PAIRS) {
+      if (!masks) throw new Error("this build has no per-plate masks to compare");
+      const FRAMES = 4;
+      const N = 40;
+      /** @type {Record<string, any>} */
+      const pairs = {};
+      const batch = (/** @type {string} */ k, /** @type {boolean} */ on) => {
+        art.drawing.masks = on;
+        const t0 = now();
+        for (let b = 0; b < FRAMES; b++) art.drawing.draw(full[b % 2], frames[k], { flipY: true });
+        wait(full[(FRAMES - 1) % 2]);
+        return (now() - t0) / FRAMES;
+      };
+      try {
+        for (const k of ["whole", "papers only"]) {
+          // Both versions' programs and states made, and the GPU busy, before anything is timed.
+          for (let i = 0; i < 6; i++) batch(k, i % 2 === 0);
+          const on = [];
+          const off = [];
+          for (let i = 0; i < N; i++) {
+            // Which goes first alternates, so neither always follows the other.
+            if (i % 2) {
+              off.push(batch(k, false));
+              on.push(batch(k, true));
+            } else {
+              on.push(batch(k, true));
+              off.push(batch(k, false));
+            }
+          }
+          pairs[k] = { on, off };
+        }
+      } finally {
+        art.drawing.masks = true;
+        art.drawing.draw(art.plates, build(true), { flipY: true });
+        for (const t of made) t.remove();
+      }
+      const q = (/** @type {number[]} */ a, /** @type {number} */ f) => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(f * a.length))];
+      const f2 = (/** @type {number} */ v) => v.toFixed(2);
+      const line = (/** @type {string} */ k) => {
+        const { on, off } = pairs[k];
+        const diff = on.map((/** @type {number} */ v, /** @type {number} */ i) => off[i] - v);
+        return `  ${k}: with masks min ${f2(q(on, 0))} · quarter ${f2(q(on, 0.25))} · median ${f2(q(on, 0.5))} · three quarters ${f2(q(on, 0.75))}; without min ${f2(q(off, 0))} · quarter ${f2(q(off, 0.25))} · median ${f2(q(off, 0.5))} · three quarters ${f2(q(off, 0.75))}; saved per pair (without − with): quarter ${f2(q(diff, 0.25))} · median ${f2(q(diff, 0.5))} · three quarters ${f2(q(diff, 0.75))}; masks faster in ${diff.filter((/** @type {number} */ v) => v > 0).length} of ${N} pairs`;
+      };
+      const js = jsSpeed();
+      const text = [
+        `pairs ${new Date().toISOString()}  ${location.href}  engine ${riso.VERSION}  JavaScript ${js.loop} ns a step`,
+        `  plates ${pw} × ${ph}, ${inks} inks; ${art.placed.length} placements, ${count(whole)} instances, ${whole.draws.length} draws; ms a frame, ${FRAMES} frames a batch, ${N} pairs of batches each, drawn in turn without a pause`,
+        line("whole"),
+        line("papers only"),
+      ].join("\n");
+      note({ kind: "pairs", text, js, pairs, plates: [pw, ph, inks], placements: art.placed.length, ua: navigator.userAgent });
+      const d = pairs.whole.on.map((/** @type {number} */ v, /** @type {number} */ i) => pairs.whole.off[i] - v);
+      return `whole: ${f2(q(pairs.whole.on, 0.5))} with masks, ${f2(q(pairs.whole.off, 0.5))} without; saved ${f2(q(d, 0.5))} a pair`;
+    }
     const BATCH = 10;
     const ROUNDS = 5;
     /** @type {Record<string, number[]>} */
@@ -725,7 +784,7 @@
   if (new URLSearchParams(location.search).has("parts")) {
     const pb = /** @type {HTMLButtonElement} */ (btn.cloneNode());
     pb.style.top = "calc(env(safe-area-inset-top, 0px) + 52px)";
-    pb.textContent = "Measure parts";
+    pb.textContent = PAIRS ? "Measure masks" : "Measure parts";
     for (const k of ["pointerdown", "pointerup", "touchstart", "touchend", "mousedown", "mouseup"])
       pb.addEventListener(k, (e) => e.stopPropagation());
     pb.addEventListener("click", (e) => {
