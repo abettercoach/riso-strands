@@ -45,7 +45,10 @@ export function frameBuilder(art) {
         z[2 * i + 1] = pinned;
       }
     }
-    // A paper for pass 1: one solid rect of some size that clears every drum.
+    // A paper for pass 1: one rect of some size that clears every drum, and all of itself: full
+    // coverage, a solid fill, no clip, no mask, its edge not held back past its corners. Pass 1
+    // draws it inset by its corner radius, and whatever is behind is hidden wherever that lands,
+    // so a paper that clears less than that isn't one (pass 2 alone draws it, in order).
     const isPaper = (/** @type {import("./scene.js").Item} */ it) => {
       const o = it.start * STRIDE;
       return (
@@ -53,21 +56,26 @@ export function frameBuilder(art) {
         !it.ink.amounts.some((/** @type {number} */ a) => a > 0) &&
         it.count === 1 &&
         flat[o] === 0 &&
-        flat[o + 3] * flat[o + 4] >= 1600
+        flat[o + 3] * flat[o + 4] >= 1600 &&
+        flat[o + 7] === 1 &&
+        flat[o + 15] === 0 &&
+        flat[o + 34] === 0 &&
+        flat[o + 29] >= NO_CLIP &&
+        flat[o + 30] >= NO_CLIP &&
+        Math.min(flat[o + 5], 0.5 * Math.min(flat[o + 3], flat[o + 4])) >= (it.ink.overlap || 0)
       );
     };
-    // A paper pass 1 settles: whole and plain (full coverage, a solid fill, no clip, no mask, not
-    // marked as cut), the first such on its placement. Inside its inset what's farther is hidden
-    // and what its placement drew before it is cleared by it, so there it only leaves zeros, and
-    // the pinned mark: pass 1 writes that mark, and pass 2 shades neither the paper there again
-    // nor what's under it (a quarter of an app's shaded pixels). A rect's edge is hard, so where
+    // A paper pass 1 settles: one not marked as cut, the first such on its placement. Inside its
+    // inset what's farther is hidden and what its placement drew before it is cleared by it, so
+    // there it only leaves zeros, and the pinned mark: pass 1 writes that mark, and pass 2 shades
+    // neither the paper there again nor what's under it (over a third of the pixels pass 2
+    // shades for an app). A rect's edge is hard, so where
     // the inset lies a pixel inside the edge (the corner radius, less what an overlap takes off)
     // the paper covers all of it: asked of a pinned paper, for its mark, and of one with
     // something under it. The first thing on a placement under the view needs neither.
     const settles = (/** @type {import("./scene.js").Item} */ it, /** @type {boolean} */ first) => {
       const o = it.start * STRIDE;
-      if (flat[o + 7] !== 1 || flat[o + 15] !== 0 || flat[o + 34] !== 0 || flat[o + 35] > 0.5) return false;
-      if (flat[o + 29] < NO_CLIP || flat[o + 30] < NO_CLIP) return false;
+      if (flat[o + 35] > 0.5) return false;
       const pinned = art.placed[it.placement].pinned;
       if (first && !pinned) return true;
       const r = Math.min(flat[o + 5], 0.5 * Math.min(flat[o + 3], flat[o + 4]));

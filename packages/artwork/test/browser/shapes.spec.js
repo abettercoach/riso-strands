@@ -587,3 +587,43 @@ test("a paper pass 1 settles isn't drawn again inside its inset, and every plate
   expect(r.random.settled).toBeGreaterThan(r.random.piles * 3); // most cards settle; some corners are too square
   expect(r.random.behind).toBe(r.random.settled);
 });
+
+test("a paper that clears less than its rect hides nothing it doesn't clear", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(400, 240);
+     const press = riso.createPress(p, { inks: ["black", "blue"], screens: "dot", effects: false, units: "px" });
+     const art = riso.artwork(press);
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     const paper = (more) => ({ type: "rect", x: 0, y: 0, w: 100, h: 80, swatch: "paper", knockout: true, ...more });
+     // Behind: ink everywhere. In front, papers that clear less than their rect: one clipped by
+     // its frame, one masked, one with a cut pattern, one held back past its corners.
+     art.place(doc([{ type: "rect", x: 0, y: 0, w: 400, h: 240, inks: { 0: 1, 1: 0.5 } }]));
+     art.place(doc([{ type: "frame", x: 0, y: 0, w: 80, h: 60, corner: 12, items: [paper({ x: -30, y: -30, w: 140, h: 120 })] }]), { x: 40, y: 40 });
+     art.place(doc([{ type: "group", mask: [{ type: "ellipse", x: 10, y: 10, w: 80, h: 60 }], items: [paper()] }]), { x: 200, y: 20 });
+     art.place(doc([paper({ pattern: { kind: "lines", angle: 45, spacing: 8, weight: 0.4 } })]), { x: 40, y: 140, pinned: true });
+     art.place(doc([paper({ overlap: 10 })]), { x: 220, y: 130, rotate: 10 });
+     const layers = () => press.drums.map((d) => [d.framebuffer, d.marks].map((fb) => { fb.loadPixels(); return Array.from(fb.pixels); }));
+     const out = [], onPlates = [];
+     for (const plates of [true, false]) {
+       art._plates = plates;
+       art.lastKey = ""; art.draw();
+       onPlates.push(press.platesCurrent());
+       out.push(layers());
+     }
+     art._plates = true;
+     const [a, b] = out;
+     let ink = 0, inked = 0, cleared = 0;
+     for (let i = 0; i < a[0][0].length; i += 4)
+       for (let d = 0; d < a.length; d++) {
+         if (Math.abs(a[d][0][i] - b[d][0][i]) > 2) ink++;
+         if (b[d][0][i] > 0) inked++; else cleared++;
+       }
+     return { ink, inked, cleared, onPlates, papers: art.buildFrame().frame.papers.length };`,
+  );
+  expect(r.onPlates).toEqual([true, false]);
+  expect(r.inked).toBeGreaterThan(150000);
+  expect(r.cleared).toBeGreaterThan(8000); // each paper clears some
+  expect(r.ink).toBeLessThanOrEqual(8); // a pixel or two on an edge falls the other way
+  expect(r.papers).toBe(0); // none of these is drawn into depth
+});
