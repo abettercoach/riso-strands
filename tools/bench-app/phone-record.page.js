@@ -12,8 +12,40 @@
   const now = () => performance.now();
   const r1 = (/** @type {number} */ v) => Math.round(v * 10) / 10;
   /** @type {any} */
-  const R = { art: null, rec: null, frame: null, sync: null, saved: null };
+  const R = { art: null, rec: null, frame: null, sync: null, saved: null, errors: [] };
   globalThis.__phoneRecord = R;
+
+  // The button.
+  const btn = document.createElement("button");
+  btn.style.cssText =
+    "position:fixed;z-index:2147483647;left:50%;top:calc(env(safe-area-inset-top, 0px) + 6px);transform:translateX(-50%);font:600 14px/1 system-ui,sans-serif;padding:10px 16px;border-radius:999px;border:0;background:#e3120b;color:#fff;opacity:.92;touch-action:manipulation;white-space:nowrap";
+  const say = (/** @type {string} */ s) => {
+    btn.textContent = s;
+  };
+  say("● Record");
+  for (const k of ["pointerdown", "pointerup", "touchstart", "touchend", "mousedown", "mouseup"])
+    btn.addEventListener(k, (e) => e.stopPropagation());
+  const add = () => (document.body ? document.body.appendChild(btn) : setTimeout(add, 100));
+  add();
+
+  // Anything that fails on the page, recording or not: sent back as it happens (each once), and
+  // kept with the recording. A frame that throws never reaches the print, so the picture freezes.
+  const failed = (/** @type {string} */ where, /** @type {any} */ e) => {
+    let gl = "";
+    try {
+      const g = R.art?.p?.drawingContext;
+      if (g) gl = ` [GL error ${g.getError()}, context ${g.isContextLost() ? "lost" : "alive"}]`;
+    } catch {}
+    const text = `${where}: ${e?.message ?? e}${gl}\n${e?.stack ?? ""}`.slice(0, 3000);
+    if (R.errors.includes(text) || R.errors.length >= 20) return;
+    R.errors.push(text);
+    if (R.rec) R.rec.errors.push(text);
+    const body = JSON.stringify({ at: new Date().toISOString(), href: location.href, ua: navigator.userAgent, recording: !!R.rec, text });
+    fetch("/__phone-error", { method: "POST", headers: { "content-type": "application/json" }, body }).catch(() => {});
+    if (!R.rec) say("⚠ Error sent to the Mac · Record");
+  };
+  addEventListener("error", (e) => failed("error", e.error ?? `${e.message} @ ${e.filename}:${e.lineno}:${e.colno}`));
+  addEventListener("unhandledrejection", (e) => failed("unhandled rejection", e.reason));
 
   // Waits until the GPU has finished everything issued so far: a little GPU work on a texture of
   // our own, then a read of it. Leaves the bindings as they were. checkSync() tests on this device
@@ -148,7 +180,16 @@
       if (!rec) return draw();
       const f = R.frame;
       const t = now();
-      draw();
+      try {
+        draw();
+      } catch (e) {
+        if (f) {
+          f.art += now() - t;
+          f.artCalls++;
+        }
+        failed("the artwork draw", e);
+        throw e;
+      }
       const t1 = now();
       let gpu = 0;
       if (f?.sync) {
@@ -193,7 +234,17 @@
         const f = R.frame;
         if (!R.rec) return print(...args);
         const t = now();
-        const out = print(...args);
+        let out;
+        try {
+          out = print(...args);
+        } catch (e) {
+          if (f) {
+            f.print += now() - t;
+            f.printCalls++;
+          }
+          failed("the print", e);
+          throw e;
+        }
         const t1 = now();
         if (f) {
           f.print += t1 - t;
@@ -209,16 +260,27 @@
     const p = art.p;
     if (p && typeof p.draw === "function" && !sketches.has(p)) {
       sketches.add(p);
+      p.canvas?.addEventListener("webglcontextlost", () => failed("the canvas", "its WebGL context was lost"));
       const frame = p.draw;
       p.draw = function (/** @type {any[]} */ ...args) {
         const rec = R.rec;
-        if (!rec || R.frame) return frame.apply(this, args);
+        if (!rec || R.frame) {
+          try {
+            return frame.apply(this, args);
+          } catch (e) {
+            failed("the sketch's draw", e);
+            throw e;
+          }
+        }
         const f = { art: 0, print: 0, artGpu: 0, printGpu: 0, own: 0, artCalls: 0, printCalls: 0, what: 0 };
         const sync = !!R.sync && Math.random() < rec.rate;
         R.frame = { ...f, sync };
         const t = now();
         try {
           return frame.apply(this, args);
+        } catch (e) {
+          failed("the sketch's draw", e);
+          throw e;
         } finally {
           const t1 = now();
           const g = R.frame;
@@ -261,19 +323,6 @@
     }
     return art;
   }, make);
-
-  // The button.
-  const btn = document.createElement("button");
-  btn.style.cssText =
-    "position:fixed;z-index:2147483647;left:50%;top:calc(env(safe-area-inset-top, 0px) + 6px);transform:translateX(-50%);font:600 14px/1 system-ui,sans-serif;padding:10px 16px;border-radius:999px;border:0;background:#e3120b;color:#fff;opacity:.92;touch-action:manipulation;white-space:nowrap";
-  const say = (/** @type {string} */ s) => {
-    btn.textContent = s;
-  };
-  say("● Record");
-  for (const k of ["pointerdown", "pointerup", "touchstart", "touchend", "mousedown", "mouseup"])
-    btn.addEventListener(k, (e) => e.stopPropagation());
-  const add = () => (document.body ? document.body.appendChild(btn) : setTimeout(add, 100));
-  add();
 
   const save = (/** @type {any} */ rec) => {
     say("Saving…");
@@ -318,7 +367,7 @@
       draws: [],
       artworks: {},
       outside: { art: 0, print: 0 },
-      errors: [],
+      errors: [...R.errors],
     };
     rec.trace = tracer(rec);
     try {

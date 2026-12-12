@@ -42,11 +42,27 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (req.method === "POST" && url === "/__phone-error") {
+    /** @type {Buffer[]} */
+    const parts = [];
+    req.on("data", (d) => parts.push(d));
+    req.on("end", () => {
+      const text = Buffer.concat(parts).toString("utf8");
+      fs.appendFileSync(path.join(outDir, "errors.log"), `${text}\n`);
+      try {
+        const e = JSON.parse(text);
+        console.log(`\nERROR on the page (${e.recording ? "recording" : "not recording"}) ${e.href}\n${e.text}\n`);
+      } catch {}
+      res.end("ok");
+    });
+    return;
+  }
   // The artwork script gets the recorder; everything else passes through as it is.
   const patch = req.method === "GET" && /\/riso-strands-artwork\.js$/.test(url.split("?")[0]);
   const headers = { ...req.headers, host: `localhost:${FROM}` };
   if (patch) for (const h of ["accept-encoding", "if-none-match", "if-modified-since"]) delete headers[h];
   const up = http.request({ host: "127.0.0.1", port: FROM, path: url, method: req.method, headers }, (r) => {
+    if (/text\/html/.test(r.headers["content-type"] ?? "")) console.log(`${new Date().toISOString().slice(11, 19)} page ${url} opened by ${/iPhone|iPad|Android/.exec(req.headers["user-agent"] ?? "")?.[0] ?? "a desktop browser"}`);
     if (!patch || r.statusCode !== 200) {
       res.writeHead(r.statusCode ?? 502, r.headers);
       r.pipe(res);
