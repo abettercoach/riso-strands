@@ -88,6 +88,8 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
     pinned: pinnedS === "true",
     cut: cutS === "true",
   };
+  // `unpin=1`: everything on the sheet (as a sketch draws), ignoring the pinned marks.
+  if (new URLSearchParams(location.search).get("unpin") === "1") config.pinned = false;
   const drumTex = press.drums.map((/** @type {any} */ d) => d.framebuffer.colorTexture);
   const markTex = press.drums.map((/** @type {any} */ d) => d.marks.colorTexture);
   const pw = press.drums[0].framebuffer.width * press.drums[0].framebuffer.density;
@@ -486,6 +488,26 @@ async function compareEngines(o) {
     }
   }
   const med = (/** @type {number[]} */ v) => [...v].sort((x, y) => x - y)[Math.floor(v.length / 2)];
+  // CPU per print: into a 1×1 target, so the GPU has next to nothing to do and can't hold the CPU up.
+  const tiny = (() => {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    const f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    return { fb: f, width: 1, height: 1, flipY: false };
+  })();
+  /** @type {Record<string, number[]>} */
+  const cpuTiny = { before: [], after: [] };
+  for (let r = 0; r < 12; r++)
+    for (const w of /** @type {("before" | "after")[]} */ (r % 2 ? ["before", "after"] : ["after", "before"])) {
+      wait(tiny.fb);
+      const t0 = performance.now();
+      for (let k = 0; k < 200; k++) printWith(w, tiny);
+      cpuTiny[w].push((performance.now() - t0) / 200);
+      wait(tiny.fb);
+    }
   const b = ms.before.slice(3);
   const a = ms.after.slice(3);
   // Paired: each round's after over before, so drift in the machine's speed cancels.
@@ -495,6 +517,7 @@ async function compareEngines(o) {
     config,
     coverage,
     look: { "after vs before": vsBefore.look, "before vs the A/B's own drumroll": beforeVsLast.look },
+    cpu: { before: +med(cpuTiny.before.slice(2)).toFixed(4), after: +med(cpuTiny.after.slice(2)).toFixed(4) },
     timing: { before: +med(b).toFixed(3), after: +med(a).toFixed(3), ratio: +med(ratios).toFixed(3), ratioP10: +[...ratios].sort((x, y) => x - y)[Math.floor(ratios.length * 0.1)].toFixed(3), ratioP90: +[...ratios].sort((x, y) => x - y)[Math.floor(ratios.length * 0.9)].toFixed(3) },
     glError: gl.getError(),
     shots: { today: image(A), before: image(P0), after: image(P1), diff: image(vsBefore.diff) },

@@ -90,12 +90,17 @@ const UNITS = 16;
  * @template T
  * @param {WebGL2RenderingContext} gl
  * @param {() => T} fn
+ * @param {number} [unitsUsed] Texture units `fn` binds, from 0 (default all 16); the active unit
+ *   is kept too, since making a texture binds it there.
  * @returns {T}
  */
-export function preserving(gl, fn) {
+export function preserving(gl, fn, unitsUsed = UNITS) {
   const active = gl.getParameter(gl.ACTIVE_TEXTURE);
+  const list = [...Array(Math.min(unitsUsed, UNITS)).keys()];
+  if (!list.includes(active - gl.TEXTURE0)) list.push(active - gl.TEXTURE0);
+  /** @type {[WebGLTexture | null, WebGLTexture | null, WebGLSampler | null][]} */
   const units = [];
-  for (let u = 0; u < UNITS; u++) {
+  for (const u of list) {
     gl.activeTexture(gl.TEXTURE0 + u);
     units.push([
       gl.getParameter(gl.TEXTURE_BINDING_2D),
@@ -122,7 +127,6 @@ export function preserving(gl, fn) {
     align: gl.getParameter(gl.UNPACK_ALIGNMENT),
     flip: gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL),
     premul: gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL),
-    tex2d: gl.getParameter(gl.TEXTURE_BINDING_2D),
   };
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
@@ -148,12 +152,12 @@ export function preserving(gl, fn) {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, saved.align);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, saved.flip);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, saved.premul);
-    for (let u = 0; u < UNITS; u++) {
+    list.forEach((u, k) => {
       gl.activeTexture(gl.TEXTURE0 + u);
-      gl.bindTexture(gl.TEXTURE_2D, units[u][0]);
-      gl.bindTexture(gl.TEXTURE_3D, units[u][1]);
-      gl.bindSampler(u, units[u][2]);
-    }
+      gl.bindTexture(gl.TEXTURE_2D, units[k][0]);
+      gl.bindTexture(gl.TEXTURE_3D, units[k][1]);
+      gl.bindSampler(u, units[k][2]);
+    });
     gl.activeTexture(active);
   }
 }

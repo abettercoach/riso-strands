@@ -25,7 +25,7 @@ if (opt.base) {
     execFileSync("tar", ["-x", "--strip-components=2", "-C", dir], { input: tar });
   }
 }
-const q = new URLSearchParams({ rec: `/${path.relative(root, path.resolve(rec))}`, frame: opt.frame ?? "-1", runs: opt.runs ?? "8", iterations: opt.iterations ?? "40", batch: opt.batch ?? "30", still: opt.still ?? "0", base, swap: opt.swap ?? "0", app: app ? "/app/" : "" });
+const q = new URLSearchParams({ rec: `/${path.relative(root, path.resolve(rec))}`, frame: opt.frame ?? "-1", runs: opt.runs ?? "8", iterations: opt.iterations ?? "40", batch: opt.batch ?? "30", still: opt.still ?? "0", base, swap: opt.swap ?? "0", unpin: opt.unpin ?? "0", app: app ? "/app/" : "" });
 
 if (opt.serve) {
   // For a phone on the same network: print the page's address and keep serving.

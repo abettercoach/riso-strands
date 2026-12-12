@@ -63,8 +63,50 @@ export function createEngine(gl) {
     return p;
   };
   const ubo = gl.createBuffer();
-  /** @type {Map<string, string>} */
-  const fragments = new Map();
+  /**
+   * What a shader configuration needs, made once: the print's source, its bakes' sources and
+   * layout. Keyed by the configuration; the last configuration seen is checked first.
+   * @typedef {{fragment: string, sources: string[], still: import("./shader.js").StillField[],
+   *   groups: import("./shader.js").StillField[][], bakeKey: string,
+   *   layout: ReturnType<typeof plateLayout>, bound: boolean, units?: number}} Prepared
+   */
+  /** @type {Map<string, Prepared>} */
+  const preparedCache = new Map();
+  /** @type {{config: object | null, prep: Prepared | null}} */
+  const lastPrepared = { config: null, prep: null };
+  /** Texture units a program's samplers take (the print binds them from unit 0). */
+  function samplers(/** @type {WebGLProgram} */ program) {
+    let n = 0;
+    const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+    for (let k = 0; k < count; k++) {
+      const u = gl.getActiveUniform(program, k);
+      if (u && (u.type === gl.SAMPLER_2D || u.type === gl.SAMPLER_3D)) n += u.size;
+    }
+    return n;
+  }
+  /** @param {import("./shader.js").ShaderConfig} config */
+  function prepared(config) {
+    if (config === lastPrepared.config && lastPrepared.prep) return lastPrepared.prep;
+    const key = JSON.stringify(config);
+    let prep = preparedCache.get(key);
+    if (!prep) {
+      const sources = bakeFragments(config);
+      const still = stillFields(config);
+      prep = {
+        fragment: printFragment(config),
+        sources,
+        still,
+        groups: stillGroups(config),
+        bakeKey: JSON.stringify([sources, still]),
+        layout: plateLayout(config),
+        bound: false,
+      };
+      preparedCache.set(key, prep);
+    }
+    lastPrepared.config = config;
+    lastPrepared.prep = prep;
+    return prep;
+  }
   /** @type {Record<string, WebGLTexture>} */
   const tex = {};
   /**
@@ -148,12 +190,10 @@ export function createEngine(gl) {
     /** @type {any} */ state,
     /** @type {number[]} */ size,
   ) {
-    const sources = bakeFragments(config);
-    const still = stillFields(config);
+    const { sources, still, groups, bakeKey: ckey } = prepared(config);
     if (sources.length === 0 && still.length === 0) return null;
     // Still fields are baked from the noise texture: make it before any bake program runs.
     const noiseTex = still.length ? noise() : null;
-    const ckey = JSON.stringify([sources, still]);
     let e = bakeCache.get(ckey);
     if (e) bakeCache.delete(ckey);
     else {
@@ -189,7 +229,7 @@ export function createEngine(gl) {
       /** @type {number} */ w,
       /** @type {number} */ h,
     ) => {
-      for (const [k, group] of stillGroups(config).entries()) {
+      for (const [k, group] of groups.entries()) {
         const t = fit(list, k, w, h);
         const p = prog(stillBakeFragment(group));
         gl.useProgram(p.program);
@@ -297,121 +337,123 @@ export function createEngine(gl) {
     const config = { ...o.config, runs: runs.length };
     const n = config.inks;
     const size = [o.target.width, o.target.height];
-    return preserving(gl, () => {
-      // Where the print sits, per run (screens and registration are the run's; the view is shared).
-      const placed = runs.map((r) => {
-        const st = /** @type {any} */ ({ ...o.state, drums: r.drums.map((d) => ({ ...d })) });
-        place(st, { drums: n, screens: config.screens, pinned: config.pinned }, size);
-        return st;
-      });
-      const st = placed[0];
-      const baked = bake(config, o.state, size);
-      const tb = tables(runs, o.state.yn ?? 1.6);
-
-      // The Runs block: per run, (table index, tint), then per ink five vec4s.
-      const stride = n * RUN_INK_VEC4 + 1;
-      const data = new Float32Array(runs.length * stride * 4);
-      let tableAt = 0;
-      runs.forEach((r, k) => {
-        const base = k * stride * 4;
-        data.set([tableAt, r.tint ?? 1, 0, 0], base);
-        tableAt += 1;
-        placed[k].drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
-          const at = base + (1 + i * RUN_INK_VEC4) * 4;
-          data.set(d.misregister, at);
-          data.set(d.phase, at + 4);
-          data.set(d.phasePin ?? d.phase, at + 8);
-          data.set(
-            [d.cellShown, d.cellPin ?? d.cellShown, d.screenShown, d.screenPin ?? d.screenShown],
-            at + 12,
-          );
-          data.set([Math.cos(d.angle), Math.sin(d.angle), d.visible, d.invert], at + 16);
+    const prep = prepared(config);
+    const p = prog(prep.fragment);
+    prep.units ??= samplers(p.program);
+    return preserving(
+      gl,
+      () => {
+        // Where the print sits, per run (screens and registration are the run's; the view is shared).
+        const placed = runs.map((r) => {
+          const st = /** @type {any} */ ({ ...o.state, drums: r.drums.map((d) => ({ ...d })) });
+          place(st, { drums: n, screens: config.screens, pinned: config.pinned }, size);
+          return st;
         });
-      });
-      gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
-      gl.bufferData(gl.UNIFORM_BUFFER, data, gl.DYNAMIC_DRAW);
+        const st = placed[0];
+        const baked = bake(config, o.state, size);
+        const tb = tables(runs, o.state.yn ?? 1.6);
 
-      const ckey = JSON.stringify(config);
-      let fragment = fragments.get(ckey);
-      if (!fragment) {
-        fragment = printFragment(config);
-        fragments.set(ckey, fragment);
-      }
-      const p = prog(fragment);
-      // Make every texture first: making one runs its own program.
-      const fixed = {
-        uNoise: p.loc("uNoise") !== null ? noise() : null,
-        uBlue: p.loc("uBlue") !== null ? blue() : null,
-        uLut: p.loc("uLut") !== null ? lut() : null,
-        uBayer: p.loc("uBayer") !== null ? bayer() : null,
-      };
-      gl.useProgram(p.program);
-      const block = gl.getUniformBlockIndex(p.program, "Runs");
-      gl.uniformBlockBinding(p.program, block, 0);
-      gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
+        // The Runs block: per run, (table index, tint), then per ink five vec4s.
+        const stride = n * RUN_INK_VEC4 + 1;
+        const data = new Float32Array(runs.length * stride * 4);
+        let tableAt = 0;
+        runs.forEach((r, k) => {
+          const base = k * stride * 4;
+          data.set([tableAt, r.tint ?? 1, 0, 0], base);
+          tableAt += 1;
+          placed[k].drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
+            const at = base + (1 + i * RUN_INK_VEC4) * 4;
+            data.set(d.misregister, at);
+            data.set(d.phase, at + 4);
+            data.set(d.phasePin ?? d.phase, at + 8);
+            data.set(
+              [d.cellShown, d.cellPin ?? d.cellShown, d.screenShown, d.screenPin ?? d.screenShown],
+              at + 12,
+            );
+            data.set([Math.cos(d.angle), Math.sin(d.angle), d.visible, d.invert], at + 16);
+          });
+        });
+        gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
+        gl.bufferData(gl.UNIFORM_BUFFER, data, gl.DYNAMIC_DRAW);
 
-      const anchor = (/** @type {string} */ name, /** @type {any} */ a) => {
-        const u = (/** @type {string} */ f) => p.loc(`${name}.${f}`);
-        gl.uniform2fv(u("sheetQ"), a.sheetQ);
-        gl.uniform2fv(u("sheetH"), a.sheetH);
-        gl.uniform1f(u("zoom"), a.zoom);
-        gl.uniform1f(u("tu"), a.tu);
-        gl.uniform4fv(u("grain"), a.grain);
-        for (const e of [
-          "edges",
-          "tooth",
-          "paperTexture",
-          "pinholes",
-          "streaks",
-          "drift",
-          "mottle",
-          "wobble",
-        ])
-          gl.uniform1f(u(`fx${e[0].toUpperCase()}${e.slice(1)}`), a.fx[e] ?? 0);
-        for (const f of ["streaks", "drift", "mottle", "wobble", "edges", "reach"]) {
-          const key = `o${f[0].toUpperCase()}${f.slice(1)}`;
-          for (let i = 0; i < n; i++) gl.uniform2fv(u(`${key}[${i}]`), a[f][i]);
+        // Make every texture first: making one runs its own program.
+        const fixed = {
+          uNoise: p.loc("uNoise") !== null ? noise() : null,
+          uBlue: p.loc("uBlue") !== null ? blue() : null,
+          uLut: p.loc("uLut") !== null ? lut() : null,
+          uBayer: p.loc("uBayer") !== null ? bayer() : null,
+        };
+        gl.useProgram(p.program);
+        if (!prep.bound) {
+          gl.uniformBlockBinding(p.program, gl.getUniformBlockIndex(p.program, "Runs"), 0);
+          prep.bound = true;
         }
-        gl.uniform4fv(u("oSheet"), a.sheet);
-        gl.uniform2fv(u("oSheetPh"), a.sheetPh);
-        gl.uniform4fv(u("pinAt"), a.pins);
-      };
-      anchor("uS", st.at);
-      if (config.pinned) anchor("uP", st.atPin);
-      gl.uniform2f(p.loc("uSize"), size[0], size[1]);
-      gl.uniform1f(p.loc("uFlipY"), (o.target.flipY ?? o.target.fb === null) ? 1 : 0);
-      gl.uniform1f(p.loc("uSpread"), o.state.spread ?? 0.05);
-      gl.uniform1f(p.loc("uYN"), o.state.yn ?? 1.6);
-      gl.uniform1f(p.loc("uTableDepth"), tb.depth);
-      const pins = o.state.pins ?? { base: 0, pull: 0, move: 0 };
-      gl.uniform3f(p.loc("uPins"), pins.base, pins.pull, pins.move);
+        gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
 
-      let unit = 0;
-      const bind = (/** @type {string} */ name, /** @type {WebGLTexture | null} */ t, three = false) => {
-        const l = p.loc(name);
-        if (l === null) return;
-        gl.activeTexture(gl.TEXTURE0 + unit);
-        gl.bindTexture(three ? gl.TEXTURE_3D : gl.TEXTURE_2D, t);
-        gl.bindSampler(unit, null);
-        gl.uniform1i(l, unit++);
-      };
-      bind("uTable", tb.texture, true);
-      const layout = plateLayout(config);
-      for (let k = 0; k < layout.plates; k++) bind(`uPlate${k}`, o.plates[k]);
-      if (fixed.uNoise) bind("uNoise", fixed.uNoise);
-      if (baked) {
-        for (const [k, t] of baked.entry.targets.entries()) bind(`uBake${k}`, t.tex);
-        for (const [k, t] of baked.entry.still.entries()) bind(`uStill${k}`, t.tex);
-        for (const [k, t] of baked.entry.pin.entries()) bind(`uStillPin${k}`, t.tex);
-        gl.uniform3fv(p.loc("uBakeXf"), baked.xf);
-        gl.uniform2fv(p.loc("uBakeSize"), baked.size);
-      }
-      if (fixed.uBlue) bind("uBlue", fixed.uBlue);
-      if (fixed.uLut) bind("uLut", fixed.uLut);
-      if (fixed.uBayer) bind("uBayer", fixed.uBayer);
-      gl.useProgram(p.program);
-      pass(o.target.fb, size[0], size[1]);
-    });
+        const anchor = (/** @type {string} */ name, /** @type {any} */ a) => {
+          const u = (/** @type {string} */ f) => p.loc(`${name}.${f}`);
+          gl.uniform2fv(u("sheetQ"), a.sheetQ);
+          gl.uniform2fv(u("sheetH"), a.sheetH);
+          gl.uniform1f(u("zoom"), a.zoom);
+          gl.uniform1f(u("tu"), a.tu);
+          gl.uniform4fv(u("grain"), a.grain);
+          for (const e of [
+            "edges",
+            "tooth",
+            "paperTexture",
+            "pinholes",
+            "streaks",
+            "drift",
+            "mottle",
+            "wobble",
+          ])
+            gl.uniform1f(u(`fx${e[0].toUpperCase()}${e.slice(1)}`), a.fx[e] ?? 0);
+          for (const f of ["streaks", "drift", "mottle", "wobble", "edges", "reach"]) {
+            const key = `o${f[0].toUpperCase()}${f.slice(1)}`;
+            for (let i = 0; i < n; i++) gl.uniform2fv(u(`${key}[${i}]`), a[f][i]);
+          }
+          gl.uniform4fv(u("oSheet"), a.sheet);
+          gl.uniform2fv(u("oSheetPh"), a.sheetPh);
+          gl.uniform4fv(u("pinAt"), a.pins);
+        };
+        anchor("uS", st.at);
+        if (config.pinned) anchor("uP", st.atPin);
+        gl.uniform2f(p.loc("uSize"), size[0], size[1]);
+        gl.uniform1f(p.loc("uFlipY"), (o.target.flipY ?? o.target.fb === null) ? 1 : 0);
+        gl.uniform1f(p.loc("uSpread"), o.state.spread ?? 0.05);
+        gl.uniform1f(p.loc("uYN"), o.state.yn ?? 1.6);
+        gl.uniform1f(p.loc("uTableDepth"), tb.depth);
+        const pins = o.state.pins ?? { base: 0, pull: 0, move: 0 };
+        gl.uniform3f(p.loc("uPins"), pins.base, pins.pull, pins.move);
+
+        let unit = 0;
+        const bind = (/** @type {string} */ name, /** @type {WebGLTexture | null} */ t, three = false) => {
+          const l = p.loc(name);
+          if (l === null) return;
+          gl.activeTexture(gl.TEXTURE0 + unit);
+          gl.bindTexture(three ? gl.TEXTURE_3D : gl.TEXTURE_2D, t);
+          gl.bindSampler(unit, null);
+          gl.uniform1i(l, unit++);
+        };
+        bind("uTable", tb.texture, true);
+        const layout = prep.layout;
+        for (let k = 0; k < layout.plates; k++) bind(`uPlate${k}`, o.plates[k]);
+        if (fixed.uNoise) bind("uNoise", fixed.uNoise);
+        if (baked) {
+          for (const [k, t] of baked.entry.targets.entries()) bind(`uBake${k}`, t.tex);
+          for (const [k, t] of baked.entry.still.entries()) bind(`uStill${k}`, t.tex);
+          for (const [k, t] of baked.entry.pin.entries()) bind(`uStillPin${k}`, t.tex);
+          gl.uniform3fv(p.loc("uBakeXf"), baked.xf);
+          gl.uniform2fv(p.loc("uBakeSize"), baked.size);
+        }
+        if (fixed.uBlue) bind("uBlue", fixed.uBlue);
+        if (fixed.uLut) bind("uLut", fixed.uLut);
+        if (fixed.uBayer) bind("uBayer", fixed.uBayer);
+        gl.useProgram(p.program);
+        pass(o.target.fb, size[0], size[1]);
+      },
+      prep.units,
+    );
   }
 
   /**
@@ -423,18 +465,32 @@ export function createEngine(gl) {
    * @param {number} height
    */
   function pack(channels, width, height) {
-    return preserving(gl, () => {
-      const plates = [];
-      for (let k = 0; k * 4 < channels.length; k++) {
-        const chans = channels.slice(k * 4, k * 4 + 4);
-        const srcs = [...new Set(chans.flat().map((c) => c.tex))];
-        const expr = (/** @type {{tex: WebGLTexture, comp: string}[] | undefined} */ c) =>
-          c?.length
-            ? c
-                .map((s) => `texelFetch(uSrc${srcs.indexOf(s.tex)}, q, 0).${s.comp}`)
-                .reduce((a, b) => `max(${a}, ${b})`)
-            : "0.0";
-        const frag = `#version 300 es
+    const units = Math.max(
+      ...Array.from(
+        { length: Math.ceil(channels.length / 4) },
+        (_, k) =>
+          new Set(
+            channels
+              .slice(k * 4, k * 4 + 4)
+              .flat()
+              .map((c) => c.tex),
+          ).size,
+      ),
+    );
+    return preserving(
+      gl,
+      () => {
+        const plates = [];
+        for (let k = 0; k * 4 < channels.length; k++) {
+          const chans = channels.slice(k * 4, k * 4 + 4);
+          const srcs = [...new Set(chans.flat().map((c) => c.tex))];
+          const expr = (/** @type {{tex: WebGLTexture, comp: string}[] | undefined} */ c) =>
+            c?.length
+              ? c
+                  .map((s) => `texelFetch(uSrc${srcs.indexOf(s.tex)}, q, 0).${s.comp}`)
+                  .reduce((a, b) => `max(${a}, ${b})`)
+              : "0.0";
+          const frag = `#version 300 es
 precision highp float;
 ${srcs.map((_, j) => `uniform sampler2D uSrc${j};`).join("\n")}
 out vec4 color;
@@ -443,28 +499,30 @@ void main() {
   color = vec4(${[0, 1, 2, 3].map((j) => expr(chans[j])).join(", ")});
 }
 `;
-        const key = `plate${k}`;
-        let t = packed[key];
-        if (!t || t.width !== width || t.height !== height) {
-          if (t) {
-            gl.deleteTexture(t.tex);
-            gl.deleteFramebuffer(t.fb);
+          const key = `plate${k}`;
+          let t = packed[key];
+          if (!t || t.width !== width || t.height !== height) {
+            if (t) {
+              gl.deleteTexture(t.tex);
+              gl.deleteFramebuffer(t.fb);
+            }
+            t = packed[key] = target(gl, width, height);
           }
-          t = packed[key] = target(gl, width, height);
+          const p = prog(frag);
+          gl.useProgram(p.program);
+          srcs.forEach((s, j) => {
+            gl.activeTexture(gl.TEXTURE0 + j);
+            gl.bindTexture(gl.TEXTURE_2D, s);
+            gl.bindSampler(j, null);
+            gl.uniform1i(p.loc(`uSrc${j}`), j);
+          });
+          pass(t.fb, width, height);
+          plates.push(t.tex);
         }
-        const p = prog(frag);
-        gl.useProgram(p.program);
-        srcs.forEach((s, j) => {
-          gl.activeTexture(gl.TEXTURE0 + j);
-          gl.bindTexture(gl.TEXTURE_2D, s);
-          gl.bindSampler(j, null);
-          gl.uniform1i(p.loc(`uSrc${j}`), j);
-        });
-        pass(t.fb, width, height);
-        plates.push(t.tex);
-      }
-      return plates;
-    });
+        return plates;
+      },
+      units,
+    );
   }
   /** @type {Record<string, ReturnType<typeof target>>} */
   const packed = {};
