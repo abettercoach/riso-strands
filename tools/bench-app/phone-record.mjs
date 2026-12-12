@@ -58,6 +58,26 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  // A note from the page (a load's timeline, a frame's parts): saved, and its text printed.
+  if (req.method === "POST" && url === "/__phone-note") {
+    /** @type {Buffer[]} */
+    const parts = [];
+    req.on("data", (d) => parts.push(d));
+    req.on("end", () => {
+      try {
+        const o = JSON.parse(Buffer.concat(parts).toString("utf8"));
+        const name = `${String(o.kind).replace(/[^a-z]/g, "")}-${o.at.replace(/[:.]/g, "-")}`;
+        fs.writeFileSync(path.join(outDir, `${name}.json`), JSON.stringify(o));
+        fs.writeFileSync(path.join(outDir, `${name}.txt`), `${o.text}\n`);
+        console.log(`\n${o.text}\n`);
+        res.end("ok");
+      } catch (e) {
+        console.error(e);
+        res.writeHead(500).end(String(e));
+      }
+    });
+    return;
+  }
   if (req.method === "POST" && url === "/__phone-error") {
     /** @type {Buffer[]} */
     const parts = [];

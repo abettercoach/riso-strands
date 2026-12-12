@@ -262,7 +262,15 @@
     const draw = art.draw.bind(art);
     art.draw = () => {
       const rec = R.rec;
-      if (!rec) return draw();
+      if (!rec) {
+        if (load.done) return draw();
+        const t = now();
+        try {
+          return draw();
+        } finally {
+          loadDraw(art, t);
+        }
+      }
       const f = R.frame;
       const root = { t: 0, kids: 0 };
       if (PROFILE) {
@@ -441,10 +449,55 @@
     }
   };
 
+  // The page's load, logged by itself: every artwork draw from the first until type has been sharp
+  // (nothing still being made, nothing set softer) for a second and a half, then sent. Times are ms
+  // since the page began to load.
+  /** @type {any} */
+  const load = { done: false, script: Math.round(now()), created: 0, sharp: 0, timer: 0, fonts: [], rows: [] };
+  document.fonts?.addEventListener?.("loadingdone", () => load.done || load.fonts.push(Math.round(now())));
+  const loadEnd = () => {
+    if (load.done) return;
+    load.done = true;
+    const art = R.art;
+    const rows = load.rows;
+    const first = rows[0]?.[0] ?? 0;
+    const last = rows[rows.length - 1] ?? [];
+    const js = jsSpeed();
+    const files = performance
+      .getEntriesByType("resource")
+      .filter((e) => /\.(woff2?|ttf|otf)(\?|$)/.test(e.name))
+      .map((e) => [e.name.split("/").pop(), Math.round(e.startTime), Math.round(e.responseEnd)]);
+    const text = [
+      `load ${new Date().toISOString()}  ${location.href}  engine ${riso.VERSION}  JavaScript ${js.loop} ns a step`,
+      `  ms since the page began to load: the engine's script ran ${load.script}, the artwork was made ${load.created}, first draw ${first}, type sharp from ${load.sharp || "never (gave up)"}${load.sharp ? ` (${load.sharp - first} after the first draw)` : ""}`,
+      `  fonts: ${files.length} files, the last arrived at ${Math.max(0, ...files.map((f) => f[2]))}; the page's fonts finished loading at ${load.fonts.join(", ") || "–"}`,
+      `  artwork draws ${rows.length}, of them ${rows.filter((r) => r[2] || r[3]).length} with type still being made or set softer; stamps made on the main thread ${last[7] ?? 0}, off it ${last[8] ?? 0}; ${art?.placed?.length ?? 0} placements, ${last[5] ?? 0} glyphs on screen at the end`,
+    ].join("\n");
+    note({ kind: "load", text, js, ...load, timer: undefined, files, ua: navigator.userAgent, window: [innerWidth, innerHeight], dpr: devicePixelRatio });
+  };
+  const loadDraw = (/** @type {any} */ art, /** @type {number} */ t) => {
+    if (!art.stats?.drawn) return;
+    const ts = art.type?.stats ?? {};
+    const pending = art.stats.pending ? 1 : 0;
+    load.rows.push([Math.round(t), r1(now() - t), pending, ts.softer ?? 0, ts.bars ?? 0, ts.glyphs ?? 0, ts.mtsdf ?? 0, ts.fields?.made ?? 0, ts.fields?.madeOff ?? 0]);
+    clearTimeout(load.timer);
+    if (pending || ts.softer) load.sharp = 0;
+    else load.sharp ||= Math.round(t);
+    if (now() - load.rows[0][0] > 40000) loadEnd();
+    else if (load.sharp) load.timer = setTimeout(loadEnd, 1500);
+  };
+  /** A note for the Mac (saved beside the recordings, its text printed). */
+  const note = (/** @type {any} */ o) =>
+    fetch("/__phone-note", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ at: new Date().toISOString(), href: location.href, ...o }) }).then(
+      (x) => x.ok,
+      () => false,
+    );
+
   const make = riso.artwork;
   riso.artwork = Object.assign((/** @type {any[]} */ ...args) => {
     const art = make(...args);
     R.art = art;
+    load.created ||= Math.round(now());
     try {
       hook(art);
       if (PROFILE) profileAll(art);
@@ -541,6 +594,135 @@
     }
     save(rec);
   };
+  // With ?parts in the address: a second button measures the frame on screen, drawn by the artwork's
+  // own passes whole and with parts left out (type, then everything but the cards' papers, then
+  // everything), and its frame built with and without type. For a build that draws onto plates.
+  const parts = () => {
+    const art = R.art;
+    if (!art?._plates || !art.plates || !art.drawing) throw new Error("this build doesn't draw onto plates");
+    const gl = /** @type {WebGL2RenderingContext} */ (art.p.drawingContext);
+    const ROW = 36;
+    const type = art.type;
+    const emitText = type.emitText;
+    const build = (/** @type {boolean} */ withType) => {
+      type.emitText = withType ? emitText : () => {};
+      try {
+        return art.buildFrame().frame;
+      } finally {
+        type.emitText = emitText;
+      }
+    };
+    const whole = build(true);
+    const count = (/** @type {any} */ f) => f.place.length / 2;
+    if (whole.instances.length !== count(whole) * ROW) throw new Error("the frame's rows aren't the size this page expects");
+    /** A frame with only the instances `keep` says, in order (each draw's range is still one range). */
+    const only = (/** @type {any} */ f, /** @type {(i: number) => boolean} */ keep) => {
+      const n = count(f);
+      const at = new Int32Array(n + 1);
+      for (let i = 0; i < n; i++) at[i + 1] = at[i] + (keep(i) ? 1 : 0);
+      const instances = new Float32Array(at[n] * ROW);
+      const place = new Float32Array(at[n] * 2);
+      for (let i = 0; i < n; i++) {
+        if (at[i + 1] === at[i]) continue;
+        instances.set(f.instances.subarray(i * ROW, (i + 1) * ROW), at[i] * ROW);
+        place.set(f.place.subarray(2 * i, 2 * i + 2), 2 * at[i]);
+      }
+      return {
+        ...f,
+        instances,
+        place,
+        draws: f.draws.map((/** @type {any} */ d) => ({ ...d, start: at[d.start], count: at[d.start + d.count] - at[d.start] })).filter((/** @type {any} */ d) => d.count > 0),
+        papers: f.papers.filter((/** @type {any} */ q) => at[q.instance + 1] > at[q.instance]).map((/** @type {any} */ q) => ({ ...q, instance: at[q.instance] })),
+      };
+    };
+    const paper = new Set(whole.papers.map((/** @type {any} */ q) => q.instance));
+    /** @type {Record<string, any>} */
+    const frames = {
+      whole,
+      "without type": build(false),
+      "papers only": only(whole, (i) => paper.has(i)),
+      "nothing drawn": { ...whole, draws: [], papers: [] },
+    };
+    const names = Object.keys(frames);
+    const spare = art.drawing.plates(art.press.drums.length, art.plates.width, art.plates.height);
+    const targets = [art.plates, spare];
+    const px = new Uint8Array(4);
+    const wait = (/** @type {any} */ t) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    };
+    const BATCH = 10;
+    const ROUNDS = 5;
+    /** @type {Record<string, number[]>} */
+    const gpu = Object.fromEntries(names.map((k) => [k, []]));
+    /** @type {Record<string, number[]>} */
+    const issue = Object.fromEntries(names.map((k) => [k, []]));
+    /** @type {Record<string, number[]>} */
+    const script = { whole: [], "without type": [] };
+    try {
+      for (let round = 0; round < ROUNDS; round++) {
+        for (const k of [...names].sort(() => Math.random() - 0.5)) {
+          for (const t of targets) art.drawing.draw(t, frames[k], { flipY: true });
+          for (const t of targets) wait(t);
+          const t0 = now();
+          for (let b = 0; b < BATCH; b++) art.drawing.draw(targets[b % 2], frames[k], { flipY: true });
+          const t1 = now();
+          wait(targets[(BATCH - 1) % 2]);
+          gpu[k].push((now() - t0) / BATCH);
+          issue[k].push((t1 - t0) / BATCH);
+        }
+        for (const k of Object.keys(script).sort(() => Math.random() - 0.5)) {
+          const t0 = now();
+          for (let b = 0; b < 2 * BATCH; b++) build(k === "whole");
+          script[k].push((now() - t0) / (2 * BATCH));
+        }
+      }
+    } finally {
+      // The plates as the app drew them, and the type's frame as the app left it.
+      art.drawing.draw(art.plates, build(true), { flipY: true });
+      spare.remove();
+    }
+    const med = (/** @type {number[]} */ a) => Math.round([...a].sort((x, y) => x - y)[a.length >> 1] * 100) / 100;
+    const row = (/** @type {Record<string, number[]>} */ o) => Object.keys(o).map((k) => `${k} ${med(o[k]).toFixed(2)}`).join(" · ");
+    const js = jsSpeed();
+    const v = art.press.view;
+    const text = [
+      `parts ${new Date().toISOString()}  ${location.href}  engine ${riso.VERSION}  JavaScript ${js.loop} ns a step`,
+      `  plates ${art.plates.width} × ${art.plates.height}, ${art.press.drums.length} inks; zoom ${r1(v.zoom * 100) / 100}; ${art.placed.length} placements, ${count(whole)} instances (type ${count(whole) - count(frames["without type"])}, papers ${whole.papers.length}), draws ${names.map((k) => `${k} ${frames[k].draws.length}`).join(" · ")}`,
+      `  GPU, ms a frame (issued and waited for; ${BATCH} frames a wait, median of ${ROUNDS}): ${row(gpu)}`,
+      `  of that, issuing the draws (script): ${row(issue)}`,
+      `  building the frame (script), ms: ${row(script)}`,
+    ].join("\n");
+    note({ kind: "parts", text, js, gpu, issue, script, plates: [art.plates.width, art.plates.height, art.press.drums.length], view: { ...v }, placements: art.placed.length, instances: names.map((k) => count(frames[k])), ua: navigator.userAgent });
+    return `GPU ${names.map((k) => med(gpu[k]).toFixed(1)).join(" / ")} · build ${Object.keys(script).map((k) => med(script[k]).toFixed(1)).join(" / ")}`;
+  };
+  if (new URLSearchParams(location.search).has("parts")) {
+    const pb = /** @type {HTMLButtonElement} */ (btn.cloneNode());
+    pb.style.top = "calc(env(safe-area-inset-top, 0px) + 52px)";
+    pb.textContent = "Measure parts";
+    for (const k of ["pointerdown", "pointerup", "touchstart", "touchend", "mousedown", "mouseup"])
+      pb.addEventListener(k, (e) => e.stopPropagation());
+    pb.addEventListener("click", (e) => {
+      e.stopPropagation();
+      pb.textContent = "Measuring…";
+      // Two frames on, so the label shows; then all at once, so the app draws nothing in between.
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          try {
+            pb.textContent = `${slow}${parts()} · again`;
+          } catch (err) {
+            pb.textContent = `Failed: ${/** @type {any} */ (err)?.message ?? err}`;
+            failed("measuring parts", err);
+          }
+        }),
+      );
+    });
+    const addParts = () => (document.body ? document.body.appendChild(pb) : setTimeout(addParts, 100));
+    addParts();
+    R.parts = parts;
+  }
+
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
     if (R.rec) stop();
