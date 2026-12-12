@@ -4,9 +4,9 @@
 // screen → ink-film effects. Then the overprint table mixes the inks' colours (Neugebauer with
 // Demichel weights, Yule–Nielsen), shaded by the paper, encoded to sRGB.
 //
-// The plates are RGBA textures holding channels in this order: one per ink, then (with `cut`) the
-// stencil's cut coverage per ink, then (with `pinned`) the pinned mark, then (with runs) the run's
-// id. Each run has its own inks (a block of the overprint table), screens' ruling and angle, and
+// The plates are RGBA textures holding channels in this order: per ink its coverage, then (with
+// `cut`) the stencil's cut coverage beside it; then (with `pinned`) the pinned mark; then (with runs)
+// the run's id. Each run has its own inks (a block of the overprint table), screens' ruling and angle, and
 // registration, from the Runs uniform block; the run's id is read at each pixel.
 //
 // Coordinates: local device pixels, 0 at the target's top-left. Everything that depends on where
@@ -67,8 +67,15 @@ export function plateLayout({ inks, cut = false, pinned = false, runs = 1 }) {
     const k = n++;
     return { plate: k >> 2, comp: "rgba"[k & 3] };
   };
-  const ink = Array.from({ length: inks }, at);
-  const cuts = cut ? Array.from({ length: inks }, at) : [];
+  // Each ink's cut beside its coverage, so one read fetches both.
+  /** @type {{plate: number, comp: string}[]} */
+  const ink = [];
+  /** @type {{plate: number, comp: string}[]} */
+  const cuts = [];
+  for (let i = 0; i < inks; i++) {
+    ink.push(at());
+    if (cut) cuts.push(at());
+  }
   const pin = pinned ? at() : null;
   const run = runs > 1 ? at() : null;
   return { ink, cuts, pin, run, plates: Math.ceil(n / 4) };
@@ -439,13 +446,15 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt) {
   vec2 uv${i} = (sp${i} + wob${i}) / size;
 `;
   } else s += `  vec2 uv${i} = sp${i} / size;\n`;
-  s += `  float raw${i} = ${tex(`uv${i}`)};
+  s += `  vec4 pl${i} = texture(uPlate${plate.plate}, uv${i});
+  float raw${i} = pl${i}.${plate.comp};
   // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   float v${i} = mix(raw${i}, 1.0 - raw${i}, fl${i}.w) * in${i} * fl${i}.z * runInfo.y;
 `;
   if (cut) {
     const c = layout.cuts[i];
-    s += `  float cutw${i} = texture(uPlate${c.plate}, uv${i}).${c.comp} * in${i};
+    const read = c.plate === plate.plate ? `pl${i}` : `texture(uPlate${c.plate}, uv${i})`;
+    s += `  float cutw${i} = ${read}.${c.comp} * in${i};
   float isCut${i} = step(0.02, cutw${i});
   v${i} = mix(v${i}, clamp(v${i} / max(cutw${i}, 0.02), 0.0, 1.0), isCut${i});
 `;
