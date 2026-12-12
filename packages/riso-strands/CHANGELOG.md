@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0-fresh.2 (2026-12-12), side line (next/fresh): not a beta
+
+- Printed from plates, nothing is baked: the texture fields that don't boil (paper texture, tooth,
+  ragged edges, pinholes) are read from the noise texture on every print, as the ones that boil
+  are, instead of from textures baked around the view and baked again when the view left them or
+  crossed a zoom step (the still-fields ADR, proposed). A field that doesn't boil holds still as
+  before: its place doesn't change from pull to pull.
+  - Measured with this switched on in the passes swapped into 0.2.0-beta.5, in an app on an iPhone
+    15, not yet with this build: zooming went from 28 to 37–39 frames a second, frames over 42 ms
+    while zooming from 22% to under 3%, the slowest print step from 72 to 19 ms.
+  - The fine grain of the ink's texture lands differently pixel by pixel (a baked field is a
+    resampled copy of the live one); the look is the same. On a 400 × 240 test page at 1× with every
+    effect on, 2 to 12% of pixels differ from the baked print by more than 2 levels, up to 3% by
+    more than 16; in an app at 2× (on a Mac) no more pixels differ from the press's own print than
+    with the bake: about 250 of 2.46 million either way.
+  - The press's own print (drums drawn into with p5) bakes as before.
+
 ## 0.3.0-fresh.1 (2026-12-12), side line (next/fresh): not a beta
 
 - Artwork is drawn onto plates, every ink in one pass (drumroll's artwork passes: one plate per

@@ -727,7 +727,9 @@ export class Press {
             inks: this.drums.length,
             screens: this.screens,
             effects,
-            boiling,
+            // Every field is read live, so nothing is baked (the still-fields ADR); a field that
+            // doesn't boil holds still because its place doesn't change from pull to pull.
+            boiling: ["edges", "sheet"],
             pinned: this.pinnedUsed,
             cut: this.cutUsed,
             perInk: true,

@@ -431,3 +431,36 @@ test("the artwork prints straight from its plates; what a sketch draws into a dr
   expect(r.gone).toBe(true);
   expect(r.kept).toBe(255);
 });
+
+test("printed from plates, nothing is baked, and a field that doesn't boil holds still from pull to pull", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(400, 240);
+     const press = riso.createPress(p, { inks: ["black", "blue"], screens: "grain", units: "px" });
+     const art = riso.artwork(press);
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     art.place(doc([
+       { type: "rect", x: 20, y: 20, w: 200, h: 200, inks: { 0: 1 } },
+       { type: "ellipse", x: 120, y: 60, w: 160, h: 150, inks: { 1: 1 } },
+     ]));
+     // Only the streaks boil: the paper's texture, the tooth and the edges hold still.
+     press.boil = { rate: 12, streaks: true, drift: false, pinholes: false, edges: false, tooth: false, paperTexture: false, registration: 0 };
+     const read = () => { p.loadPixels(); return Array.from(p.pixels); };
+     const pull = (t) => { press.time = t; art.draw(); press.print(); return read(); };
+     const a = pull(1), b = pull(1.5), again = pull(1);
+     // Bare paper (right of the artwork) and inked paper (inside the rect), pixels that changed.
+     const changed = (u, v, x0, y0, x1, y1) => { let n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = 4 * (y * 400 + x); if (u[i] !== v[i] || u[i + 1] !== v[i + 1] || u[i + 2] !== v[i + 2]) n++; } return n; };
+     const textured = new Set(); for (let y = 10; y < 230; y++) for (let x = 300; x < 390; x++) { const i = 4 * (y * 400 + x); textured.add(a[i] * 65536 + a[i + 1] * 256 + a[i + 2]); }
+     // The view pans and zooms: still nothing baked.
+     for (const [x, y, zoom] of [[40, 10, 1], [40, 10, 2.5], [0, 0, 0.4]]) { press.view = { x, y, zoom }; art.draw(); press.print(); }
+     return { fromPlates: press.platesCurrent(), bakes: press.engine.stats.bakes, paper: changed(a, b, 300, 10, 390, 230), ink: changed(a, b, 30, 30, 110, 210), same: changed(a, again, 0, 0, 400, 240), paperColours: textured.size };`,
+  );
+  expect(r.fromPlates).toBe(true);
+  expect(r.bakes).toBe(0);
+  expect(r.paperColours).toBeGreaterThan(2); // the paper is textured, not flat
+  expect(r.paper).toBe(0);
+  expect(r.ink).toBeGreaterThan(500); // the streaks moved
+  expect(r.same).toBe(0); // the same pull prints the same
+});
