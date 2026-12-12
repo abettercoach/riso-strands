@@ -31,7 +31,7 @@ const write = (/** @type {string} */ to, /** @type {string} */ text) => {
 // The code: the page, the A/B, drumroll's source, the libraries.
 copy(path.join(root, "tools/print-ab/phone.html"), "index.html");
 copy(path.join(root, "tools/layout-ab/phone.html"), "layout.html");
-for (const f of ["tools/print-ab/ab.js", "tools/layout-ab/ab.js", "tools/bench-app/replay.js", "tools/bench-app/press.json"])
+for (const f of ["tools/print-ab/ab.js", "tools/layout-ab/ab.js", "tools/bench-app/replay.js", "tools/bench-app/js-speed.js", "tools/bench-app/press.json"])
   copy(path.join(root, f));
 // The scene builder the artwork A/B reuses, and what it imports.
 for (const f of ["render.js", "pack.js", "scene.js", "shader.js", "coverage.js", "schema.js"])

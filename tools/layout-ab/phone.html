@@ -37,6 +37,9 @@ canvas{position:fixed;left:0;top:0;opacity:0;pointer-events:none}
 <script type="module">
 {
   const $ = (id) => document.getElementById(id);
+  const { jsSpeed, warning } = await import("./tools/bench-app/js-speed.js");
+  const js = jsSpeed();
+  $("status").textContent = warning(js);
   let result = null;
   $("run").addEventListener("click", async () => {
     $("run").disabled = true;
@@ -52,7 +55,7 @@ canvas{position:fixed;left:0;top:0;opacity:0;pointer-events:none}
         density,
         say: (s) => { $("status").textContent = s; },
       });
-      result = { dpr: devicePixelRatio, density, ...r };
+      result = { js, dpr: devicePixelRatio, density, ...r };
       for (const x of result.results) delete x.probe;
       const ms = (v) => `${v.median.toFixed(1)} ms`;
       $("times").innerHTML = r.results.map((x, i) =>
@@ -60,7 +63,7 @@ canvas{position:fixed;left:0;top:0;opacity:0;pointer-events:none}
       const worst = Math.max(...r.results.map((x) => x.print.over2));
       $("facts").textContent = `${r.size[0]} × ${r.size[1]} device pixels. Printed pixels more than 2 levels apart from today's, worst frame: ${worst}.`;
       $("out").style.display = "block";
-      $("status").textContent = "Done. Copy the results and paste them into the chat. To run again, reload the page.";
+      $("status").textContent = warning(js) || "Done. Copy the results and paste them into the chat. To run again, reload the page.";
     } catch (e) {
       result = { error: String(e && e.stack || e), ua: navigator.userAgent };
       $("status").textContent = `Failed: ${e && e.message || e}. Copy the results to send the error.`;

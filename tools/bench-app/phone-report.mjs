@@ -44,7 +44,8 @@ export function report(rec) {
   out.push(`${rec.at}  ${rec.seconds} s  ${rec.href}`);
   out.push(`  ${rec.ua}`);
   out.push(`  window ${rec.window.join(" × ")} at ${rec.dpr}×, canvas ${rec.canvas?.slice(2).join(" × ")} px, engine ${rec.engine}, quality ${rec.display?.quality}, ${rec.inks} inks, GPU "${rec.gpu}"`);
-  if (rec.js) out.push(`JavaScript speed: ${rec.js.loop} ns a step in a number loop, ${rec.js.objects} over small objects (a Mac in Chromium: about 0.5 and 1.4; without the fast compiler: about 28 and 17)`);
+  if (rec.js?.loop > 15) out.push("NOT VALID: JavaScript ran without the fast compiler (iOS 27 does this on plain http pages). Script times, frame rates and anything waiting on script are not the app's; only the GPU waits can be read, as a lower bound.");
+  if (rec.js) out.push(`JavaScript speed: ${rec.js.loop} ns a step in a number loop, ${rec.js.objects} over small objects (the fast compiler on: about 0.5 to 1.5 and 1.5 to 6; off: 25 or more and 17 or more)`);
   const c = rec.syncCheck?.draws;
   if (c) {
     // The least of each case's repeats: other load only ever adds.

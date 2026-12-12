@@ -52,6 +52,9 @@ canvas{display:block;max-width:100%;height:auto!important}
 <script type="module">
 {
   const $ = (id) => document.getElementById(id);
+  const { jsSpeed, warning } = await import("./tools/bench-app/js-speed.js");
+  const js = jsSpeed();
+  $("status").textContent = warning(js);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   let result = null;
   $("run").addEventListener("click", async () => {
@@ -72,7 +75,7 @@ canvas{display:block;max-width:100%;height:auto!important}
         say: (s) => { $("status").textContent = s; },
       });
       const { shots, ...rest } = r;
-      result = { quality, dpr: devicePixelRatio, ...rest };
+      result = { js, quality, dpr: devicePixelRatio, ...rest };
       const today = r.timing.today.median;
       $("times").innerHTML = Object.entries(r.timing).map(([k, v]) =>
         `<tr><td>${esc(k)}</td><td class="n">${v.median.toFixed(2)} ms</td><td class="n">${v.p90.toFixed(2)} ms</td><td class="n">${(v.median / today).toFixed(2)}×</td></tr>`).join("");
@@ -83,7 +86,7 @@ canvas{display:block;max-width:100%;height:auto!important}
       const d = r.look["drumroll vs today"];
       $("facts").textContent = `${r.size[0]} × ${r.size[1]} device pixels. Pixels more than 2 levels apart from today's print: ${d.pixelsOver2} of ${d.pixels}.`;
       $("out").style.display = "block";
-      $("status").textContent = "Done. Copy the results and paste them into the chat. To run again, reload the page.";
+      $("status").textContent = warning(js) || "Done. Copy the results and paste them into the chat. To run again, reload the page.";
     } catch (e) {
       result = { error: String(e && e.stack || e), ua: navigator.userAgent };
       $("status").textContent = `Failed: ${e && e.message || e}. Copy the results to send the error.`;

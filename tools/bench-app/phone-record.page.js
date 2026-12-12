@@ -171,7 +171,7 @@
   };
 
   // How fast plain JavaScript runs here: a number loop and a loop over small objects, ns per step.
-  // (A browser without its fast compiler, as an iPhone in Lockdown Mode, is 10 to 50 times slower.)
+  // (Without the browser's fast compiler it is 10 to 50 times slower: iOS 27 on a plain http page.)
   const jsSpeed = () => {
     const t0 = now();
     let s = 0;
@@ -185,6 +185,16 @@
       }
     return { loop: r1(((t1 - t0) * 1e6) / 2e7), objects: r1(((now() - t1) * 1e6) / 2e6), sum: s % 7 };
   };
+
+  // Said on the button before anyone records: without the fast compiler the timings aren't the app's.
+  let slow = "";
+  {
+    const t = now();
+    let s = 0;
+    for (let i = 0; i < 2e6; i++) s += i % 7;
+    if ((now() - t) * 1e6 > 15 * 2e6 && s) slow = "⚠ Slow JavaScript: timings not valid · ";
+    if (slow) say(`${slow}● Record`);
+  }
 
   // With ?profile in the address: every method of p5's classes, the engine's objects and the two
   // canvas contexts is counted and timed during the artwork draw (its own time, without the methods
@@ -419,7 +429,7 @@
       .then((x) => (x.ok ? x.text() : Promise.reject(new Error(`${x.status}`))))
       .then((name) => {
         R.saved = null;
-        say(`Saved ${name} · Record again`);
+        say(`${slow}Saved ${name} · Record again`);
       })
       .catch((e) => {
         R.saved = rec;
