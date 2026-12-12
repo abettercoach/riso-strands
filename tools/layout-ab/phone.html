@@ -61,9 +61,10 @@ canvas{position:fixed;left:0;top:0;opacity:0;pointer-events:none}
       $("times").innerHTML = r.results.map((x, i) =>
         `<tr><td>${i + 1} (${x.instances} shapes)</td><td class="n">${ms(x.timing.today)}</td><td class="n">${ms(x.timing.new)}</td><td class="n">${ms(x.timing["new, CPU build"])}</td><td class="n">${ms(x.timing["new, build and draw"])}</td></tr>`).join("");
       const worst = Math.max(...r.results.map((x) => x.print.over2));
-      $("facts").textContent = `${r.size[0]} × ${r.size[1]} device pixels. Printed pixels more than 2 levels apart from today's, worst frame: ${worst}.`;
+      $("facts").textContent = `${r.size[0]} × ${r.size[1]} device pixels. JavaScript speed ${js.loop} ns a step. Printed pixels more than 2 levels apart from today's, worst frame: ${worst}.`;
       $("out").style.display = "block";
-      $("status").textContent = warning(js) || "Done. Copy the results and paste them into the chat. To run again, reload the page.";
+      const sent = await fetch("/__result", { method: "POST", body: JSON.stringify({ page: "layout", at: new Date().toISOString(), ua: navigator.userAgent, ...result }) }).then((x) => x.ok, () => false);
+      $("status").textContent = warning(js) || (sent ? "Done. The results were sent to the Mac. To run again, reload the page." : "Done. Copy the results and paste them into the chat. To run again, reload the page.");
     } catch (e) {
       result = { error: String(e && e.stack || e), ua: navigator.userAgent };
       $("status").textContent = `Failed: ${e && e.message || e}. Copy the results to send the error.`;

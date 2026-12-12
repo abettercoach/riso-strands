@@ -19,13 +19,33 @@ const TYPES = {
 };
 
 /**
- * @param {{root: string, app?: string, host?: string, port?: number}} o
+ * `results`: a folder where a page's results, sent with POST /__result, are saved (a phone page
+ * over plain http has no clipboard to copy them with).
+ * @param {{root: string, app?: string, host?: string, port?: number, results?: string}} o
  * @returns {Promise<{base: string, close: () => void}>}
  */
-export async function serve({ root, app = "", host = "127.0.0.1", port = 0 }) {
+export async function serve({ root, app = "", host = "127.0.0.1", port = 0, results = "" }) {
   const appRoot = app ? path.resolve(app) : "";
   const server = http.createServer((req, res) => {
     const url = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
+    if (req.method === "POST" && url === "/__result" && results) {
+      /** @type {Buffer[]} */
+      const parts = [];
+      req.on("data", (d) => parts.push(d));
+      req.on("end", () => {
+        const text = Buffer.concat(parts).toString("utf8");
+        let page = "page";
+        try {
+          page = String(JSON.parse(text).page).replace(/[^a-z-]/g, "");
+        } catch {}
+        const file = path.join(results, `ab-${page}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
+        fs.mkdirSync(results, { recursive: true });
+        fs.writeFileSync(file, text);
+        console.log(`RESULT ${file}`);
+        res.end("ok");
+      });
+      return;
+    }
     const [base, rel] = url.startsWith("/app/") && appRoot ? [appRoot, url.slice(5)] : [root, url];
     const file = path.join(base, rel);
     if (!file.startsWith(base)) return res.writeHead(403).end();

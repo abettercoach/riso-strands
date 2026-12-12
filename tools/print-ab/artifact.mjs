@@ -118,7 +118,7 @@ if (opt.serve) {
   const os = await import("node:os");
   const { serve } = await import("../bench-app/serve.mjs");
   const port = Number(opt.port ?? 8077);
-  await serve({ root: out, host: "0.0.0.0", port });
+  await serve({ root: out, host: "0.0.0.0", port, results: path.join(root, ".devdata/phone") });
   const lan = Object.values(os.networkInterfaces()).flat().find((i) => i?.family === "IPv4" && !i.internal)?.address;
   console.log(`on the phone, open http://${lan}:${port}/index.html (print) or /layout.html (artwork passes)`);
 }

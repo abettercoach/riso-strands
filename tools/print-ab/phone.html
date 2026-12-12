@@ -84,9 +84,10 @@ canvas{display:block;max-width:100%;height:auto!important}
       $("split").innerHTML = Object.entries(r.runsSplit ?? {}).map(([k, v]) =>
         `<tr><td>${esc(k)}</td><td class="n">${v.toFixed(2)} ms</td></tr>`).join("");
       const d = r.look["drumroll vs today"];
-      $("facts").textContent = `${r.size[0]} × ${r.size[1]} device pixels. Pixels more than 2 levels apart from today's print: ${d.pixelsOver2} of ${d.pixels}.`;
+      $("facts").textContent = `${r.size[0]} × ${r.size[1]} device pixels. JavaScript speed ${js.loop} ns a step. Pixels more than 2 levels apart from today's print: ${d.pixelsOver2} of ${d.pixels}.`;
       $("out").style.display = "block";
-      $("status").textContent = warning(js) || "Done. Copy the results and paste them into the chat. To run again, reload the page.";
+      const sent = await fetch("/__result", { method: "POST", body: JSON.stringify({ page: "print", at: new Date().toISOString(), ua: navigator.userAgent, ...result }) }).then((x) => x.ok, () => false);
+      $("status").textContent = warning(js) || (sent ? "Done. The results were sent to the Mac. To run again, reload the page." : "Done. Copy the results and paste them into the chat. To run again, reload the page.");
     } catch (e) {
       result = { error: String(e && e.stack || e), ua: navigator.userAgent };
       $("status").textContent = `Failed: ${e && e.message || e}. Copy the results to send the error.`;
