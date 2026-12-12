@@ -112,6 +112,9 @@ export function createDrawing(gl) {
    * @param {number} inks @param {number} width @param {number} height
    */
   function plates(inks, width, height) {
+    const most = gl.getParameter(gl.MAX_DRAW_BUFFERS);
+    if (inks + 1 > most)
+      throw new Error(`drumroll: ${inks} inks need ${inks + 1} draw buffers; this GPU has ${most}`);
     const fb = /** @type {WebGLFramebuffer} */ (gl.createFramebuffer());
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     /** @type {WebGLTexture[]} */

@@ -1,7 +1,9 @@
-// Assembles the print A/B as a static page for a phone (published privately as an artifact):
+// Assembles the phone pages, served from the Mac over Wi-Fi: the print A/B (index.html) and the
+// artwork passes A/B (layout.html).
 //   node tools/print-ab/artifact.mjs --app=<an app's public folder> [--rec=…] [--out=…] [--serve [--port=8077]]
-// The page holds one frame of a recorded session (only the artworks on screen then) and only the
-// open-licence font files that frame names, beside the libraries and drumroll's source.
+// The pages hold frames of a recorded session (only the artworks on screen then) and only the
+// open-licence font files those frames name, beside the libraries, drumroll's source and the
+// artwork package's scene builder.
 import fs from "node:fs";
 import path from "node:path";
 import { framesOf } from "../bench-app/replay.js";
@@ -28,7 +30,12 @@ const write = (/** @type {string} */ to, /** @type {string} */ text) => {
 
 // The code: the page, the A/B, drumroll's source, the libraries.
 copy(path.join(root, "tools/print-ab/phone.html"), "index.html");
-for (const f of ["tools/print-ab/ab.js", "tools/bench-app/replay.js", "tools/bench-app/press.json"]) copy(path.join(root, f));
+copy(path.join(root, "tools/layout-ab/phone.html"), "layout.html");
+for (const f of ["tools/print-ab/ab.js", "tools/layout-ab/ab.js", "tools/bench-app/replay.js", "tools/bench-app/press.json"])
+  copy(path.join(root, f));
+// The scene builder the artwork A/B reuses, and what it imports.
+for (const f of ["render.js", "pack.js", "scene.js", "shader.js", "coverage.js", "schema.js"])
+  copy(path.join(root, "packages/artwork/src", f));
 const walk = (/** @type {string} */ dir) => {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
@@ -49,6 +56,13 @@ const f = frames[Math.floor(frames.length * 0.6)];
 const artworks = {};
 for (const [id] of f.scene) artworks[id] = rec.artworks[id];
 write("rec.json", JSON.stringify({ window: rec.window, dpr: rec.dpr, artworks, draws: [{ t: f.t, scene: f.scene, view: f.view }] }));
+// The artwork A/B's frames: the four the Mac runs use (20%, 40%, 60%, 80% of the way through).
+const picked = [0.2, 0.4, 0.6, 0.8].map((x) => frames[Math.floor(frames.length * x)]);
+for (const g of picked) for (const [id] of g.scene) artworks[id] = rec.artworks[id];
+write(
+  "rec-layout.json",
+  JSON.stringify({ window: rec.window, dpr: rec.dpr, artworks, draws: picked.map((g) => ({ t: g.t, scene: g.scene, view: g.view })) }),
+);
 
 // The fonts that frame names: the app's open-licence faces (fonts-ofl), Latin files only.
 const named = new Set();
@@ -106,5 +120,5 @@ if (opt.serve) {
   const port = Number(opt.port ?? 8077);
   await serve({ root: out, host: "0.0.0.0", port });
   const lan = Object.values(os.networkInterfaces()).flat().find((i) => i?.family === "IPv4" && !i.internal)?.address;
-  console.log(`on the phone, open http://${lan}:${port}/index.html`);
+  console.log(`on the phone, open http://${lan}:${port}/index.html (print) or /layout.html (artwork passes)`);
 }

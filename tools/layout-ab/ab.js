@@ -28,9 +28,11 @@ const BATCH = 10;
 
 /**
  * @param {{rec: string, frames?: number[], app?: string, iterations?: number, quality?: string,
- *   width?: number, height?: number, say?: (s: string) => void}} o
+ *   density?: number, width?: number, height?: number, say?: (s: string) => void}} o `density`:
+ *   the canvas's pixel density, over the quality preset (a phone drawing a desktop-sized frame at
+ *   its own pixel count).
  */
-export async function ab({ rec: recUrl, frames: picks, app = "", iterations = 12, quality = "", width, height, say = () => {} }) {
+export async function ab({ rec: recUrl, frames: picks, app = "", iterations = 12, quality = "", density, width, height, say = () => {} }) {
   say("loading…");
   await script(new URL("../../packages/artwork/node_modules/p5/lib/p5.min.js", import.meta.url).href);
   await script(new URL("../../packages/riso-strands/dist/riso-strands.js", import.meta.url).href);
@@ -52,7 +54,7 @@ export async function ab({ rec: recUrl, frames: picks, app = "", iterations = 12
       pp.setup = () => {
         const want = { full: devicePixelRatio, normal: 2, fast: 2, fastest: 1 }[cfg.display?.quality ?? "full"] ?? devicePixelRatio;
         pp.createCanvas(W, H, pp.WEBGL);
-        pp.pixelDensity(Math.min(devicePixelRatio, want));
+        pp.pixelDensity(density ?? Math.min(devicePixelRatio, want));
         pp.noLoop();
         p = pp;
         ok(undefined);
