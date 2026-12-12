@@ -160,8 +160,7 @@ export function createDrawing(gl) {
    * Draws a frame's artwork into `target` (from plates()), replacing what it held.
    * @param {ReturnType<typeof plates>} target
    * @param {Frame} f
-   * @param {{flipY?: boolean, switching?: boolean}} [o] `switching`: the way before, the draw
-   *   buffers changed per draw; here only until the phone A/B has compared the two.
+   * @param {{flipY?: boolean}} [o]
    */
   function draw(target, f, o = {}) {
     const n = target.inks;
@@ -241,7 +240,6 @@ export function createDrawing(gl) {
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LESS);
         gl.disable(gl.BLEND);
-        if (o.switching) gl.drawBuffers(all.map((a, j) => (j === n ? a : gl.NONE)));
         gl.colorMask(false, false, true, false);
         const pp = paperProgram(n);
         gl.useProgram(pp.program);
@@ -304,13 +302,9 @@ export function createDrawing(gl) {
           const inks = `${d.inks.join()}|${marks}`;
           if (inks !== inksNow) {
             inksNow = inks;
-            if (o.switching)
-              gl.drawBuffers(all.map((a, j) => (d.inks.includes(j) || (j === n && marks) ? a : gl.NONE)));
-            else {
-              for (let j = 0; j < n; j++) on[j] = +d.inks.includes(j);
-              on[n] = +marks;
-              gl.uniform1fv(sp.loc("uOn[0]"), on);
-            }
+            for (let j = 0; j < n; j++) on[j] = +d.inks.includes(j);
+            on[n] = +marks;
+            gl.uniform1fv(sp.loc("uOn[0]"), on);
           }
           const amounts = d.amounts.join();
           if (amounts !== amountsNow) {
