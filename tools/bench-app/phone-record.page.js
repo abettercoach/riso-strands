@@ -476,6 +476,7 @@
       engine: riso.VERSION,
       passes: /** @type {any} */ (globalThis).__newPasses?.name ?? "",
       skip: /** @type {any} */ (globalThis).__newPasses?.half ? "half" : "",
+      bake: /** @type {any} */ (globalThis).__newPasses?.bake === false ? "off" : "",
       gpu,
       display: { quality: d.quality, ppi: d.ppi, show: d.show, zoomedOut: d.zoomedOut, texture: d.texture },
       inks: art.press.drums?.length,

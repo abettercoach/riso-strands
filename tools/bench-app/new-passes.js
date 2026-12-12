@@ -13,6 +13,9 @@
 // frames with and without each pass, side by side: what a pass costs in place is the difference.
 // The scene is still built and the copy to the canvas still happens; a skipped pass is made up on
 // the next frame, so the picture lags a frame or two and catches up when things stop.
+//
+// With ?bake=off, the print bakes nothing: the fields that don't boil are read from the noise
+// texture on every print, as the ones that boil are, instead of from textures baked around the view.
 
 import { createDrawing, ROW } from "../../packages/drumroll/src/draw/index.js";
 import { createEngine } from "../../packages/drumroll/src/index.js";
@@ -27,6 +30,7 @@ const riso = /** @type {any} */ (globalThis).riso;
 const told = {
   name: "new",
   half: new URLSearchParams(location.search).get("skip") === "half",
+  bake: new URLSearchParams(location.search).get("bake") !== "off",
   artworkDraws: 0,
   prints: 0,
   ran: 0,
@@ -120,8 +124,9 @@ function swap(art) {
       press.lastKey = "";
       return;
     }
+    const config = printConfig(press);
     engine.print({
-      config: printConfig(press),
+      config: told.bake ? config : { ...config, boiling: ["edges", "sheet"] },
       state: press.state,
       runs: [{ drums: press.state.drums, primaries: press.state.P }],
       plates: plates.textures,
