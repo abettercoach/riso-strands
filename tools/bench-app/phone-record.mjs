@@ -61,6 +61,27 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  // The JavaScript speed check: the same page as over https, to compare (speed-check.html).
+  if (req.method === "GET" && url.split("?")[0] === "/__speed") {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+    res.end(fs.readFileSync(new URL("./speed-check.html", import.meta.url)));
+    return;
+  }
+  if (req.method === "POST" && url === "/__phone-speed") {
+    /** @type {Buffer[]} */
+    const parts = [];
+    req.on("data", (d) => parts.push(d));
+    req.on("end", () => {
+      const text = Buffer.concat(parts).toString("utf8");
+      fs.appendFileSync(path.join(outDir, "speed.log"), `${text}\n`);
+      try {
+        const e = JSON.parse(text);
+        console.log(`SPEED ${/iPhone|iPad|Android/.exec(e.ua)?.[0] ?? "desktop"} ${e.href}: number loop ${e.runs.map((/** @type {number} */ v) => v.toFixed(1)).join(", ")} ns a step; objects ${e.objects.toFixed(1)}; secure ${e.secure}; wasm ${e.wasm}`);
+      } catch {}
+      res.end("ok");
+    });
+    return;
+  }
   // Another release's scripts in place of the app's side-release copy.
   const swap = ENGINE && req.method === "GET" && /\/riso-strands-runs\/(riso-strands(-artwork)?\.js)(\?|$)/.exec(url);
   if (swap) {
