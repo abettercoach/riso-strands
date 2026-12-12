@@ -1,6 +1,6 @@
 # ADR-NNNN: The print reads its still fields live: nothing is baked
 
-- **Status:** Proposed, 2026-12-12
+- **Status:** Accepted, 2026-12-12
 - **Deciders:** Owner
 - **Supersedes:** ADR-0003's decision 7 (still fields baked into textures) and its consequence about
   bake time, for drumroll's print. ADR-0005's "an effect that doesn't boil is baked once (cheaper)"
@@ -58,7 +58,6 @@ Today's print (p5.strands) keeps its bake until drumroll's print replaces it.
   (`bakeRegion`, `bakeTransform`, the bake shaders, the still samplers in the print shader).
 - Changing what boils no longer rebuilds anything but the print shader's own variant.
 - Export needs no bake per tile.
-- Not yet checked: the look side by side at each zoom by the owner's eye, the same test with six
-  inks, and a GPU other than Apple's. Each is checked before the bake's code is deleted.
-- `docs/architecture.md` item 4 is rewritten when this is accepted (it says a live field costs
-  about 3× the shader time, which the phone contradicts for drumroll's print).
+- The look was checked by the owner on the iPhone, zooming and panning in an app (0.3.0-fresh.2).
+- Not yet checked: the same test with six inks, and a GPU other than Apple's. Both are checked
+  before the bake's code is deleted; until then the code stays, unused when printing from plates.
