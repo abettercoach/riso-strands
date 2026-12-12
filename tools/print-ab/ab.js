@@ -114,20 +114,37 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
   const B = read();
 
   // How far apart: per pixel, the largest channel difference.
-  let sum = 0;
-  let max = 0;
-  let over2 = 0;
-  let over16 = 0;
-  const diff = new Uint8ClampedArray(size[0] * size[1] * 4);
-  for (let k = 0; k < A.length; k += 4) {
-    const d = Math.max(Math.abs(A[k] - B[k]), Math.abs(A[k + 1] - B[k + 1]), Math.abs(A[k + 2] - B[k + 2]));
-    sum += d;
-    if (d > max) max = d;
-    if (d > 2) over2++;
-    if (d > 16) over16++;
-    diff[k] = diff[k + 1] = diff[k + 2] = 255 - Math.min(255, d * 8);
-    diff[k + 3] = 255;
-  }
+  // The same with the effects' fields baked (the print is still: nothing boils).
+  const stillConfig = { ...config, still: true };
+  const printStill = (/** @type {any} */ target) => engine.print({ config: stillConfig, state: press.state, runs: [runOf()], plates, target });
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  printStill({ fb: null, width: size[0], height: size[1] });
+  const C = read();
+
+  /** How far apart two pictures are: per pixel, the largest channel difference. */
+  const compare = (/** @type {Uint8Array} */ X, /** @type {Uint8Array} */ Y) => {
+    let sum = 0;
+    let max = 0;
+    let over2 = 0;
+    let over16 = 0;
+    const diff = new Uint8ClampedArray(X.length);
+    for (let k = 0; k < X.length; k += 4) {
+      const d = Math.max(Math.abs(X[k] - Y[k]), Math.abs(X[k + 1] - Y[k + 1]), Math.abs(X[k + 2] - Y[k + 2]));
+      sum += d;
+      if (d > max) max = d;
+      if (d > 2) over2++;
+      if (d > 16) over16++;
+      diff[k] = diff[k + 1] = diff[k + 2] = 255 - Math.min(255, d * 8);
+      diff[k + 3] = 255;
+    }
+    const n = X.length / 4;
+    return { look: { meanDiff: +(sum / n).toFixed(4), maxDiff: max, pixelsOver2: over2, pixelsOver16: over16, pixels: n }, diff };
+  };
+  const ab0 = compare(A, B);
+  const diff = ab0.diff;
+  const stillVsLive = compare(B, C);
+  const stillVsToday = compare(A, C);
   const npx = A.length / 4;
   const image = (/** @type {Uint8Array | Uint8ClampedArray} */ px) => {
     const c = document.createElement("canvas");
@@ -140,7 +157,7 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
     ctx.putImageData(img, 0, 0);
     return c.toDataURL("image/png");
   };
-  const look = { meanDiff: +(sum / npx).toFixed(4), maxDiff: max, pixelsOver2: over2, pixelsOver16: over16, pixels: npx };
+  const look = { "drumroll vs today": ab0.look, "baked vs drumroll": stillVsLive.look, "baked vs today": stillVsToday.look };
 
   // Timing, as throughput: with the GPU idle, BATCH prints of one pass back to back, rotating over
   // three targets of its own (a GPU may skip a full, opaque draw the next one covers: Apple's
@@ -170,12 +187,18 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
     for (const f of [press.cache.framebuffer, ...newTargets.map((t) => t.fb), ...oldTargets.map((t) => t.framebuffer)]) wait(f);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   };
+  /** @type {number[]} */
+  const issueOf = [];
+  /** CPU time to issue each batch, per print, in the order timed. */
+  /** @type {number[]} */
+  const issue = [];
   /** @param {(b: number) => WebGLFramebuffer | null} fn Print number b; returns its target. */
   const time = (fn) => {
     drain();
     const t = performance.now();
     let last = null;
     for (let b = 0; b < BATCH; b++) last = fn(b);
+    issue.push((performance.now() - t) / BATCH);
     wait(last);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return (performance.now() - t) / BATCH;
@@ -220,11 +243,14 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
     for (const d of press.drums) d.updateUniforms(press.pxPerUnit(), press.density(), jitter[d.index]);
   };
   /** @type {Record<string, number[]>} */
-  const ms = { today: [], drumroll: [], [`drumroll, ${K} runs`]: [] };
+  const ms = { today: [], drumroll: [], [`drumroll, ${K} runs`]: [], "drumroll, baked effects": [] };
+  // `still=1`: the same pull every round, as a press that doesn't boil (nothing to re-bake).
+  const holdPull = new URLSearchParams(location.search).get("still") === "1";
   for (let k = 0; k < iterations; k++) {
-    pull(k);
-    const order = [0, 1, 2].sort(() => Math.random() - 0.5);
+    pull(holdPull ? 0 : k);
+    const order = [0, 1, 2, 3].sort(() => Math.random() - 0.5);
     for (const which of order) {
+      issueOf.push(which);
       if (which === 0)
         ms.today.push(
           time((b) => {
@@ -238,6 +264,14 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
           time((b) => {
             const t = newTargets[b % 3];
             printNew(t);
+            return t.fb;
+          }),
+        );
+      else if (which === 3)
+        ms["drumroll, baked effects"].push(
+          time((b) => {
+            const t = newTargets[b % 3];
+            printStill(t);
             return t.fb;
           }),
         );
@@ -262,6 +296,7 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
       return [k, { median: +quantile(t, 0.5).toFixed(2), p90: +quantile(t, 0.9).toFixed(2), all: t.map((x) => +x.toFixed(2)) }];
     }),
   );
+  const statsAfterTiming = { ...engine.stats };
   // Where the time goes: the new pass with parts switched off (same plates, same targets).
   const parts = {
     "no effects": { effects: [] },
@@ -273,20 +308,26 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
   const partMs = Object.fromEntries(Object.keys(parts).map((k) => [k, []]));
   partMs.all = [];
   const names = Object.keys(partMs);
-  for (let k = 0; k < Math.max(8, iterations / 3); k++) {
-    pull(k);
+  // Each variant in its own block after a warm-up print (its bakes), twice over in shuffled order.
+  for (let rep = 0; rep < 2; rep++) {
     for (const name of [...names].sort(() => Math.random() - 0.5)) {
-      const c = name === "all" ? config : { ...config, .../** @type {any} */ (parts)[name] };
-      partMs[name].push(
-        time((b) => {
-          const t = newTargets[b % 3];
-          engine.print({ config: c, state: press.state, runs: [runOf()], plates, target: t });
-          return t.fb;
-        }),
-      );
+      const base = holdPull ? stillConfig : config;
+      const c = name === "all" ? base : { ...base, .../** @type {any} */ (parts)[name] };
+      const one = (/** @type {number} */ b) => {
+        const t = newTargets[b % 3];
+        engine.print({ config: c, state: press.state, runs: [runOf()], plates, target: t });
+        return t.fb;
+      };
+      pull(0);
+      one(0);
+      for (let k = 0; k < Math.max(4, iterations / 6); k++) {
+        if (!holdPull) pull(k);
+        partMs[name].push(time(one));
+      }
     }
+    await tick();
   }
-  const breakdown = Object.fromEntries(Object.entries(partMs).map(([k, v]) => [k, +quantile(v.slice(2), 0.5).toFixed(2)]));
+  const breakdown = Object.fromEntries(Object.entries(partMs).map(([k, v]) => [k, +quantile(v, 0.5).toFixed(2)]));
   // A picture of the runs, for the eye.
   printNew({ fb: null, width: size[0], height: size[1] }, runSet, runPlates);
   const runsShot = image(read());
@@ -294,11 +335,13 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
     size,
     glError,
     engineStats: engine.stats,
+    statsAfterTiming,
+    issue: Object.fromEntries(Object.keys(ms).map((k, w) => [k, +quantile(issue.filter((_, j) => issueOf[j] === w).slice(3), 0.5).toFixed(2)])),
     config,
     look,
     timing,
     breakdown,
     ua: navigator.userAgent,
-    shots: { today: image(A), drumroll: image(B), diff: image(diff), runs: runsShot },
+    shots: { today: image(A), drumroll: image(B), baked: image(C), diff: image(diff), "diff-baked": image(stillVsLive.diff), runs: runsShot },
   };
 }

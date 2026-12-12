@@ -12,7 +12,7 @@ const { chromium } = createRequire(path.join(root, "package.json"))("@playwright
 const opt = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^--/, "").split("=")));
 const app = opt.app ?? process.env.RISO_BENCH_APP ?? "";
 const rec = opt.rec ?? ".devdata/captures/rec-2026-12-07T06-02-04-954Z.json";
-const q = new URLSearchParams({ rec: `/${path.relative(root, path.resolve(rec))}`, frame: opt.frame ?? "-1", runs: opt.runs ?? "8", iterations: opt.iterations ?? "40", batch: opt.batch ?? "30", app: app ? "/app/" : "" });
+const q = new URLSearchParams({ rec: `/${path.relative(root, path.resolve(rec))}`, frame: opt.frame ?? "-1", runs: opt.runs ?? "8", iterations: opt.iterations ?? "40", batch: opt.batch ?? "30", still: opt.still ?? "0", app: app ? "/app/" : "" });
 
 if (opt.serve) {
   // For a phone on the same network: print the page's address and keep serving.

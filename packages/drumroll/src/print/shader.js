@@ -41,6 +41,9 @@ export const EFFECTS = /** @type {const} */ ([
  *   anchored to the canvas (ADR-0009).
  * @property {boolean} [cut] The plates carry cut coverage per ink (ADR-0016).
  * @property {number} [runs] Runs the Runs block holds; above 1 the plates carry a run id. Default 1.
+ * @property {boolean} [still] The effects' fields don't move from pull to pull (nothing boils), so
+ *   they're baked with the still fields: the print reads one texture per four fields instead of the
+ *   noise texture per field. Pinned pixels still read the noise texture.
  */
 
 /** vec4s per run per ink in the Runs block: misregister, phase, phase pinned, cells, angle and flags. */
@@ -96,6 +99,96 @@ export function bakedFields({ inks, effects = [], boiling = [] }) {
 }
 
 /**
+ * One noise field of one ink: `noise(k × s + base + add).ch`, s the sheet position in texture units.
+ * @typedef {object} StillField
+ * @property {string} name As the print shader names its value.
+ * @property {number} ink
+ * @property {"wobble" | "streaks" | "drift" | "mottle"} field The pull's field it moves with.
+ * @property {number[]} k Scale.
+ * @property {number[]} add Added after scaling, in noise units.
+ * @property {"r" | "g" | "b"} ch
+ */
+
+/** Per ink, each field's base offset on top of the pull's: [× ink, +x, +y] (place.js anchor()). */
+const FIELD_STEP = { streaks: [13, 0, 0], drift: [5, 0, 0], mottle: [3, 0, 0], wobble: [9, 0, 0] };
+
+/**
+ * The effects' fields that are baked when the print is still, four to a texture (RGBA).
+ * @param {ShaderConfig} config
+ * @returns {StillField[]}
+ */
+export function stillFields({ inks, effects = [], still = false }) {
+  if (!still) return [];
+  const fx = new Set(effects);
+  /** @type {StillField[]} */
+  const out = [];
+  for (let i = 0; i < inks; i++) {
+    if (fx.has("edges")) {
+      out.push({ name: `wx${i}`, ink: i, field: "wobble", k: [0.15, 0.15], add: [0, 0], ch: "g" });
+      out.push({ name: `wy${i}`, ink: i, field: "wobble", k: [0.15, 0.15], add: [17.3, 5.1], ch: "b" });
+    }
+    if (fx.has("streaks"))
+      out.push({ name: `st${i}`, ink: i, field: "streaks", k: [0.04, 0.0015], add: [0, 0], ch: "b" });
+    if (fx.has("drift"))
+      out.push({ name: `dr${i}`, ink: i, field: "drift", k: [0.003, 0.003], add: [0, 0], ch: "g" });
+    if (fx.has("mottle"))
+      out.push({ name: `mo${i}`, ink: i, field: "mottle", k: [0.05, 0.05], add: [0, 0], ch: "r" });
+  }
+  return out;
+}
+
+/**
+ * The still fields in textures: four to a texture, each ink starting a new one, so an ink reads as
+ * few textures as it can.
+ * @param {ShaderConfig} config
+ * @returns {StillField[][]}
+ */
+export function stillGroups(config) {
+  const fields = stillFields(config);
+  /** @type {StillField[][]} */
+  const out = [];
+  for (let i = 0; i < config.inks; i++) {
+    const own = fields.filter((f) => f.ink === i);
+    for (let k = 0; k < own.length; k += 4) out.push(own.slice(k, k + 4));
+  }
+  return out;
+}
+
+/**
+ * The base offset of a still field, in noise units, before the bake's origin: the pull's field
+ * offset plus the ink's step.
+ * @param {StillField} f
+ * @param {Record<string, number[]>} fields The pull's field offsets (state.fields).
+ */
+export function stillFieldBase(f, fields) {
+  const o = fields[f.field] ?? [0, 0];
+  const st = FIELD_STEP[f.field];
+  return [o[0] + st[0] * f.ink + st[1] + f.add[0], o[1] + st[2] + f.add[1]];
+}
+
+/**
+ * The shader that bakes up to four still fields from the noise texture. Per field: uK (scale) and
+ * uO (offset at the bake's first texel, wrapped by the caller); uTuB is texture units in bake texels.
+ * @param {StillField[]} fields Up to four.
+ */
+export function stillBakeFragment(fields) {
+  const ch = fields.map((f, j) => `texture(uNoise, (s * uK[${j}] + uO[${j}]) / ${lit(NOISE_TILE)}).${f.ch}`);
+  while (ch.length < 4) ch.push("0.0");
+  return `#version 300 es
+precision highp float;
+uniform sampler2D uNoise;
+uniform float uTuB;
+uniform vec2 uK[4];
+uniform vec2 uO[4];
+out vec4 color;
+void main() {
+  vec2 s = (floor(gl_FragCoord.xy) + 0.5) / uTuB;
+  color = vec4(${ch.join(", ")});
+}
+`;
+}
+
+/**
  * The bake shaders: one per three fields, one field per colour channel.
  * @param {ShaderConfig} config
  * @returns {string[]}
@@ -147,6 +240,10 @@ export function printFragment(config) {
   const sheet = fx.has("tooth") || fx.has("paperTexture");
   const fields = bakedFields(config);
   const bakes = Math.ceil(fields.length / 3);
+  const groups = stillGroups(config);
+  const stillTex = groups.length;
+  /** Where each still field sits: texture and channel. */
+  const stillAt = new Map(groups.flatMap((g, t) => g.map((f, j) => [f.name, { t, c: "rgba"[j] }])));
   const baked = new Map(fields.map((f, j) => [f.name, `bk${Math.floor(j / 3)}.${"rgb"[j % 3]}`]));
   const boilsSheet = sheet && boiling.includes("sheet");
   const boilsEdges = fx.has("edges") && boiling.includes("edges");
@@ -203,7 +300,9 @@ uniform float uTableDepth;
   for (let k = 0; k < layout.plates; k++) s += `uniform sampler2D uPlate${k};\n`;
   if (live) s += "uniform sampler2D uNoise;\n";
   for (let k = 0; k < bakes; k++) s += `uniform sampler2D uBake${k};\n`;
-  if (bakes > 0) s += "uniform vec3 uBakeXf;\nuniform vec2 uBakeSize;\n";
+  for (let k = 0; k < stillTex; k++) s += `uniform sampler2D uStill${k};\n`;
+  if (pinned) for (let k = 0; k < stillTex; k++) s += `uniform sampler2D uStillPin${k};\n`;
+  if (bakes > 0 || stillTex > 0) s += "uniform vec3 uBakeXf;\nuniform vec2 uBakeSize;\n";
   if (screens.includes("grain")) s += "uniform sampler2D uBlue;\n";
   if (screens.includes("elliptical")) s += "uniform sampler2D uLut;\n";
   if (screens.includes("bayer")) s += "uniform sampler2D uBayer;\n";
@@ -230,7 +329,7 @@ void main() {
     s += `  float fine = ${baked.get("fine")};\n`;
   }
   s += "  float zoom = A(zoom);\n  float tu = A(tu);\n";
-  for (let i = 0; i < n; i++) s += inkSource(i, screens[i], fx, baked, layout, pinned, cut);
+  for (let i = 0; i < n; i++) s += inkSource(i, screens[i], fx, baked, layout, pinned, cut, stillAt);
   s += mixSource(n);
   if (fx.has("paperTexture")) {
     const ph = boilsSheet ? `${nz("pu * 0.05 + A(oSheetPh)", "r")} * 0.4 + fine * 0.6` : baked.get("ph");
@@ -278,8 +377,9 @@ const WOBBLE_AMP = 0.6;
  * @param {ReturnType<typeof plateLayout>} layout
  * @param {boolean} pinned
  * @param {boolean} cut
+ * @param {Map<string, {t: number, c: string}>} stillAt
  */
-function inkSource(i, screen, fx, baked, layout, pinned, cut) {
+function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt) {
   const tu = fx.size > 0 || screen === "grain";
   const solid = fx.has("mottle");
   const P = (/** @type {number} */ k) => `runData[rb + ${1 + i * RUN_INK_VEC4 + k}]`;
@@ -302,9 +402,39 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut) {
   vec2 sp${i} = px + (vec2(mr${i}.x * mq${i}.x - mr${i}.y * mq${i}.y, mr${i}.y * mq${i}.x + mr${i}.x * mq${i}.y) - mr${i}.zw) * zoom;
   float in${i} = step(0.0, sp${i}.x) * step(sp${i}.x, size.x) * step(0.0, sp${i}.y) * step(sp${i}.y, size.y);
 `;
+  // The effects' noise fields: live from the noise texture, or baked when the print is still.
+  /** @type {[string, string, string][]} name, live expression, still name */
+  const live = [];
   if (fx.has("edges")) {
-    s += `  vec2 wq${i} = sp${i} / tu * 0.15 + A(oWobble[${i}]);
-  vec2 wob${i} = vec2(${nz(`wq${i}`, "g")} - 0.5, ${nz(`wq${i} + vec2(17.3, 5.1)`, "b")} - 0.5) * A(fxWobble) * ${lit(WOBBLE_AMP * 2)} * tu;
+    live.push([`wx${i}`, nz(`sp${i} / tu * 0.15 + A(oWobble[${i}])`, "g"), `wx${i}`]);
+    live.push([`wy${i}`, nz(`sp${i} / tu * 0.15 + A(oWobble[${i}]) + vec2(17.3, 5.1)`, "b"), `wy${i}`]);
+  }
+  if (fx.has("streaks"))
+    live.push([`st${i}`, nz(`sp${i} / tu * vec2(0.04, 0.0015) + A(oStreaks[${i}])`, "b"), `st${i}`]);
+  if (fx.has("drift")) live.push([`dr${i}`, nz(`sp${i} / tu * 0.003 + A(oDrift[${i}])`, "g"), `dr${i}`]);
+  if (fx.has("mottle")) live.push([`mo${i}`, nz(`sp${i} / tu * 0.05 + A(oMottle[${i}])`, "r"), `mo${i}`]);
+  if (live.length) {
+    s += `  float ${live.map(([v]) => `${v}`).join(", ")};\n`;
+    const assignLive = live.map(([v, e]) => `${v} = ${e};`).join(" ");
+    if (stillAt.size) {
+      const texs = [...new Set(live.map(([, , n]) => /** @type {{t: number}} */ (stillAt.get(n)).t))];
+      const assignStill = `vec2 fuv = (sp${i} * uBakeXf.x + uBakeXf.yz) / uBakeSize; ${texs
+        .map((t) => `vec4 f${t} = texture(uStill${t}, fuv);`)
+        .join(" ")} ${live
+        .map(([v, , n]) => {
+          const at = /** @type {{t: number, c: string}} */ (stillAt.get(n));
+          return `${v} = f${at.t}.${at.c};`;
+        })
+        .join(" ")}`;
+      // Pinned pixels read the fields baked on the canvas (anchored there, at zoom 1).
+      const assignPin = assignStill
+        .replace(/uStill(\d)/g, "uStillPin$1")
+        .replace(`(sp${i} * uBakeXf.x + uBakeXf.yz) / uBakeSize`, `sp${i} / size`);
+      s += pinned ? `  if (pin > 0.5) { ${assignPin} } else { ${assignStill} }\n` : `  { ${assignStill} }\n`;
+    } else s += `  ${assignLive}\n`;
+  }
+  if (fx.has("edges")) {
+    s += `  vec2 wob${i} = vec2(wx${i} - 0.5, wy${i} - 0.5) * A(fxWobble) * ${lit(WOBBLE_AMP * 2)} * tu;
   vec2 uv${i} = (sp${i} + wob${i}) / size;
 `;
   } else s += `  vec2 uv${i} = sp${i} / size;\n`;
@@ -410,11 +540,11 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut) {
   if (cut) s += `  a${i} = mix(a${i}, a${i} * cutw${i}, isCut${i});\n`;
   // The ink film varies; the stencil doesn't. These multiply the screened coverage.
   if (fx.has("streaks"))
-    s += `  a${i} = a${i} * clamp(1.0 - A(fxStreaks) * max(${nz(`su${i} * vec2(0.04, 0.0015) + A(oStreaks[${i}])`, "b")} - 0.45, 0.0) * 0.9, 0.0, 1.0);\n`;
+    s += `  a${i} = a${i} * clamp(1.0 - A(fxStreaks) * max(st${i} - 0.45, 0.0) * 0.9, 0.0, 1.0);\n`;
   if (fx.has("drift"))
-    s += `  a${i} = a${i} * clamp(1.0 - A(fxDrift) * max(0.55 - ${nz(`su${i} * 0.003 + A(oDrift[${i}])`, "g")}, 0.0) * 0.9, 0.0, 1.0);\n`;
+    s += `  a${i} = a${i} * clamp(1.0 - A(fxDrift) * max(0.55 - dr${i}, 0.0) * 0.9, 0.0, 1.0);\n`;
   if (fx.has("mottle"))
-    s += `  a${i} = a${i} * (1.0 - A(fxMottle) * solid${i} * smoothstep(0.3, 0.8, ${nz(`su${i} * 0.05 + A(oMottle[${i}])`, "r")}) * 0.6);\n`;
+    s += `  a${i} = a${i} * (1.0 - A(fxMottle) * solid${i} * smoothstep(0.3, 0.8, mo${i}) * 0.6);\n`;
   if (fx.has("tooth"))
     s += `  a${i} = a${i} * (1.0 - A(fxTooth) * smoothstep(0.72, 0.95, 1.0 - fine) * 0.85);\n`;
   if (fx.has("pinholes")) {

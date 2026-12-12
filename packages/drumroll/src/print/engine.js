@@ -5,15 +5,27 @@
 import { overprintTable } from "../color/table.js";
 import { BLUE_NOISE } from "./blue-noise.js";
 import { preserving, program, target, texture2D } from "./gl.js";
-import { NOISE_SIZE, TILE_NOISE_FRAGMENT } from "./noise.js";
-import { bakeRegion, bakeTransform, place } from "./place.js";
+import { NOISE_SIZE, NOISE_TILE, TILE_NOISE_FRAGMENT } from "./noise.js";
+import { bakeRegion, bakeTransform, place, wrap } from "./place.js";
 import { bayerMatrix, ellipticalTable, LUT_SIZE } from "./screens.js";
-import { bakeFragments, FULLSCREEN_VERTEX, plateLayout, printFragment, RUN_INK_VEC4 } from "./shader.js";
+import {
+  bakeFragments,
+  FULLSCREEN_VERTEX,
+  plateLayout,
+  printFragment,
+  RUN_INK_VEC4,
+  stillBakeFragment,
+  stillFieldBase,
+  stillFields,
+  stillGroups,
+} from "./shader.js";
 
 /** Most runs one print can hold (the Runs block's size; a phone's uniform blocks hold 16 KB). */
 export const MAX_RUNS = 16;
 /** Overprint tables kept, so switching between a few ink sets doesn't rebuild one. */
 const TABLES_KEPT = 4;
+/** Sets of baked fields kept, one per shader configuration. */
+const BAKES_KEPT = 3;
 
 /**
  * @typedef {object} Run One ink set and its screens and registration (the drumroll ADR).
@@ -55,8 +67,12 @@ export function createEngine(gl) {
   const fragments = new Map();
   /** @type {Record<string, WebGLTexture>} */
   const tex = {};
-  /** @type {{region: import("./place.js").BakeRegion | null, key: string, targets: ReturnType<typeof target>[]}} */
-  const bakes = { region: null, key: "", targets: [] };
+  /**
+   * @typedef {{region: import("./place.js").BakeRegion | null, key: string, targets: ReturnType<typeof target>[],
+   *   still: ReturnType<typeof target>[], pin: ReturnType<typeof target>[], pinKey: string}} BakeSet
+   */
+  /** Baked fields per shader configuration, the most recently used last. @type {Map<string, BakeSet>} */
+  const bakeCache = new Map();
   /** Overprint tables by their ink colours, the most recently used last. */
   /** @type {Map<string, {texture: WebGLTexture, depth: number}>} */
   const tableCache = new Map();
@@ -133,30 +149,98 @@ export function createEngine(gl) {
     /** @type {number[]} */ size,
   ) {
     const sources = bakeFragments(config);
-    if (sources.length === 0) return null;
-    const key = sources.join("");
-    const region = bakeRegion(state, size, key === bakes.key ? bakes.region : null);
-    if (region !== bakes.region || key !== bakes.key) {
-      sources.forEach((src, k) => {
-        let t = bakes.targets[k];
-        if (!t || t.width !== region.w || t.height !== region.h) {
-          if (t) {
-            gl.deleteTexture(t.tex);
-            gl.deleteFramebuffer(t.fb);
-          }
-          t = bakes.targets[k] = target(gl, region.w, region.h);
+    const still = stillFields(config);
+    if (sources.length === 0 && still.length === 0) return null;
+    // Still fields are baked from the noise texture: make it before any bake program runs.
+    const noiseTex = still.length ? noise() : null;
+    const ckey = JSON.stringify([sources, still]);
+    let e = bakeCache.get(ckey);
+    if (e) bakeCache.delete(ckey);
+    else {
+      e = { region: null, key: "", targets: [], still: [], pin: [], pinKey: "" };
+      if (bakeCache.size >= BAKES_KEPT) {
+        const [oldest, old] = /** @type {[string, BakeSet]} */ (bakeCache.entries().next().value);
+        for (const t of [...old.targets, ...old.still, ...old.pin]) {
+          gl.deleteTexture(t.tex);
+          gl.deleteFramebuffer(t.fb);
         }
+        bakeCache.delete(oldest);
+      }
+    }
+    bakeCache.set(ckey, e);
+    const entry = e;
+    /** @param {ReturnType<typeof target>[]} list @param {number} k @param {number} w @param {number} h */
+    const fit = (list, k, w, h) => {
+      let t = list[k];
+      if (!t || t.width !== w || t.height !== h) {
+        if (t) {
+          gl.deleteTexture(t.tex);
+          gl.deleteFramebuffer(t.fb);
+        }
+        t = list[k] = target(gl, w, h);
+      }
+      return t;
+    };
+    /** Bakes the still fields with s = s0 + texel / tuB into `list`. */
+    const bakeStill = (
+      /** @type {ReturnType<typeof target>[]} */ list,
+      /** @type {number[]} */ s0,
+      /** @type {number} */ tuB,
+      /** @type {number} */ w,
+      /** @type {number} */ h,
+    ) => {
+      for (const [k, group] of stillGroups(config).entries()) {
+        const t = fit(list, k, w, h);
+        const p = prog(stillBakeFragment(group));
+        gl.useProgram(p.program);
+        const K = new Float32Array(8);
+        const O = new Float32Array(8);
+        group.forEach((f, j) => {
+          const base = stillFieldBase(f, state.fields ?? {});
+          K.set(f.k, j * 2);
+          O.set(
+            [wrap(f.k[0] * s0[0] + base[0], NOISE_TILE), wrap(f.k[1] * s0[1] + base[1], NOISE_TILE)],
+            j * 2,
+          );
+        });
+        gl.uniform2fv(p.loc("uK[0]"), K);
+        gl.uniform2fv(p.loc("uO[0]"), O);
+        gl.uniform1f(p.loc("uTuB"), tuB);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, noiseTex);
+        gl.bindSampler(0, null);
+        gl.uniform1i(p.loc("uNoise"), 0);
+        pass(t.fb, w, h);
+      }
+    };
+    const tuS = state.tu ?? 1;
+    const fieldsKey = still.length ? JSON.stringify(state.fields) : "";
+    const region = bakeRegion(state, size, fieldsKey === entry.key ? entry.region : null);
+    if (region !== entry.region || fieldsKey !== entry.key) {
+      sources.forEach((src, k) => {
+        const t = fit(entry.targets, k, region.w, region.h);
         const p = prog(src);
         gl.useProgram(p.program);
         gl.uniform1f(p.loc("uTu"), region.tu);
         gl.uniform2f(p.loc("uPu"), region.pu[0], region.pu[1]);
         pass(t.fb, region.w, region.h);
       });
-      bakes.region = region;
+      // From the bake's first texel, in texture units on the sheet.
+      bakeStill(entry.still, [region.from[0] / tuS, region.from[1] / tuS], region.tu, region.w, region.h);
+      entry.region = region;
+      entry.key = fieldsKey;
       stats.bakes++;
-      bakes.key = key;
     }
-    return { region, ...bakeTransform(state, region) };
+    // Pinned pixels: the canvas at zoom 1 from its corner, so a bake the canvas's size.
+    if (config.pinned && still.length) {
+      const pinKey = JSON.stringify([size, tuS, fieldsKey]);
+      if (pinKey !== entry.pinKey) {
+        bakeStill(entry.pin, [0, 0], tuS, size[0], size[1]);
+        entry.pinKey = pinKey;
+        stats.bakes++;
+      }
+    }
+    return { entry, ...bakeTransform(state, region) };
   }
 
   /** The overprint tables of every run, stacked along z: one 3D texture. */
@@ -316,7 +400,9 @@ export function createEngine(gl) {
       for (let k = 0; k < layout.plates; k++) bind(`uPlate${k}`, o.plates[k]);
       if (fixed.uNoise) bind("uNoise", fixed.uNoise);
       if (baked) {
-        for (const [k, t] of bakes.targets.entries()) bind(`uBake${k}`, t.tex);
+        for (const [k, t] of baked.entry.targets.entries()) bind(`uBake${k}`, t.tex);
+        for (const [k, t] of baked.entry.still.entries()) bind(`uStill${k}`, t.tex);
+        for (const [k, t] of baked.entry.pin.entries()) bind(`uStillPin${k}`, t.tex);
         gl.uniform3fv(p.loc("uBakeXf"), baked.xf);
         gl.uniform2fv(p.loc("uBakeSize"), baked.size);
       }
@@ -387,7 +473,10 @@ void main() {
   function remove() {
     for (const p of programs.values()) gl.deleteProgram(p.program);
     for (const t of Object.values(tex)) gl.deleteTexture(t);
-    for (const t of [...bakes.targets, ...Object.values(packed)]) {
+    for (const t of [
+      ...[...bakeCache.values()].flatMap((b) => [...b.targets, ...b.still, ...b.pin]),
+      ...Object.values(packed),
+    ]) {
       gl.deleteTexture(t.tex);
       gl.deleteFramebuffer(t.fb);
     }
