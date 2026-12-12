@@ -33,13 +33,13 @@ layout(location = 10) in vec2 iPlace;
 uniform vec2 uCss;   // the canvas, CSS px
 uniform vec3 uView;  // the press's view: its corner (drawing px) and zoom
 uniform float uFlipY;
-vec4 place(vec2 q) {
+vec4 place(vec2 q, float depth) {
   // Drawing coordinates are centred on the canvas, y down: CSS px when pinned, else under the view.
   vec2 css = q + 0.5 * uCss;
   if (iPlace.y < 0.5) css = (css - uView.xy) * uView.z;
   vec2 ndc = vec2(2.0 * css.x / uCss.x - 1.0, 1.0 - 2.0 * css.y / uCss.y);
   ndc.y *= uFlipY;
-  return vec4(ndc, iPlace.x * 2.0 - 1.0, 1.0);
+  return vec4(ndc, depth * 2.0 - 1.0, 1.0);
 }
 vec2 turn(vec2 w, float ang, vec2 cen) {
   vec2 d0 = w - cen;
@@ -51,18 +51,22 @@ vec2 turn(vec2 w, float ang, vec2 cen) {
 
 /** Pass 1: a card's paper, inset by its corner, into the depth buffer (and its run). */
 export const PAPER_VERTEX = `${HEAD}${VERTEX_COMMON}
+uniform float uDepth;
 void main() {
   vec2 a = i0.yz;
   vec2 b = vec2(i0.w, i1.x);
   float r = min(i1.y, 0.5 * min(b.x, b.y));
   vec2 w = mix(a + r, a + b - r, aCorner + 0.5);
-  gl_Position = place(turn(w, i3.x, i3.yz));
+  gl_Position = place(turn(w, i3.x, i3.yz), uDepth);
 }
 `;
 
-/** Pass 1's fragment shader: the run into the marks plate (after the `inks` ink plates). */
+/**
+ * Pass 1's fragment shader: the run into the marks plate (after the `inks` ink plates), and the
+ * pinned mark of a paper pass 2 doesn't draw again inside its inset.
+ */
 export function paperFragment(/** @type {number} */ inks) {
-  // Every plate is written (the ink plates' blue stays 0): see drawing.js on the draw buffers.
+  // Every plate is written (the ink plates stay 0): see drawing.js on the draw buffers.
   let outs = "";
   let writes = "";
   for (let j = 0; j < inks; j++) {
@@ -71,9 +75,10 @@ export function paperFragment(/** @type {number} */ inks) {
   }
   return `${HEAD}
 uniform float uRun;
+uniform float uPin;
 ${outs}layout(location = ${inks}) out vec4 oMarks;
 void main() {
-${writes}  oMarks = vec4(0.0, 0.0, uRun / 255.0, 0.0);
+${writes}  oMarks = vec4(uPin, uPin, uRun / 255.0, 0.0);
 }
 `;
 }
@@ -125,7 +130,7 @@ void main() {
   c0 = vec4(i6.w, i7.xyz);
   c1 = vec4(i7.w, i8.xyz);
   sm = i8.w;
-  gl_Position = place(q);
+  gl_Position = place(q, iPlace.x);
 }
 `;
 

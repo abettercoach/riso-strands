@@ -19,7 +19,7 @@ export const KIND = { rect: 0, ellipse: 1, segment: 2, triangle: 3, glyph: 4, re
 export const FILL = { solid: 0, linear: 1, radial: 2 };
 
 const D2R = Math.PI / 180;
-const NO_CLIP = 1e9;
+export const NO_CLIP = 1e9;
 
 /** Inches per unit, to convert between the artwork's units and the press's. */
 const INCHES = { px: 1 / 96, mm: 1 / 25.4, in: 1 };

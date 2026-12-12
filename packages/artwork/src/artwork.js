@@ -131,6 +131,8 @@ export class Art {
      * its own buffer, as before. An internal switch, for tests and A/Bs.
      */
     this._plates = gl.getParameter(gl.MAX_DRAW_BUFFERS) > press.drums.length;
+    /** Pass 1 settles the papers it can (frame.js). An internal switch, for tests and A/Bs. */
+    this._settle = true;
     /** @type {ReturnType<typeof createDrawing> | null} */
     this.drawing = null;
     /** @type {ReturnType<ReturnType<typeof createDrawing>["plates"]> | null} */

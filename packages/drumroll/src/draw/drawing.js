@@ -1,6 +1,8 @@
 // The artwork passes (docs/notes/fresh-architecture.md §4): pass 1 draws each card's paper into
 // a depth buffer, nearest card first in depth, so pass 2 skips whatever a later card hides; pass 2
-// draws every shape and glyph, in order, into every ink's plate at once. One plate per ink
+// draws every shape and glyph, in order, into every ink's plate at once. A paper the frame says
+// pass 1 settles (its pinned mark written there, its depth in pass 2 behind its own) isn't shaded
+// again inside its inset. One plate per ink
 // (coverage, cut), then a marks plate (the pinned mark in green, the run in blue): as the
 // print's plateLayout({ perInk: true }) reads them.
 //
@@ -44,8 +46,10 @@ export const MASK_ROW = 15;
  *   it's pinned (else it's under the view).
  * @property {[number, number, number]} view The press's view: its corner in drawing px, its zoom.
  * @property {Draw[]} draws In order.
- * @property {{instance: number, run: number}[]} papers Pass 1: each card's paper (an instance of
- *   `instances`), any order.
+ * @property {{instance: number, run: number, depth?: number, pin?: number}[]} papers Pass 1: each
+ *   card's paper (an instance of `instances`), any order. `depth`: its depth in pass 1, when that
+ *   isn't the instance's. `pin`: the pinned mark pass 1 writes inside its inset (0 or 1), for a
+ *   paper pass 2 doesn't draw there again.
  * @property {Float32Array} masks MASK_ROW floats per mask shape.
  * @property {WebGLTexture | null} atlas
  * @property {number} spread Type's ink spread, drawing px.
@@ -239,22 +243,29 @@ export function createDrawing(gl) {
         gl.bindVertexArray(vao);
         const flip = o.flipY ? -1 : 1;
 
-        // Pass 1: the papers, into depth and the marks plate's run.
+        // Pass 1: the papers, into depth and the marks plate's run; the pinned mark of the papers
+        // it settles (the ink plates, and the mark of the others, get the zeros they hold).
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LESS);
         gl.disable(gl.BLEND);
-        gl.colorMask(false, false, true, false);
+        gl.colorMask(true, true, true, false);
         const pp = paperProgram(n);
         gl.useProgram(pp.program);
         gl.uniform2f(pp.loc("uCss"), f.css[0], f.css[1]);
         gl.uniform1f(pp.loc("uFlipY"), flip);
         gl.uniform3fv(pp.loc("uView"), f.view);
         let run = -1;
+        let pin = -1;
         for (const paper of f.papers) {
           if (paper.run !== run) {
             run = paper.run;
             gl.uniform1f(pp.loc("uRun"), run);
           }
+          if ((paper.pin ?? 0) !== pin) {
+            pin = paper.pin ?? 0;
+            gl.uniform1f(pp.loc("uPin"), pin);
+          }
+          gl.uniform1f(pp.loc("uDepth"), paper.depth ?? f.place[2 * paper.instance]);
           drawRange(paper.instance, 1);
         }
 

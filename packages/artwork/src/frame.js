@@ -2,12 +2,12 @@
 // drawing order, each with its placement's depth, and the draws that put them on the plates.
 
 import { amountFor, batch } from "./render.js";
-import { buildScene, STRIDE } from "./scene.js";
+import { buildScene, NO_CLIP, STRIDE } from "./scene.js";
 
 /**
  * The frame of what an artwork has placed, from its scene.
  * @param {any} art An artwork (riso.artwork(press, …)).
- * @returns {() => {frame: import("drumroll/draw").Frame, batches: number, allPinned: boolean, anyPinned: boolean}}
+ * @returns {() => {frame: import("drumroll/draw").Frame, batches: number, allPinned: boolean, anyPinned: boolean, settled: number}}
  */
 export function frameBuilder(art) {
   const press = art.press;
@@ -45,13 +45,65 @@ export function frameBuilder(art) {
         z[2 * i + 1] = pinned;
       }
     }
+    // A paper for pass 1: one solid rect of some size that clears every drum.
+    const isPaper = (/** @type {import("./scene.js").Item} */ it) => {
+      const o = it.start * STRIDE;
+      return (
+        it.ink.knockout &&
+        !it.ink.amounts.some((/** @type {number} */ a) => a > 0) &&
+        it.count === 1 &&
+        flat[o] === 0 &&
+        flat[o + 3] * flat[o + 4] >= 1600
+      );
+    };
+    // A paper pass 1 settles: whole and plain (full coverage, a solid fill, no clip, no mask, not
+    // marked as cut), the first such on its placement. Inside its inset what's farther is hidden
+    // and what its placement drew before it is cleared by it, so there it only leaves zeros, and
+    // the pinned mark: pass 1 writes that mark, and pass 2 shades neither the paper there again
+    // nor what's under it (a quarter of an app's shaded pixels). A rect's edge is hard, so where
+    // the inset lies a pixel inside the edge (the corner radius, less what an overlap takes off)
+    // the paper covers all of it: asked of a pinned paper, for its mark, and of one with
+    // something under it. The first thing on a placement under the view needs neither.
+    const settles = (/** @type {import("./scene.js").Item} */ it, /** @type {boolean} */ first) => {
+      const o = it.start * STRIDE;
+      if (flat[o + 7] !== 1 || flat[o + 15] !== 0 || flat[o + 34] !== 0 || flat[o + 35] > 0.5) return false;
+      if (flat[o + 29] < NO_CLIP || flat[o + 30] < NO_CLIP) return false;
+      const pinned = art.placed[it.placement].pinned;
+      if (first && !pinned) return true;
+      const r = Math.min(flat[o + 5], 0.5 * Math.min(flat[o + 3], flat[o + 4]));
+      return (r - (it.ink.overlap || 0)) * (pinned ? 1 : v.zoom) * press.drumDensity() >= 1;
+    };
+    // In depth, a step is a quarter of the gap between placements. A settled paper is drawn in
+    // pass 2 a step behind where pass 1 put it, with what its placement drew before it (so they
+    // fail against its inset, and its rim still draws), and the placement's other papers go two
+    // steps behind in pass 1 (so that rim, and what was under, draw over them as they did). The
+    // rest of the placement stays where it was, in front of all of these.
+    const step = art._settle && C < 65536 ? 0.25 / (C + 1) : 0;
+    /** Per placement, the paper pass 1 settles. @type {(import("./scene.js").Item | undefined)[]} */
+    const settled = new Array(C);
+    /** What a placement drew before its settled paper. @type {Set<import("./scene.js").Item>} */
+    const under = new Set();
+    if (step) {
+      const firstAt = new Int32Array(C).fill(-1);
+      const settledAt = new Int32Array(C).fill(-1);
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const pl = it.placement;
+        if (firstAt[pl] < 0) firstAt[pl] = i;
+        if (settledAt[pl] < 0 && isPaper(it) && settles(it, firstAt[pl] === i)) {
+          settledAt[pl] = i;
+          settled[pl] = it;
+          for (let j = firstAt[pl]; j < i; j++) if (items[j].placement === pl) under.add(items[j]);
+        }
+      }
+    }
     // Batches as today's renderer makes them, laid out in order.
     const batches = batch(items, p.width, p.height);
     const instances = new Float32Array(count * STRIDE);
     const depth = new Float32Array(count * 2);
     /** @type {import("drumroll/draw").Draw[]} */
     const draws = [];
-    /** @type {{instance: number, run: number}[]} */
+    /** @type {import("drumroll/draw").Frame["papers"]} */
     const papers = [];
     let w = 0;
     let allPinned = true;
@@ -69,15 +121,14 @@ export function frameBuilder(art) {
         const ink = it.ink;
         if (!ink.pinned) allPinned = false;
         else anyPinned = true;
-        const o = it.start * STRIDE;
-        if (
-          ink.knockout &&
-          !ink.amounts.some((/** @type {number} */ a) => a > 0) &&
-          it.count === 1 &&
-          flat[o] === 0 &&
-          flat[o + 3] * flat[o + 4] >= 1600
-        )
-          papers.push({ instance: w, run: 0 });
+        const first = settled[it.placement];
+        const far = z[2 * it.start];
+        if (first === it || under.has(it)) for (let i = 0; i < it.count; i++) depth[2 * (w + i)] = far + step;
+        if (isPaper(it)) {
+          if (first === it) papers.push({ instance: w, run: 0, depth: far, pin: z[2 * it.start + 1] });
+          else if (first) papers.push({ instance: w, run: 0, depth: far + 2 * step });
+          else papers.push({ instance: w, run: 0 });
+        }
         w += it.count;
       }
       const ink = b.ink;
@@ -134,6 +185,7 @@ export function frameBuilder(art) {
       batches: batches.length,
       allPinned,
       anyPinned,
+      settled: papers.filter((q) => q.pin !== undefined).length,
     };
   };
 }

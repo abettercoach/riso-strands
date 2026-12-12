@@ -464,3 +464,126 @@ test("printed from plates, nothing is baked, and a field that doesn't boil holds
   expect(r.ink).toBeGreaterThan(500); // the streaks moved
   expect(r.same).toBe(0); // the same pull prints the same
 });
+
+test("a paper pass 1 settles isn't drawn again inside its inset, and every plate comes out the same", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(420, 300);
+     const press = riso.createPress(p, { inks: ["black", "blue", "red"], screens: "grain", units: "px" });
+     const art = riso.artwork(press);
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+     const gl = p.drawingContext;
+     const fb = gl.createFramebuffer();
+     const read = () => art.plates.textures.map((t) => {
+       gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+       const px = new Uint8Array(art.plates.width * art.plates.height * 4);
+       gl.readPixels(0, 0, art.plates.width, art.plates.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+       return px;
+     });
+     // The plates with pass 1 settling papers and without: how many bytes differ.
+     const compare = () => {
+       art._settle = true;
+       art.lastKey = "";
+       art.draw();
+       const built = art.buildFrame();
+       const settled = built.settled;
+       // A settled paper's depth in pass 2 is behind where pass 1 put it: it fails inside its inset.
+       const behind = built.frame.papers.filter((q) => q.pin !== undefined && built.frame.place[2 * q.instance] > q.depth).length;
+       const a = read();
+       art._settle = false;
+       art.lastKey = "";
+       art.draw();
+       const b = read();
+       let differ = 0, set = 0, pinned = 0;
+       a.forEach((px, j) => { for (let i = 0; i < px.length; i++) { if (px[i] !== b[j][i]) differ++; if (px[i]) set++; } });
+       const marks = a[a.length - 1];
+       for (let i = 1; i < marks.length; i += 4) if (marks[i] === 255) pinned++;
+       return { settled, behind, differ, set, pinned };
+     };
+     // A card: its paper (knocked out, as pass 1 takes them), shapes, two more papers on it (a
+     // panel to its edges, past the round corners, and one whose overlap holds its edge back, so
+     // pass 1 covers more than it clears: the card's own paper shows there), an overprint, an outline.
+     const card = (corner, more = {}, under = []) => doc([
+       ...under,
+       { type: "rect", x: 0, y: 0, w: 150, h: 120, corner, swatch: "paper", knockout: true, ...more },
+       { type: "ellipse", x: 15, y: 15, w: 120, h: 90, inks: { 1: 1 } },
+       { type: "rect", x: 0, y: 70, w: 150, h: 50, swatch: "paper", knockout: true },
+       { type: "rect", x: 0, y: 14, w: 44, h: 44, swatch: "paper", knockout: true, overlap: 3 },
+       { type: "rect", x: 10, y: 80, w: 60, h: 20, inks: { 2: 1 }, overprint: true },
+       { type: "rect", x: 0, y: 0, w: 150, h: 120, corner, stroke: 3, inks: { 0: 1 } },
+     ]);
+     // The table, under the view, with square corners: settled (it has no pinned mark to write).
+     art.place(doc([
+       { type: "rect", x: -40, y: -40, w: 500, h: 380, swatch: "paper", knockout: true },
+       { type: "rect", x: 20, y: 20, w: 200, h: 120, inks: { 0: 0.7 } },
+       { type: "ellipse", x: 150, y: 90, w: 200, h: 160, inks: { 1: 1, 2: 0.4 } },
+     ]));
+     // Two pinned cards with round corners, one over the other, and one under the view: settled.
+     art.place(card(8), { x: 60, y: 40, rotate: 7, pinned: true });
+     art.place(card(8), { x: 120, y: 90, rotate: -5, pinned: true });
+     art.place(card(8), { x: 230, y: 30, rotate: 12 });
+     // A shadow and a line under the paper: settled, and they aren't drawn under it either.
+     const shadow = [
+       { type: "rect", x: -6, y: -4, w: 164, h: 132, corner: 9, inks: { 0: 1 } },
+       { type: "line", points: [-10, 60, 170, 70], weight: 6, inks: { 2: 1 } },
+     ];
+     art.place(card(6, {}, shadow), { x: 20, y: 170, rotate: -4, pinned: true });
+     // Not settled: pinned with square corners (its inset is its edge); a paper clipped by its
+     // frame; a paper marked as cut.
+     art.place(card(0), { x: 300, y: 190, rotate: 3, pinned: true });
+     art.place(doc([{ type: "frame", x: 0, y: 0, w: 100, h: 80, corner: 10, items: [
+       { type: "rect", x: -20, y: -20, w: 140, h: 120, corner: 10, swatch: "paper", knockout: true },
+       { type: "ellipse", x: 20, y: 10, w: 100, h: 60, inks: { 2: 1 } },
+     ] }]), { x: 150, y: 200, pinned: true });
+     art.place(card(6, { stencil: "cut" }), { x: 330, y: 10, rotate: -9, pinned: true });
+     const fixed = compare();
+     press.view.zoom = 1.3;
+     press.view.x = 11;
+     press.view.y = -7;
+     const zoomed = compare();
+     press.view.zoom = 1;
+     press.view.x = 0;
+     press.view.y = 0;
+     // Random piles: corners from square to round, overlaps that move the paper's edge either
+     // way, with or without a shadow under the paper, pinned or under a random view, stacked at random.
+     let seed = 12345;
+     const rnd = () => {
+       seed = (seed + 0x6d2b79f5) | 0;
+       let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+       t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+     };
+     const pick = (list) => list[Math.floor(rnd() * list.length)];
+     let differ = 0, settled = 0, behind = 0, piles = 0;
+     for (let round = 0; round < 24; round++) {
+       for (const pl of [...art.placed]) pl.remove();
+       for (let i = 0; i < 9; i++)
+         art.place(card(pick([0, 0.4, 0.5, 1, 2, 8, 40]), { overlap: pick([0, 0, 0.75, 2, -2]) }, rnd() < 0.5 ? shadow : []), {
+           x: rnd() * 300, y: rnd() * 200, rotate: (rnd() - 0.5) * 40, scale: 0.6 + rnd() * 0.8, pinned: rnd() < 0.6,
+         });
+       press.view.zoom = pick([1, 0.8, 1.37]);
+       press.view.x = Math.round(rnd() * 20);
+       const c = compare();
+       differ += c.differ;
+       settled += c.settled;
+       behind += c.behind;
+       piles++;
+     }
+     return { fixed, zoomed, random: { differ, settled, behind, piles }, density: press.drumDensity(), error: gl.getError() };`,
+  );
+  expect(r.error).toBe(0);
+  expect(r.fixed.differ).toBe(0);
+  expect(r.zoomed.differ).toBe(0);
+  expect(r.random.differ).toBe(0);
+  expect(r.fixed.pinned).toBeGreaterThan(5000); // pinned marks are on the plate, most from pass 1
+  expect(r.fixed.set).toBeGreaterThan(50000);
+  expect(r.fixed.settled).toBe(5);
+  expect(r.fixed.behind).toBe(5);
+  expect(r.zoomed.settled).toBe(5);
+  expect(r.random.settled).toBeGreaterThan(r.random.piles * 3); // most cards settle; some corners are too square
+  expect(r.random.behind).toBe(r.random.settled);
+});
