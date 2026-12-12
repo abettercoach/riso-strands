@@ -596,7 +596,8 @@
   };
   // With ?parts in the address: a second button measures the frame on screen, drawn by the artwork's
   // own passes whole and with parts left out (type, then everything but the cards' papers, then
-  // everything), and its frame built with and without type. For a build that draws onto plates.
+  // everything), whole onto fewer plates (one ink and the marks) and onto plates with a quarter of
+  // the pixels, and its frame built with and without type. For a build that draws onto plates.
   const parts = () => {
     const art = R.art;
     if (!art?._plates || !art.plates || !art.drawing) throw new Error("this build doesn't draw onto plates");
@@ -643,9 +644,20 @@
       "papers only": only(whole, (i) => paper.has(i)),
       "nothing drawn": { ...whole, draws: [], papers: [] },
     };
+    const inks = art.press.drums.length;
+    const [pw, ph] = [art.plates.width, art.plates.height];
+    const made = [art.drawing.plates(inks, pw, ph)];
+    const full = [art.plates, made[0]];
+    /** @type {Record<string, any[]>} What each is drawn onto (two of each, drawn in turn). */
+    const onto = Object.fromEntries(Object.keys(frames).map((k) => [k, full]));
+    if (inks > 1) {
+      frames["whole, 2 plates"] = whole;
+      onto["whole, 2 plates"] = [art.drawing.plates(1, pw, ph), art.drawing.plates(1, pw, ph)];
+    }
+    frames["whole, ¼ of the pixels"] = whole;
+    onto["whole, ¼ of the pixels"] = [art.drawing.plates(inks, pw >> 1, ph >> 1), art.drawing.plates(inks, pw >> 1, ph >> 1)];
+    for (const k of Object.keys(onto)) if (onto[k] !== full) made.push(...onto[k]);
     const names = Object.keys(frames);
-    const spare = art.drawing.plates(art.press.drums.length, art.plates.width, art.plates.height);
-    const targets = [art.plates, spare];
     const px = new Uint8Array(4);
     const wait = (/** @type {any} */ t) => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
@@ -663,6 +675,7 @@
     try {
       for (let round = 0; round < ROUNDS; round++) {
         for (const k of [...names].sort(() => Math.random() - 0.5)) {
+          const targets = onto[k];
           for (const t of targets) art.drawing.draw(t, frames[k], { flipY: true });
           for (const t of targets) wait(t);
           const t0 = now();
@@ -681,7 +694,7 @@
     } finally {
       // The plates as the app drew them, and the type's frame as the app left it.
       art.drawing.draw(art.plates, build(true), { flipY: true });
-      spare.remove();
+      for (const t of made) t.remove();
     }
     const med = (/** @type {number[]} */ a) => Math.round([...a].sort((x, y) => x - y)[a.length >> 1] * 100) / 100;
     const row = (/** @type {Record<string, number[]>} */ o) => Object.keys(o).map((k) => `${k} ${med(o[k]).toFixed(2)}`).join(" · ");
@@ -689,12 +702,12 @@
     const v = art.press.view;
     const text = [
       `parts ${new Date().toISOString()}  ${location.href}  engine ${riso.VERSION}  JavaScript ${js.loop} ns a step`,
-      `  plates ${art.plates.width} × ${art.plates.height}, ${art.press.drums.length} inks; zoom ${r1(v.zoom * 100) / 100}; ${art.placed.length} placements, ${count(whole)} instances (type ${count(whole) - count(frames["without type"])}, papers ${whole.papers.length}), draws ${names.map((k) => `${k} ${frames[k].draws.length}`).join(" · ")}`,
+      `  plates ${pw} × ${ph}, ${inks} inks; zoom ${r1(v.zoom * 100) / 100}; ${art.placed.length} placements, ${count(whole)} instances (type ${count(whole) - count(frames["without type"])}, papers ${whole.papers.length}), draws ${names.map((k) => `${k} ${frames[k].draws.length}`).join(" · ")}`,
       `  GPU, ms a frame (issued and waited for; ${BATCH} frames a wait, median of ${ROUNDS}): ${row(gpu)}`,
-      `  of that, issuing the draws (script): ${row(issue)}`,
+      `  of that, until the draws were issued (on a phone the calls wait for the GPU, so this isn't script alone): ${row(issue)}`,
       `  building the frame (script), ms: ${row(script)}`,
     ].join("\n");
-    note({ kind: "parts", text, js, gpu, issue, script, plates: [art.plates.width, art.plates.height, art.press.drums.length], view: { ...v }, placements: art.placed.length, instances: names.map((k) => count(frames[k])), ua: navigator.userAgent });
+    note({ kind: "parts", text, js, gpu, issue, script, plates: [pw, ph, inks], view: { ...v }, placements: art.placed.length, instances: names.map((k) => count(frames[k])), ua: navigator.userAgent });
     return `GPU ${names.map((k) => med(gpu[k]).toFixed(1)).join(" / ")} · build ${Object.keys(script).map((k) => med(script[k]).toFixed(1)).join(" / ")}`;
   };
   if (new URLSearchParams(location.search).has("parts")) {
