@@ -20,9 +20,10 @@
     app: q.get("app") ?? "",
     iterations: Number(q.get("iterations") ?? 40),
     runs: Number(q.get("runs") ?? 8),
+    base: q.get("base") ?? "",
     say,
   }).then(
-    (r) => { say(`${r.size.join("×")}\nlook ${JSON.stringify(r.look)}\nms ${JSON.stringify(r.timing, null, 1)}`); return r; },
+    (r) => { say(`${r.size.join("×")}\nlook ${JSON.stringify(r.look)}\nms ${JSON.stringify(r.timing)}`); return r; },
     (e) => { say(`failed: ${e.stack ?? e}`); throw e; },
   );
 </script>

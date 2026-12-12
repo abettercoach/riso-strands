@@ -22,7 +22,7 @@ const quantile = (/** @type {number[]} */ a, /** @type {number} */ p) => [...a].
  * @param {{rec: string, frame?: number, app?: string, iterations?: number, runs?: number,
  *   width?: number, height?: number, say?: (s: string) => void}} o
  */
-export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, runs = 8, width, height, say = () => {} }) {
+export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, runs = 8, width, height, base = "", say = () => {} }) {
   say("loading…");
   await script("/packages/artwork/node_modules/p5/lib/p5.min.js");
   await script("/packages/riso-strands/dist/riso-strands.js");
@@ -114,6 +114,8 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
   const B = read();
 
   // How far apart: per pixel, the largest channel difference.
+  if (base) return compareEngines({ base, gl, p, press, config, size, pw, ph, drumTex, markTex, runOf, A, B, read, image: imageOf(size), iterations, say });
+
   // The same with the effects' fields baked (the print is still: nothing boils).
   const stillConfig = { ...config, still: true };
   const printStill = (/** @type {any} */ target) => engine.print({ config: stillConfig, state: press.state, runs: [runOf()], plates, target });
@@ -343,5 +345,158 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
     breakdown,
     ua: navigator.userAgent,
     shots: { today: image(A), drumroll: image(B), baked: image(C), diff: image(diff), "diff-baked": image(stillVsLive.diff), runs: runsShot },
+  };
+}
+
+/** A canvas-sized picture of read-back pixels (bottom row first), as a PNG data URL. */
+function imageOf(/** @type {number[]} */ size) {
+  return (/** @type {Uint8Array | Uint8ClampedArray} */ px) => {
+    const c = document.createElement("canvas");
+    c.width = size[0];
+    c.height = size[1];
+    const ctx = /** @type {CanvasRenderingContext2D} */ (c.getContext("2d"));
+    const img = ctx.createImageData(size[0], size[1]);
+    for (let y = 0; y < size[1]; y++) img.data.set(px.subarray((size[1] - 1 - y) * size[0] * 4, (size[1] - y) * size[0] * 4), y * size[0] * 4);
+    ctx.putImageData(img, 0, 0);
+    return c.toDataURL("image/png");
+  };
+}
+
+/** How far apart two pictures are: per pixel, the largest channel difference. */
+function compareImages(/** @type {Uint8Array} */ X, /** @type {Uint8Array} */ Y) {
+  let sum = 0;
+  let max = 0;
+  let over2 = 0;
+  let over16 = 0;
+  const diff = new Uint8ClampedArray(X.length);
+  for (let k = 0; k < X.length; k += 4) {
+    const d = Math.max(Math.abs(X[k] - Y[k]), Math.abs(X[k + 1] - Y[k + 1]), Math.abs(X[k + 2] - Y[k + 2]));
+    sum += d;
+    if (d > max) max = d;
+    if (d > 2) over2++;
+    if (d > 16) over16++;
+    diff[k] = diff[k + 1] = diff[k + 2] = 255 - Math.min(255, d * 8);
+    diff[k + 3] = 255;
+  }
+  const n = X.length / 4;
+  return { look: { meanDiff: +(sum / n).toFixed(4), maxDiff: max, pixelsOver2: over2, pixelsOver16: over16 }, diff };
+}
+
+/**
+ * The engine as of a commit (exported to .devdata/engines/drumroll-<base>/) against the working
+ * tree's, on the same drums and state: each gets plates in its own layout; their prints alternate.
+ * @param {any} o
+ */
+async function compareEngines(o) {
+  const { gl, press, config, size, pw, ph, drumTex, markTex, runOf, A, B, read, image, iterations, say } = o;
+  const here = await import("/packages/drumroll/src/index.js");
+  const then = await import(`/.devdata/engines/drumroll-${o.base}/src/index.js`);
+  /** Plates for an engine, in its own layout. */
+  const platesFor = (/** @type {any} */ mod, /** @type {any} */ engine) => {
+    const L = mod.plateLayout(config);
+    /** @type {{tex: WebGLTexture, comp: string}[][]} */
+    const slots = Array.from({ length: L.plates * 4 }, () => []);
+    const at = (/** @type {{plate: number, comp: string}} */ c) => c.plate * 4 + "rgba".indexOf(c.comp);
+    L.ink.forEach((/** @type {any} */ c, /** @type {number} */ i) => slots[at(c)].push({ tex: drumTex[i], comp: "r" }));
+    L.cuts.forEach((/** @type {any} */ c, /** @type {number} */ i) => slots[at(c)].push({ tex: markTex[i], comp: "r" }));
+    if (L.pin) for (const t of markTex) slots[at(L.pin)].push({ tex: t, comp: "g" });
+    return engine.pack(slots, pw, ph);
+  };
+  // `swap=1`: make the working tree's engine and plates first (to check creation order doesn't matter).
+  const swap = new URLSearchParams(location.search).get("swap") === "1";
+  /** @type {Record<string, any>} */
+  const engines = {};
+  /** @type {Record<string, WebGLTexture[]>} */
+  const plates = {};
+  for (const k of swap ? ["after", "before"] : ["before", "after"]) {
+    const mod = k === "before" ? then : here;
+    engines[k] = { engine: mod.createEngine(gl), mod };
+    plates[k] = platesFor(mod, engines[k].engine);
+  }
+  const printWith = (/** @type {"before" | "after"} */ k, /** @type {any} */ target) =>
+    engines[k].engine.print({ config, state: press.state, runs: [runOf()], plates: plates[k], target });
+  const canvas = { fb: null, width: size[0], height: size[1] };
+  const shoot = (/** @type {"before" | "after"} */ k) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.clearColor(1, 0, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    printWith(k, canvas);
+    return read();
+  };
+  const P0 = shoot("before");
+  const P1 = shoot("after");
+  const vsBefore = compareImages(P0, P1);
+  const beforeVsLast = compareImages(B, P0);
+
+  // How much of the frame each ink covers, and how many inks a pixel has.
+  const drum = new Uint8Array(pw * ph * 4);
+  const fb = gl.createFramebuffer();
+  const inkCount = new Uint32Array(pw * ph);
+  /** @type {number[]} */
+  const share = [];
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  for (const t of drumTex) {
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    gl.readPixels(0, 0, pw, ph, gl.RGBA, gl.UNSIGNED_BYTE, drum);
+    let n = 0;
+    for (let k = 0; k < pw * ph; k++)
+      if (drum[k * 4] > 1) {
+        n++;
+        inkCount[k]++;
+      }
+    share.push(+(n / (pw * ph)).toFixed(3));
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.deleteFramebuffer(fb);
+  const inksPerPixel = [0, 0, 0, 0, 0, 0, 0];
+  for (const c of inkCount) inksPerPixel[c]++;
+  const coverage = { share, inksPerPixel: inksPerPixel.slice(0, drumTex.length + 1).map((c) => +(c / (pw * ph)).toFixed(3)) };
+
+  // Timing: alternating, shuffled, as throughput over three targets each.
+  const BATCH = 30;
+  const targets = [0, 1, 2].map(() => {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, size[0], size[1], 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    const f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    return { fb: f, width: size[0], height: size[1], flipY: false };
+  });
+  const px1 = new Uint8Array(4);
+  const wait = (/** @type {WebGLFramebuffer | null} */ f) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1);
+  };
+  const time = (/** @type {"before" | "after"} */ k) => {
+    for (const t of targets) wait(t.fb);
+    const t0 = performance.now();
+    for (let b = 0; b < BATCH; b++) printWith(k, targets[b % 3]);
+    wait(targets[(BATCH - 1) % 3].fb);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return (performance.now() - t0) / BATCH;
+  };
+  /** @type {Record<string, number[]>} */
+  const ms = { before: [], after: [] };
+  for (let k = 0; k < iterations; k++) {
+    for (const w of /** @type {("before" | "after")[]} */ (Math.random() < 0.5 ? ["before", "after"] : ["after", "before"])) ms[w].push(time(w));
+    if (k % 5 === 0) {
+      say(`timing ${k}/${iterations}`);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+  const med = (/** @type {number[]} */ v) => [...v].sort((x, y) => x - y)[Math.floor(v.length / 2)];
+  const b = ms.before.slice(3);
+  const a = ms.after.slice(3);
+  // Paired: each round's after over before, so drift in the machine's speed cancels.
+  const ratios = a.map((x, k) => x / b[k]);
+  return {
+    size,
+    config,
+    coverage,
+    look: { "after vs before": vsBefore.look, "before vs the A/B's own drumroll": beforeVsLast.look },
+    timing: { before: +med(b).toFixed(3), after: +med(a).toFixed(3), ratio: +med(ratios).toFixed(3), ratioP10: +[...ratios].sort((x, y) => x - y)[Math.floor(ratios.length * 0.1)].toFixed(3), ratioP90: +[...ratios].sort((x, y) => x - y)[Math.floor(ratios.length * 0.9)].toFixed(3) },
+    glError: gl.getError(),
+    shots: { today: image(A), before: image(P0), after: image(P1), diff: image(vsBefore.diff) },
   };
 }

@@ -403,36 +403,37 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt) {
   float in${i} = step(0.0, sp${i}.x) * step(sp${i}.x, size.x) * step(0.0, sp${i}.y) * step(sp${i}.y, size.y);
 `;
   // The effects' noise fields: live from the noise texture, or baked when the print is still.
-  /** @type {[string, string, string][]} name, live expression, still name */
-  const live = [];
+  /** @param {[string, string][]} list name, live expression */
+  const fields = (list) => {
+    if (!list.length) return "";
+    let out = `  float ${list.map(([v]) => v).join(", ")};\n`;
+    const assignLive = list.map(([v, e]) => `${v} = ${e};`).join(" ");
+    if (!stillAt.size) return `${out}  ${assignLive}\n`;
+    const at = (/** @type {string} */ v) => /** @type {{t: number, c: string}} */ (stillAt.get(v));
+    const texs = [...new Set(list.map(([v]) => at(v).t))];
+    const assign = (/** @type {string} */ sampler, /** @type {string} */ uv) =>
+      `vec2 fuv = ${uv}; ${texs.map((t) => `vec4 f${t} = texture(${sampler}${t}, fuv);`).join(" ")} ${list
+        .map(([v]) => `${v} = f${at(v).t}.${at(v).c};`)
+        .join(" ")}`;
+    const assignStill = assign("uStill", `(sp${i} * uBakeXf.x + uBakeXf.yz) / uBakeSize`);
+    // Pinned pixels read the fields baked on the canvas (anchored there, at zoom 1).
+    const assignPin = assign("uStillPin", `sp${i} / size`);
+    out += pinned ? `  if (pin > 0.5) { ${assignPin} } else { ${assignStill} }\n` : `  { ${assignStill} }\n`;
+    return out;
+  };
+  /** @type {[string, string][]} Read before the plate: the wobble moves where it's read. */
+  const before = [];
+  /** @type {[string, string][]} Read only where the ink is. */
+  const after = [];
   if (fx.has("edges")) {
-    live.push([`wx${i}`, nz(`sp${i} / tu * 0.15 + A(oWobble[${i}])`, "g"), `wx${i}`]);
-    live.push([`wy${i}`, nz(`sp${i} / tu * 0.15 + A(oWobble[${i}]) + vec2(17.3, 5.1)`, "b"), `wy${i}`]);
+    before.push([`wx${i}`, nz(`sp${i} / tu * 0.15 + A(oWobble[${i}])`, "g")]);
+    before.push([`wy${i}`, nz(`sp${i} / tu * 0.15 + A(oWobble[${i}]) + vec2(17.3, 5.1)`, "b")]);
   }
   if (fx.has("streaks"))
-    live.push([`st${i}`, nz(`sp${i} / tu * vec2(0.04, 0.0015) + A(oStreaks[${i}])`, "b"), `st${i}`]);
-  if (fx.has("drift")) live.push([`dr${i}`, nz(`sp${i} / tu * 0.003 + A(oDrift[${i}])`, "g"), `dr${i}`]);
-  if (fx.has("mottle")) live.push([`mo${i}`, nz(`sp${i} / tu * 0.05 + A(oMottle[${i}])`, "r"), `mo${i}`]);
-  if (live.length) {
-    s += `  float ${live.map(([v]) => `${v}`).join(", ")};\n`;
-    const assignLive = live.map(([v, e]) => `${v} = ${e};`).join(" ");
-    if (stillAt.size) {
-      const texs = [...new Set(live.map(([, , n]) => /** @type {{t: number}} */ (stillAt.get(n)).t))];
-      const assignStill = `vec2 fuv = (sp${i} * uBakeXf.x + uBakeXf.yz) / uBakeSize; ${texs
-        .map((t) => `vec4 f${t} = texture(uStill${t}, fuv);`)
-        .join(" ")} ${live
-        .map(([v, , n]) => {
-          const at = /** @type {{t: number, c: string}} */ (stillAt.get(n));
-          return `${v} = f${at.t}.${at.c};`;
-        })
-        .join(" ")}`;
-      // Pinned pixels read the fields baked on the canvas (anchored there, at zoom 1).
-      const assignPin = assignStill
-        .replace(/uStill(\d)/g, "uStillPin$1")
-        .replace(`(sp${i} * uBakeXf.x + uBakeXf.yz) / uBakeSize`, `sp${i} / size`);
-      s += pinned ? `  if (pin > 0.5) { ${assignPin} } else { ${assignStill} }\n` : `  { ${assignStill} }\n`;
-    } else s += `  ${assignLive}\n`;
-  }
+    after.push([`st${i}`, nz(`sp${i} / tu * vec2(0.04, 0.0015) + A(oStreaks[${i}])`, "b")]);
+  if (fx.has("drift")) after.push([`dr${i}`, nz(`sp${i} / tu * 0.003 + A(oDrift[${i}])`, "g")]);
+  if (fx.has("mottle")) after.push([`mo${i}`, nz(`sp${i} / tu * 0.05 + A(oMottle[${i}])`, "r")]);
+  s += fields(before);
   if (fx.has("edges")) {
     s += `  vec2 wob${i} = vec2(wx${i} - 0.5, wy${i} - 0.5) * A(fxWobble) * ${lit(WOBBLE_AMP * 2)} * tu;
   vec2 uv${i} = (sp${i} + wob${i}) / size;
@@ -449,6 +450,11 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt) {
   v${i} = mix(v${i}, clamp(v${i} / max(cutw${i}, 0.02), 0.0, 1.0), isCut${i});
 `;
   }
+  // Where this ink has nothing, it prints nothing: skip its screen and effects.
+  s += `  float a${i} = 0.0;
+  if (v${i} > 0.0) {
+`;
+  s += fields(after);
   if (tu) s += `  vec2 su${i} = sp${i} / tu;\n`;
   if (solid) {
     const taps = ["+ ox", "- ox", "+ oy", "- oy", "+ od", "- od", "+ oe", "- oe"].map((o) =>
@@ -483,7 +489,7 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt) {
   float rank${i} = mix(area${i}, 1.0 - area${i}, hole${i});
   float k${i} = max(0.7853982 - cut${i}a, 0.02);
   float aa${i} = k${i} * 2.5 / cell${i};
-  float a${i} = max(smoothstep(0.0 - aa${i}, aa${i}, v${i} - rank${i}${fx.has("edges") ? ` + rag${i} * 0.2 * k${i}` : ""}) * step(0.004, v${i}), step(0.996, v${i}));
+  a${i} = max(smoothstep(0.0 - aa${i}, aa${i}, v${i} - rank${i}${fx.has("edges") ? ` + rag${i} * 0.2 * k${i}` : ""}) * step(0.004, v${i}), step(0.996, v${i}));
 `;
   } else if (screen === "square" || screen === "elliptical") {
     s += `  vec2 f${i} = fract(${rot}) * 2.0 - 1.0;
@@ -511,29 +517,29 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt) {
 `;
     }
     s += `  float w${i} = slope${i} * 0.7;
-  float a${i} = max(smoothstep(0.0 - w${i}, w${i}, th${i} - spot${i}${fx.has("edges") ? ` + rag${i} * 0.05 * cell${i} * slope${i}` : ""}) * step(0.004, v${i}), step(0.996, v${i}));
+  a${i} = max(smoothstep(0.0 - w${i}, w${i}, th${i} - spot${i}${fx.has("edges") ? ` + rag${i} * 0.05 * cell${i} * slope${i}` : ""}) * step(0.004, v${i}), step(0.996, v${i}));
 `;
   } else if (screen === "bayer") {
     // Ordered dither, square to the sheet as a 1-bit master is; each ink's matrix offset.
     s += `  vec2 bc${i} = mod(floor(sp${i} / cell${i} + ph${i}.xy) + ph${i}.zw + vec2(${lit(3 * i)}, ${lit(5 * i)}), 8.0);
   float th${i} = texture(uBayer, (bc${i} + 0.5) / 8.0).r;
-  float a${i} = step(th${i}, v${i}) * step(0.004, v${i});
+  a${i} = step(th${i}, v${i}) * step(0.004, v${i});
 `;
   } else if (screen === "line") {
     s += `  float r${i} = (fl${i}.y * sp${i}.x + fl${i}.x * sp${i}.y) / cell${i} + ph${i}.x;
   float f${i} = fract(r${i}) * 2.0 - 1.0;
   float aa${i} = 2.0 / cell${i};
-  float a${i} = max(smoothstep(0.0 - aa${i}, aa${i}, v${i} - abs(f${i})${rag(0.12)}) * step(0.004, v${i}), step(0.996, v${i}));
+  a${i} = max(smoothstep(0.0 - aa${i}, aa${i}, v${i} - abs(f${i})${rag(0.12)}) * step(0.004, v${i}), step(0.996, v${i}));
 `;
   } else if (screen === "grain") {
     // FM grain: a blue-noise threshold, one grain per texture unit.
     s += `  vec4 gr${i} = A(grain);
   vec2 g${i} = mod(floor(su${i} + gr${i}.xy) + gr${i}.zw + vec2(${lit(17 * i)}, ${lit(29 * i)}), 64.0);
   float th${i} = texture(uBlue, (g${i} + 0.5) / 64.0).r;
-  float a${i} = step(th${i}, v${i} - 0.002${rag(0.03)}) * step(0.004, v${i});
+  a${i} = step(th${i}, v${i} - 0.002${rag(0.03)}) * step(0.004, v${i});
 `;
   } else {
-    s += `  float a${i} = v${i};\n`;
+    s += `  a${i} = v${i};\n`;
   }
   // Zoomed far out (fade), the screen gives way to the tone it averages to.
   if (screen !== "solid") s += `  a${i} = mix(v${i}, a${i}, scr${i});\n`;
@@ -561,6 +567,8 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt) {
   a${i} = a${i} * (1.0 - A(fxPinholes) * speck${i} * step(pin${i}, 0.03));
 `;
   }
-  s += `  a${i} = clamp(a${i}, 0.0, 1.0);\n`;
+  s += `  a${i} = clamp(a${i}, 0.0, 1.0);
+  }
+`;
   return s;
 }
