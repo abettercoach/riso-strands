@@ -17,9 +17,9 @@ const share = (/** @type {number[]} */ a, /** @type {number} */ over) => (a.leng
 /** @param {any} rec */
 export function report(rec) {
   const F = rec.frames.map((/** @type {number[]} */ f) => {
-    const [t, whole, art, print, artGpu, printGpu, endGpu, own, sync, what, artCalls, printCalls] = f;
+    const [t, whole, art, print, artGpu, printGpu, endGpu, own, sync, what, artCalls, printCalls, before, ran] = f;
     const script = whole - artGpu - printGpu - own;
-    return { t, script, art, print, rest: script - art - print, artGpu, printGpu, endGpu, gpu: artGpu + printGpu + endGpu, sync: !!sync, what, drawn: what > 0, artCalls, printCalls };
+    return { t, script, art, print, rest: script - art - print, artGpu, printGpu, endGpu, gpu: artGpu + printGpu + endGpu, sync: !!sync, what, drawn: what > 0, artCalls, printCalls, before, ran: ran ?? -1 };
   });
   // Each animation frame's length (its start to the next one's), and whether a frame was drawn in it.
   const T = rec.ticks;
@@ -43,7 +43,7 @@ export function report(rec) {
   const out = [];
   out.push(`${rec.at}  ${rec.seconds} s  ${rec.href}`);
   out.push(`  ${rec.ua}`);
-  out.push(`  window ${rec.window.join(" × ")} at ${rec.dpr}×, canvas ${rec.canvas?.slice(2).join(" × ")} px, engine ${rec.engine}${rec.passes ? ` with the ${rec.passes} passes` : ""}, quality ${rec.display?.quality}, ${rec.inks} inks, GPU "${rec.gpu}"`);
+  out.push(`  window ${rec.window.join(" × ")} at ${rec.dpr}×, canvas ${rec.canvas?.slice(2).join(" × ")} px, engine ${rec.engine}${rec.passes ? ` with the ${rec.passes} passes` : ""}${rec.skip ? " (each skipped on a random half of the redrawn frames)" : ""}, quality ${rec.display?.quality}, ${rec.inks} inks, GPU "${rec.gpu}"`);
   if (rec.js?.loop > 15) out.push("NOT VALID: JavaScript ran without the fast compiler (iOS 27 does this on plain http pages). Script times, frame rates and anything waiting on script are not the app's; only the GPU waits can be read, as a lower bound.");
   if (rec.js) out.push(`JavaScript speed: ${rec.js.loop} ns a step in a number loop, ${rec.js.objects} over small objects (the fast compiler on: about 0.5 to 1.5 and 1.5 to 6; off: 25 or more and 17 or more)`);
   const c = rec.syncCheck?.draws;
@@ -65,6 +65,8 @@ export function report(rec) {
   // By what the frame had to redraw. The GPU's time is the wait for the browser's GPU process and
   // the GPU itself to finish what the script issued.
   const KINDS = ["nothing redrawn (print only)", "redrawn, same scene", "the view moved", "placements changed"];
+  // Newer recordings wait for the GPU at the start of a timed frame too (element 12).
+  const waitsFirst = rec.frames.some((/** @type {number[]} */ f) => f.length > 12);
   for (let w = 0; w < 4; w++) {
     const A = F.filter((f) => f.what === w);
     if (!A.length) continue;
@@ -74,10 +76,21 @@ export function report(rec) {
     out.push(line("  artwork draw", stat(A.map((f) => f.art))));
     out.push(line("  print", stat(A.map((f) => f.print))));
     out.push(line("  the app's own code", stat(A.map((f) => f.rest))));
+    if (waitsFirst) out.push(line("GPU, left from the frame before", stat(G.map((f) => f.before))));
     out.push(line("GPU, after the artwork draw", stat(G.map((f) => f.artGpu))));
     out.push(line("GPU, after the print", stat(G.map((f) => f.printGpu))));
     out.push(line("GPU, after the rest", stat(G.map((f) => f.endGpu))));
     out.push(line("script + GPU", stat(G.map((f) => f.script + f.gpu))));
+  }
+  if (rec.skip) {
+    // The same frames by which passes ran: a pass's cost in place is the difference between rows.
+    out.push("Redrawn frames by which of the new passes ran (GPU waited for), median and mean ms:");
+    out.push(`  ${"".padEnd(26)} ${"frames".padStart(6)}  ${["left before", "after artwork", "after print", "after rest", "this frame's"].map((h) => h.padStart(15)).join("")}`);
+    const cell = (/** @type {number[]} */ a) => (a.length ? `${f1(q(a, 0.5))} (${f1(mean(a))})` : "–").padStart(15);
+    for (const [bits, label] of /** @type {[number, string][]} */ ([[3, "artwork and print"], [1, "artwork only"], [2, "print only"], [0, "neither (only the copy)"]])) {
+      const C = F.filter((f) => f.sync && f.what > 0 && f.ran === bits);
+      out.push(`  ${label.padEnd(26)} ${String(C.length).padStart(6)}  ${[C.map((f) => f.before), C.map((f) => f.artGpu), C.map((f) => f.printGpu), C.map((f) => f.endGpu), C.map((f) => f.gpu)].map(cell).join("")}`);
+    }
   }
   out.push("All frames, ms per frame:");
   out.push(line("script, whole frame", stat(F.map((f) => f.script))));

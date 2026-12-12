@@ -372,6 +372,16 @@
         }
         const f = { art: 0, print: 0, artGpu: 0, printGpu: 0, own: 0, artCalls: 0, printCalls: 0, what: 0 };
         const sync = !!R.sync && Math.random() < rec.rate;
+        // What the GPU still had to do from the frame before, waited for first, so it isn't
+        // counted as this frame's.
+        let before = 0;
+        if (sync) {
+          const t0 = now();
+          R.sync();
+          before = now() - t0;
+        }
+        const told = /** @type {any} */ (globalThis).__newPasses;
+        if (told) told.ran = 0;
         R.frame = { ...f, sync };
         const t = now();
         try {
@@ -390,7 +400,9 @@
           }
           // [start, whole, artwork draw, print, GPU after the artwork draw, after the print, after
           // the rest, the recorder's own time, waited for the GPU, what was redrawn (0 nothing,
-          // 1 the same scene, 2 the view moved, 3 placements changed), draw calls, print calls]
+          // 1 the same scene, 2 the view moved, 3 placements changed), draw calls, print calls,
+          // GPU left from the frame before, what the new passes ran (1 the artwork passes, 2 the
+          // print; -1 without them)]
           rec.frames.push([
             r1(t - rec.t0),
             r1(t1 - t),
@@ -404,6 +416,8 @@
             g.what,
             g.artCalls,
             g.printCalls,
+            r1(before),
+            told ? told.ran : -1,
           ]);
         }
       };
@@ -457,6 +471,7 @@
       canvas: [art.p.width, art.p.height, art.p.canvas.width, art.p.canvas.height],
       engine: riso.VERSION,
       passes: /** @type {any} */ (globalThis).__newPasses?.name ?? "",
+      skip: /** @type {any} */ (globalThis).__newPasses?.half ? "half" : "",
       gpu,
       display: { quality: d.quality, ppi: d.ppi, show: d.show, zoomedOut: d.zoomedOut, texture: d.texture },
       inks: art.press.drums?.length,

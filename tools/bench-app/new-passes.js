@@ -7,14 +7,29 @@
 // a time, as the artwork A/B built it), the press's bookkeeping per print, the print landing in
 // the press's cache at the press's density, and p5 putting that cache on the canvas. The press
 // still keeps its own drums (unused here), so memory use is not what a real build would have.
+//
+// With ?skip=half on the page, each frame that redraws the artwork runs or skips the artwork
+// passes, and runs or skips the print, at random (half the time each), so one recording holds
+// frames with and without each pass, side by side: what a pass costs in place is the difference.
+// The scene is still built and the copy to the canvas still happens; a skipped pass is made up on
+// the next frame, so the picture lags a frame or two and catches up when things stop.
 
 import { createDrawing, ROW } from "../../packages/drumroll/src/draw/index.js";
 import { createEngine } from "../../packages/drumroll/src/index.js";
 import { frameBuilder, printConfig } from "../layout-ab/frame.js";
 
 const riso = /** @type {any} */ (globalThis).riso;
-/** What ran, for the recorder and for checks: counts since the page loaded. */
-const told = { name: "new", artworkDraws: 0, prints: 0 };
+/**
+ * What ran, for the recorder and for checks: counts since the page loaded, and `ran` for the
+ * frame at hand (1 the artwork passes, 2 the print; the recorder reads and clears it).
+ */
+const told = {
+  name: "new",
+  half: new URLSearchParams(location.search).get("skip") === "half",
+  artworkDraws: 0,
+  prints: 0,
+  ran: 0,
+};
 /** @type {any} */ (globalThis).__newPasses = told;
 
 /** @param {any} art */
@@ -27,6 +42,11 @@ function swap(art) {
   const build = frameBuilder(art);
   /** @type {ReturnType<typeof drawing.plates> | null} */
   let plates = null;
+  /** The plates hold a drawn frame, and the cache a print: only then can a pass be skipped. */
+  let drawn = false;
+  let printed = false;
+  /** The artwork was asked to redraw since the last print. */
+  let redrawn = false;
 
   const key = () => {
     const v = press.view;
@@ -59,10 +79,17 @@ function swap(art) {
     if (!plates || plates.width !== w || plates.height !== h || plates.inks !== press.drums.length) {
       plates?.remove();
       plates = drawing.plates(press.drums.length, w, h);
+      drawn = false;
     }
-    // Top row first, as p5's framebuffers hold today's drums.
-    drawing.draw(plates, built.frame, { flipY: true });
-    told.artworkDraws++;
+    const skip = told.half && drawn && Math.random() < 0.5;
+    redrawn = true;
+    if (!skip) {
+      // Top row first, as p5's framebuffers hold today's drums.
+      drawing.draw(plates, built.frame, { flipY: true });
+      drawn = true;
+      told.artworkDraws++;
+      told.ran |= 1;
+    }
     // As today's renderer leaves the press: the print reads the cut mark, and the pinned mark once
     // anything is pinned; the drums count as changed.
     press.cutUsed = true;
@@ -71,7 +98,8 @@ function swap(art) {
     const pending = art.type.pending;
     art.settled = !pending;
     art.stats = { batches: built.batches, instances: built.frame.instances.length / ROW, drawn: true, pending };
-    art.lastKey = pending ? "" : key();
+    // Skipped: drawn on the next frame.
+    art.lastKey = pending || skip ? "" : key();
     if (!pending && art.waiting.length) {
       art.type.fontsReady.then(() => {
         for (const ready of art.waiting.splice(0)) ready();
@@ -82,6 +110,13 @@ function swap(art) {
   // The print: the press decides when (its key) and where (its cache), drumroll does it.
   const print = (/** @type {any} */ cache) => {
     if (!plates) return;
+    const skip = told.half && redrawn && printed && Math.random() < 0.5;
+    redrawn = false;
+    if (skip) {
+      // Printed on the next frame.
+      press.lastKey = "";
+      return;
+    }
     engine.print({
       config: printConfig(press),
       state: press.state,
@@ -89,7 +124,9 @@ function swap(art) {
       plates: plates.textures,
       target: { fb: cache.framebuffer, width: cache.width * cache.density, height: cache.height * cache.density },
     });
+    printed = true;
     told.prints++;
+    told.ran |= 2;
   };
   const ensure = press.ensurePrinter.bind(press);
   press.ensurePrinter = (/** @type {any[]} */ ...args) => {
