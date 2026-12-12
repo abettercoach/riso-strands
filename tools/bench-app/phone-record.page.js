@@ -456,6 +456,7 @@
       dpr: devicePixelRatio,
       canvas: [art.p.width, art.p.height, art.p.canvas.width, art.p.canvas.height],
       engine: riso.VERSION,
+      passes: /** @type {any} */ (globalThis).__newPasses?.name ?? "",
       gpu,
       display: { quality: d.quality, ppi: d.ppi, show: d.show, zoomedOut: d.zoomedOut, texture: d.texture },
       inks: art.press.drums?.length,

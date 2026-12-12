@@ -6,9 +6,8 @@
 //   time   GPU per frame (drained, BATCH frames, one read-back), and the CPU to build the frame.
 // Pinned placements only (the app pins everything). See run.mjs.
 import { createDrawing, ROW } from "../../packages/drumroll/src/draw/index.js";
-import { createEngine, EFFECTS, plateLayout } from "../../packages/drumroll/src/index.js";
-import { amountFor, batch } from "../../packages/artwork/src/render.js";
-import { buildScene, MASK_FLOATS, STRIDE } from "../../packages/artwork/src/scene.js";
+import { createEngine, plateLayout } from "../../packages/drumroll/src/index.js";
+import { frameBuilder, printConfig as configOf } from "./frame.js";
 import { appFonts, applyPress, framesOf } from "../bench-app/replay.js";
 
 const script = (/** @type {string} */ src) =>
@@ -94,123 +93,7 @@ export async function ab({ rec: recUrl, frames: picks, app = "", iterations = 12
     if (f.view) Object.assign(press.view, f.view);
   };
 
-  /** The frame for drumroll's passes, from today's scene builder, one placement at a time. */
-  const buildFrame = () => {
-    const v = press.view;
-    const darkest = art.darkest();
-    const ctx = {
-      W: p.width,
-      H: p.height,
-      k: press.pxPerUnit() / press.density(),
-      units: press.units,
-      view: v,
-      drums: n,
-      darkest,
-      drumOf: (/** @type {string} */ name) => press.drums.find((/** @type {any} */ d) => d.inkName === name)?.index ?? -1,
-      drumDensity: press.drumDensity(),
-      text: (/** @type {any} */ o, /** @type {any} */ t, /** @type {any} */ emit, /** @type {any} */ env) => art.type.emitText(o, t, emit, env),
-    };
-    art.type.frame();
-    const C = art.placed.length;
-    const scenes = art.placed.map((/** @type {any} */ pl) => buildScene([pl], ctx));
-    /** @type {any[]} */
-    const items = [];
-    let count = 0;
-    let maskCount = 0;
-    for (const s of scenes) count += s.count;
-    const flat = new Float32Array(count * STRIDE);
-    const z = new Float32Array(count * 2);
-    const masks = [];
-    let at = 0;
-    scenes.forEach((s, j) => {
-      flat.set(s.data, at * STRIDE);
-      const pinned = art.placed[j].pinned ? 1 : 0;
-      for (let i = at; i < at + s.count; i++) {
-        z[2 * i] = 1 - (j + 1) / (C + 1);
-        z[2 * i + 1] = pinned;
-      }
-      for (let i = 0; i < s.count; i++) if (flat[(at + i) * STRIDE + 34] > 0.5) flat[(at + i) * STRIDE + 33] += maskCount;
-      for (const it of s.items) items.push({ ...it, start: it.start + at });
-      masks.push(s.masks);
-      maskCount += s.masks.length / MASK_FLOATS;
-      at += s.count;
-    });
-    // Batches as today's renderer makes them, laid out in order.
-    const batches = batch(items, p.width, p.height);
-    const instances = new Float32Array(count * STRIDE);
-    const depth = new Float32Array(count * 2);
-    /** @type {import("../../packages/drumroll/src/draw/drawing.js").Draw[]} */
-    const draws = [];
-    /** @type {{instance: number, run: number}[]} */
-    const papers = [];
-    let w = 0;
-    let allPinned = true;
-    for (const b of batches) {
-      const start = w;
-      let gradient = false;
-      for (const it of b.items) {
-        instances.set(flat.subarray(it.start * STRIDE, (it.start + it.count) * STRIDE), w * STRIDE);
-        depth.set(z.subarray(2 * it.start, 2 * (it.start + it.count)), 2 * w);
-        for (let i = 0; i < it.count; i++) {
-          const fill = flat[(it.start + i) * STRIDE + 15];
-          if (fill > 0.5 && fill < 2.5) gradient = true;
-        }
-        const ink = it.ink;
-        if (!ink.pinned) allPinned = false;
-        const o = it.start * STRIDE;
-        if (ink.knockout && !ink.amounts.some((/** @type {number} */ a) => a > 0) && it.count === 1 && flat[o] === 0 && flat[o + 3] * flat[o + 4] >= 1600)
-          papers.push({ instance: w, run: 0 });
-        w += it.count;
-      }
-      const ink = b.ink;
-      /** @type {Map<string, {inks: number[], amounts: number[], mode: string, grow: number, alphaRamp: boolean}>} */
-      const groups = new Map();
-      for (let j = 0; j < n; j++) {
-        const a = amountFor(ink, j);
-        if (a === undefined) continue;
-        const inked = ink.amounts[j] > 0;
-        const mode = ink.knockout || !inked ? "cover" : ink.mode;
-        const held = ink.holdback > 0 && a > 0 && j !== darkest ? ink.holdback : 0;
-        const grow = a === 0 && ink.overlap ? -ink.overlap : -held;
-        const alphaRamp = a === 0 && gradient;
-        const key = `${mode}|${grow}|${alphaRamp}`;
-        let g = groups.get(key);
-        if (!g) groups.set(key, (g = { inks: [], amounts: new Array(n).fill(0), mode, grow, alphaRamp }));
-        g.inks.push(j);
-        g.amounts[j] = a;
-      }
-      for (const g of groups.values()) {
-        const px = 1 / ((ink.pinned ? 1 : v.zoom) * press.drumDensity());
-        const d = { start, count: w - start, inks: g.inks, amounts: g.amounts, grow: g.grow, alphaRamp: g.alphaRamp, px };
-        // A knockout fading with a gradient fades its ink, not its cut: two blends.
-        if (g.mode === "cover" && g.alphaRamp) draws.push({ ...d, blend: "coverInk" }, { ...d, alphaRamp: false, blend: "marks" });
-        else if (g.mode === "cover") draws.push({ ...d, blend: "cover" });
-        else draws.push({ ...d, blend: /** @type {"add" | "invert"} */ (g.mode) }, { ...d, blend: "marks" });
-      }
-    }
-    const all = new Float32Array(maskCount * MASK_FLOATS);
-    let m = 0;
-    for (const s of masks) {
-      all.set(s, m);
-      m += s.length;
-    }
-    const k = press.pxPerUnit() / press.density();
-    return {
-      frame: {
-        css: /** @type {[number, number]} */ ([p.width, p.height]),
-        instances,
-        place: depth,
-        view: /** @type {[number, number, number]} */ ([v.x * k, v.y * k, v.zoom]),
-        draws,
-        papers,
-        masks: all,
-        atlas: art.type.atlas?.color?.rawTexture?.().texture ?? null,
-        spread: Math.max(0, Number(art.inkSpread) || 0) * k,
-      },
-      batches: batches.length,
-      allPinned,
-    };
-  };
+  const buildFrame = frameBuilder(art);
 
   const fb0 = press.drums[0].framebuffer;
   const pw = fb0.width * fb0.density;
@@ -248,19 +131,6 @@ export async function ab({ rec: recUrl, frames: picks, app = "", iterations = 12
     return { mean: +(sum / (a.length / 4)).toFixed(3), max, over2, over16 };
   };
 
-  // The print config, as the press has it, with one plate per ink for the new plates.
-  const printConfig = () => {
-    const [effectList, boilList, pinnedS, cutS] = press.printerKey.split("|");
-    return {
-      inks: n,
-      screens: press.screens,
-      effects: effectList ? effectList.split(",").filter((/** @type {string} */ e) => EFFECTS.includes(e)) : [],
-      boiling: boilList ? boilList.split(",") : [],
-      pinned: pinnedS === "true",
-      cut: cutS === "true",
-      perInk: true,
-    };
-  };
 
   const results = [];
   let flipY = false;
@@ -343,7 +213,7 @@ export async function ab({ rec: recUrl, frames: picks, app = "", iterations = 12
     press.lastKey = "";
     press.print();
     const A = readCanvas();
-    const config = printConfig();
+    const config = configOf(press);
     // Wiped first, so a pass that draws nothing can't pass for a match.
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.clearColor(1, 0, 1, 1);

@@ -3,9 +3,12 @@
 // the page, and a recording of where each frame's time goes, posted back here.
 //
 //   node tools/bench-app/phone-record.mjs [--from=8009] [--port=8091] [--engine=<a release's folder>]
+//     [--passes=new]
 //
 // With --engine, the app's side-release scripts (riso-strands-runs/riso-strands*.js) come from that
 // folder instead of the app's own copy, to try another release without changing the app.
+// With --passes=new, the app's own engine (riso-strands-artwork.js) draws the artwork and prints
+// with drumroll's passes (new-passes.js); its other release is left alone.
 //
 // Recordings go to .devdata/phone/ with a summary beside each (phone-report.mjs).
 import fs from "node:fs";
@@ -13,6 +16,8 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildSync } from "esbuild";
 import { report } from "./phone-report.mjs";
 
 const root = path.resolve(new URL("../..", import.meta.url).pathname);
@@ -23,6 +28,10 @@ const outDir = path.join(root, ".devdata/phone");
 fs.mkdirSync(outDir, { recursive: true });
 const recorder = () => fs.readFileSync(new URL("./phone-record.page.js", import.meta.url), "utf8");
 const ENGINE = opt.engine ? path.resolve(opt.engine) : "";
+const PASSES = opt.passes === "new";
+/** new-passes.js and what it imports, as one script (built per request, so edits show). */
+const newPasses = () =>
+  buildSync({ entryPoints: [fileURLToPath(new URL("./new-passes.js", import.meta.url))], bundle: true, format: "iife", write: false }).outputFiles[0].text;
 
 const server = http.createServer((req, res) => {
   const url = req.url ?? "/";
@@ -105,7 +114,7 @@ const server = http.createServer((req, res) => {
     const parts = [];
     r.on("data", (d) => parts.push(d));
     r.on("end", () => {
-      const body = `${Buffer.concat(parts).toString("utf8")}\n;${recorder()}`;
+      const body = `${Buffer.concat(parts).toString("utf8")}\n;${PASSES ? `${newPasses()}\n;` : ""}${recorder()}`;
       res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
       res.end(body);
     });
@@ -127,5 +136,5 @@ server.on("upgrade", (req, socket, head) => {
 });
 server.listen(PORT, "0.0.0.0", () => {
   const lan = Object.values(os.networkInterfaces()).flat().find((a) => a && a.family === "IPv4" && !a.internal)?.address;
-  console.log(`the app at localhost:${FROM}, with the recorder${ENGINE ? ` and the engine in ${ENGINE}` : ""}: http://${lan ?? "localhost"}:${PORT}/`);
+  console.log(`the app at localhost:${FROM}, with the recorder${ENGINE ? ` and the engine in ${ENGINE}` : ""}${PASSES ? " and the new passes (open with ?engine=beta)" : ""}: http://${lan ?? "localhost"}:${PORT}/`);
 });
