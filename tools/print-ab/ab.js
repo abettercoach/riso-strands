@@ -96,10 +96,15 @@ export async function ab({ rec: recUrl, frame = -1, app = "", iterations = 40, r
   const ph = press.drums[0].framebuffer.height * press.drums[0].framebuffer.density;
   /** @param {WebGLTexture | null} idTex */
   const channels = (idTex) => {
-    const out = drumTex.map((/** @type {WebGLTexture} */ t) => [{ tex: t, comp: "r" }]);
-    if (config.cut) for (const t of markTex) out.push([{ tex: t, comp: "r" }]);
-    if (config.pinned) out.push(markTex.map((/** @type {WebGLTexture} */ t) => ({ tex: t, comp: "g" })));
-    if (idTex) out.push([{ tex: idTex, comp: "r" }]);
+    // In the engine's own plate layout.
+    const L = plateLayout({ ...config, runs: idTex ? 2 : 1 });
+    /** @type {{tex: WebGLTexture, comp: string}[][]} */
+    const out = Array.from({ length: L.plates * 4 }, () => []);
+    const at = (/** @type {{plate: number, comp: string}} */ c) => c.plate * 4 + "rgba".indexOf(c.comp);
+    L.ink.forEach((c, i) => out[at(c)].push({ tex: drumTex[i], comp: "r" }));
+    L.cuts.forEach((c, i) => out[at(c)].push({ tex: markTex[i], comp: "r" }));
+    if (L.pin) for (const t of markTex) out[at(L.pin)].push({ tex: t, comp: "g" });
+    if (L.run && idTex) out[at(L.run)].push({ tex: idTex, comp: "r" });
     return out;
   };
   const plates = engine.pack(channels(null), pw, ph);
