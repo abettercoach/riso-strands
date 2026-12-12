@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0-fresh.3 (2026-12-12), side line (next/fresh): not a beta
+
+- A card's paper that the first artwork pass can finish isn't shaded again. A paper (a knockout
+  that clears every drum) that is whole, plain and not clipped is settled by pass 1 inside its
+  inset, so pass 2 skips it there, and skips what its placement drew under it (a card's shadow).
+  Every plate comes out byte for byte the same.
+  - In an app on an iPhone 15, the same scripted session with this switched on and off each
+    second: dragging cards ran at 49 frames a second with it and 44 without; the same second of
+    the session took 2.2 ms a frame less (the median; less in 19 of 22 seconds); the wait for the
+    GPU after the artwork was drawn went from 8.5–9.2 ms to 6.5–6.9. Pass 2 shades 37 to 42% fewer
+    pixels on that app's frames.
+- Fixed (since 0.3.0-fresh.1): a paper that clears less than its rect (clipped by its frame,
+  masked, cut with a pattern, or held back past its corners) hid what was behind it where it
+  cleared nothing. Pass 1 now takes only papers that clear all of their rect.
+
 ## 0.3.0-fresh.2 (2026-12-12), side line (next/fresh): not a beta
 
 - Printed from plates, nothing is baked: the texture fields that don't boil (paper texture, tooth,
