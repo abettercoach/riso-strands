@@ -546,17 +546,25 @@
     return art;
   }, make);
 
-  // A staged session, so that what happens on the phone is the same every time.
-  // With ?capture=<name> the page starts recording by itself at a fixed moment after it began to
-  // load, for ?seconds (30), and keeps the touches made meanwhile as a script on the Mac, with
-  // what the browser had kept for the app (its saved board) when the page opened. With
-  // ?script=<name> the page starts from that same saved board and plays the touches back at the
-  // same moments, by itself, real touches shut out. In both, the app's random numbers come from a
-  // fixed seed (set again at each press), and nothing the app saves reaches the browser's real
-  // storage. Each second the page notes where every placement is; a played session says how far
-  // that was from the captured one. &runs=4&alt=canvas:plain plays it four times, the alternative
-  // on every second run (alt=port:8098 takes turns with the recorder on that port); the Mac
-  // compares the runs, the same second of the session in each.
+  // Sessions that can be played again, so that what happens on the phone is the same every time.
+  // The page keeps a log of its session from the moment it begins to load: what the browser had
+  // kept for the app (its saved board), every touch and key with its time, the random numbers the
+  // app drew, and where every placement was each second. Every recording carries that log, and
+  // the Mac keeps it as a script (under the recording's name, and as "last"); a script can also be
+  // written without a hand (phone-script.mjs).
+  //   ?capture=<name>  records by itself, from a fixed moment after the page began to load (touches
+  //                    before it don't count) for ?seconds (30). Nothing the app saves meanwhile
+  //                    reaches the browser's real storage. The script is kept under that name.
+  //   ?script=<name>   starts from the script's saved board and plays its touches back at the same
+  //                    moments, by itself, real touches shut out: what came before the recording
+  //                    first, then the recorded part, which is recorded again. The app gets the
+  //                    script's random numbers (past them, or for a written script, numbers from a
+  //                    fixed seed, set again at each press). It says how far every second was from
+  //                    the script's own session.
+  //                    A captured or played page is alone: its live connections never open.
+  //   &runs=4&alt=canvas:plain  plays it four times, the alternative on every second run
+  //                    (alt=port:8098 takes turns with the recorder on that port); the Mac compares
+  //                    the runs, the same second of the session in each.
   const Q = new URLSearchParams(location.search);
   const CAPTURE = Q.get("capture");
   const SCRIPT = Q.get("script");
@@ -567,37 +575,58 @@
   // order, so each second of the session is met with the switch on in one run and off in the next.
   const ALT_ASKED = Q.get("alt") || (SCRIPT && Q.get("ab") && RUNS > 1 ? "abflip:1" : "");
   const ALT = ALT_ASKED.split(",").filter(Boolean).map((v) => v.split(":"));
-  const TOUCHES = ["pointerdown", "pointermove", "pointerup", "pointercancel", "click", "dblclick"];
-  /** @type {any} */
-  const stage = { start: 8000, seconds: Number(Q.get("seconds")) || 30, series: Q.get("series") || Date.now().toString(36), t0: 0, on: false, over: !STAGED, late: false, events: [], next: 0, fired: 0, missed: 0, unnamed: 0, presses: 0, draws: 0, down: new Map(), marks: [], script: null, failed: "", after: null, said: "" };
-  /** The app's random numbers: from a fixed seed, counted. */
-  const seed = (/** @type {number} */ n) => {
-    const next = mulberry(20261212 + n);
-    Math.random = () => {
-      stage.draws++;
-      return next();
-    };
-  };
-  if (STAGED) {
-    seed(0);
-    if (SCRIPT) {
-      // Read before anything of the app runs, so the app starts from the script's saved board.
-      try {
-        const x = new XMLHttpRequest();
-        x.open("GET", `/__phone-script/${SCRIPT}`, false);
-        x.send();
-        if (x.status !== 200) throw new Error(String(x.status));
-        stage.script = JSON.parse(x.responseText);
-        stage.seconds = stage.script.seconds;
-        stage.start = stage.script.start;
-        if (stage.script.window.join() !== [innerWidth, innerHeight].join()) stage.failed = `The window is ${innerWidth} × ${innerHeight}; "${SCRIPT}" was captured at ${stage.script.window.join(" × ")}`;
-      } catch {
-        stage.failed = `No script "${SCRIPT}" on the Mac`;
-      }
+  const INPUTS = ["pointerdown", "pointermove", "pointerup", "pointercancel", "click", "dblclick", "keydown", "keyup", "input"];
+  const DEVICE = /iPhone|iPad|Android/.exec(navigator.userAgent)?.[0] ?? "desktop";
+  const SEED = 20261212;
+  btn.dataset.recorder = "1";
+  /** The page's session since it began to load: what a script is made from. @type {any} */
+  const session = { storage: {}, events: [], draws: [[]], marks: [], presses: 0, down: new Map(), full: false };
+  /** A captured or played session. @type {any} */
+  const stage = { start: 8000, seconds: Number(Q.get("seconds")) || 30, series: Q.get("series") || Date.now().toString(36), on: false, begun: false, over: !STAGED, late: false, hold: 0, next: 0, fired: 0, missed: 0, drawn: 0, seeded: 0, want: null, against: "", marks: [], script: null, failed: "", after: null, said: "" };
+
+  // The app's random numbers: logged as they are drawn, by the press they followed. A played
+  // session gets the script's back in the same order.
+  const random = Math.random;
+  let seeded = mulberry(SEED);
+  let drawn = 0;
+  Math.random = () => {
+    stage.drawn++;
+    if (!SCRIPT) {
+      const v = random();
+      if (!session.full) session.draws[session.presses].push(v);
+      return v;
     }
-    // What the browser keeps for the page (the app's saved board), held in memory from here on:
-    // as it was when the captured session's page opened, and never written back.
-    const store = /** @type {any} */ (Storage.prototype);
+    const list = stage.script?.draws?.[session.presses];
+    if (list && drawn < list.length) return list[drawn++];
+    stage.seeded++;
+    return seeded();
+  };
+  const press = () => {
+    session.draws[++session.presses] = [];
+    drawn = 0;
+    seeded = mulberry(SEED + session.presses);
+  };
+
+  if (SCRIPT) {
+    // Read before anything of the app runs, so the app starts from the script's saved board.
+    try {
+      const x = new XMLHttpRequest();
+      x.open("GET", `/__phone-script/${SCRIPT}`, false);
+      x.send();
+      if (x.status !== 200) throw new Error(String(x.status));
+      const sc = JSON.parse(x.responseText);
+      stage.script = sc;
+      stage.want = sc.marks?.length ? sc.marks : (sc.ref?.[DEVICE] ?? Object.values(sc.ref ?? {})[0] ?? null);
+      stage.against = sc.marks?.length ? "the captured session" : sc.ref?.[DEVICE] ? "its first run on this device" : stage.want ? "its first run on another device" : "";
+      // Where the script's own action begins: its first touch, or the recording.
+      stage.gate = Math.min(sc.events[0]?.t ?? sc.from - sc.pre, sc.from - sc.pre);
+      if (sc.window.join() !== [innerWidth, innerHeight].join()) stage.failed = `The window is ${innerWidth} × ${innerHeight}; "${SCRIPT}" is for ${sc.window.join(" × ")}`;
+    } catch {
+      stage.failed = `No script "${SCRIPT}" on the Mac`;
+    }
+  }
+  {
+    // What the browser keeps for the page (the app's saved board), as it is when the page opens.
     /** @type {Record<string, string>} */
     const saved = {};
     try {
@@ -606,9 +635,12 @@
         saved[k] = /** @type {string} */ (localStorage.getItem(k));
       }
     } catch {}
-    stage.storage = SCRIPT ? (stage.script?.storage ?? {}) : saved;
-    const local = localStorage;
-    const maps = new Map([[local, new Map(Object.entries(stage.storage))]]);
+    session.storage = SCRIPT ? (stage.script?.storage ?? {}) : saved;
+  }
+  if (STAGED) {
+    // Held in memory from here on, and never written back.
+    const store = /** @type {any} */ (Storage.prototype);
+    const maps = new Map([[localStorage, new Map(Object.entries(session.storage))]]);
     const kept = (/** @type {Storage} */ of) => maps.get(of) ?? maps.set(of, new Map()).get(of);
     store.getItem = function (/** @type {string} */ k) {
       return kept(this).get(String(k)) ?? null;
@@ -630,86 +662,166 @@
         return kept(this).size;
       },
     });
-    if (SCRIPT) {
-      // A played touch has no real pointer behind it, so capturing it would throw: let it pass.
-      for (const k of ["setPointerCapture", "releasePointerCapture"]) {
-        const el = /** @type {any} */ (Element.prototype);
-        const f = el[k];
-        el[k] = function (/** @type {number} */ id) {
-          try {
-            return f.call(this, id);
-          } catch {}
-        };
+  }
+  if (STAGED) {
+    // Alone: someone arriving on a shared page part way would change the session, so the page's
+    // live connections never open (a played session shows nobody a recorded one had with it).
+    class Quiet extends EventTarget {
+      constructor(/** @type {string} */ url) {
+        super();
+        Object.assign(this, { url: String(url), readyState: 0, bufferedAmount: 0, extensions: "", protocol: "", binaryType: "blob", onopen: null, onmessage: null, onclose: null, onerror: null });
+      }
+      send() {}
+      close() {
+        Object.assign(this, { readyState: 3 });
       }
     }
-    for (const type of TOUCHES)
-      addEventListener(
-        type,
-        (/** @type {any} */ e) => {
-          if (stage.over || btn.contains(e.target)) return;
-          // Before it starts, and while a script plays, a real touch would change the session.
-          if (SCRIPT || !stage.on) {
-            if (e.isTrusted) {
-              e.stopImmediatePropagation();
-              e.preventDefault();
-            }
-            return;
-          }
-          const id = e.target?.id;
-          if (!id) {
-            if (type === "pointerdown" || type === "click") stage.unnamed++;
-            return;
-          }
-          if (type === "pointerdown") seed(++stage.presses);
-          stage.events.push({ t: r1(now() - stage.t0), type, sel: `#${id}`, x: r1(e.clientX), y: r1(e.clientY), id: e.pointerId ?? 0, pt: e.pointerType ?? "", b: e.button, bs: e.buttons, prim: e.isPrimary ?? true, d: e.detail });
-          if (type === "pointerdown") stage.down.set(e.pointerId, [r1(e.clientX), r1(e.clientY), `#${id}`, e.pointerType]);
-          else if (type === "pointermove" && stage.down.has(e.pointerId)) stage.down.set(e.pointerId, [r1(e.clientX), r1(e.clientY), `#${id}`, e.pointerType]);
-          else if (type === "pointerup" || type === "pointercancel") stage.down.delete(e.pointerId);
-        },
-        true,
-      );
+    for (const [k, v] of Object.entries({ CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 })) for (const o of [Quiet, Quiet.prototype]) Object.assign(o, { [k]: v });
+    /** @type {any} */ (globalThis).WebSocket = Quiet;
   }
-  /** Plays one touch of the script. */
+  if (SCRIPT) {
+    // A played touch has no real pointer behind it, so capturing it would throw: let it pass.
+    for (const k of ["setPointerCapture", "releasePointerCapture"]) {
+      const el = /** @type {any} */ (Element.prototype);
+      const f = el[k];
+      el[k] = function (/** @type {number} */ id) {
+        try {
+          return f.call(this, id);
+        } catch {}
+      };
+    }
+  }
+
+  /** A selector for an element: its id, or the way down to it from the nearest one that has an id. */
+  let named = { el: /** @type {any} */ (null), sel: "" };
+  const nameOf = (/** @type {any} */ el) => {
+    if (el === named.el) return named.sel;
+    const parts = [];
+    for (let n = el; n?.tagName && n !== document.documentElement; n = n.parentElement) {
+      if (n.id) {
+        parts.unshift(`#${CSS.escape(n.id)}`);
+        break;
+      }
+      if (n === document.body) {
+        parts.unshift("body");
+        break;
+      }
+      parts.unshift(`${n.tagName.toLowerCase()}:nth-child(${[...n.parentElement.children].indexOf(n) + 1})`);
+    }
+    named = { el, sel: parts.join(" > ") };
+    return named.sel;
+  };
+  for (const type of INPUTS)
+    addEventListener(
+      type,
+      (/** @type {any} */ e) => {
+        if (e.target?.dataset?.recorder) return;
+        // While a script plays, and before a capture starts, a real touch would change the session.
+        if (SCRIPT ? !stage.over : CAPTURE && !stage.on && !stage.over) {
+          if (e.isTrusted) {
+            e.stopImmediatePropagation();
+            e.preventDefault();
+          }
+          return;
+        }
+        if (SCRIPT || session.full) return;
+        const sel = nameOf(e.target);
+        /** @type {any} */
+        const row = { t: r1(now()), type, sel };
+        if (type === "input") Object.assign(row, { v: String(e.target.value ?? e.target.textContent ?? "").slice(0, 4000), it: e.inputType ?? "", data: e.data ?? null });
+        else if (type.startsWith("key")) Object.assign(row, { key: e.key, code: e.code, rep: e.repeat, mod: (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0) });
+        else Object.assign(row, { x: r1(e.clientX), y: r1(e.clientY), id: e.pointerId ?? 0, pt: e.pointerType ?? "", b: e.button, bs: e.buttons, prim: e.isPrimary ?? true, d: e.detail });
+        if (type === "pointerdown") press();
+        session.events.push(row);
+        if (type === "pointerdown" || (type === "pointermove" && session.down.has(row.id))) session.down.set(row.id, row);
+        else if (type === "pointerup" || type === "pointercancel") session.down.delete(row.id);
+      },
+      true,
+    );
+  /** Plays one event of the script. */
   const fire = (/** @type {any} */ ev) => {
-    const target = document.querySelector(ev.sel);
+    const target = ev.sel ? document.querySelector(ev.sel) : window;
     if (!target) {
       stage.missed++;
       return;
     }
-    if (ev.type === "pointerdown") seed(++stage.presses);
-    const init = { bubbles: true, cancelable: true, composed: true, view: window, clientX: ev.x, clientY: ev.y, screenX: ev.x, screenY: ev.y, button: ev.b, buttons: ev.bs, detail: ev.d ?? 0, pointerId: ev.id, pointerType: ev.pt, isPrimary: ev.prim, pressure: ev.bs ? 0.5 : 0, width: 1, height: 1 };
-    target.dispatchEvent(ev.type.startsWith("pointer") ? new PointerEvent(ev.type, init) : new MouseEvent(ev.type, init));
+    if (ev.type === "pointerdown") press();
+    const m = ev.mod ?? 0;
+    const keys = { shiftKey: !!(m & 1), ctrlKey: !!(m & 2), altKey: !!(m & 4), metaKey: !!(m & 8) };
+    const base = { bubbles: true, cancelable: true, composed: true, view: window, ...keys };
+    let e;
+    if (ev.type === "input") {
+      if ("value" in target) target.value = ev.v;
+      else target.textContent = ev.v;
+      e = new InputEvent("input", { bubbles: true, composed: true, inputType: ev.it, data: ev.data });
+    } else if (ev.type.startsWith("key")) e = new KeyboardEvent(ev.type, { ...base, key: ev.key, code: ev.code, repeat: ev.rep });
+    else {
+      const init = { ...base, clientX: ev.x, clientY: ev.y, screenX: ev.x, screenY: ev.y, button: ev.b, buttons: ev.bs, detail: ev.d ?? 0, pointerId: ev.id, pointerType: ev.pt, isPrimary: ev.prim, pressure: ev.bs ? 0.5 : 0, width: 1, height: 1 };
+      e = ev.type.startsWith("pointer") ? new PointerEvent(ev.type, init) : new MouseEvent(ev.type, init);
+    }
+    target.dispatchEvent(e);
     stage.fired++;
   };
-  /** Where things are now: the view, then every placement's place and turn. */
-  const mark = () => {
+  /** Where things are now: the time, the view, then every placement's place and turn. */
+  const mark = (/** @type {number} */ t) => {
     const art = R.art;
-    if (!art) return [];
+    if (!art) return [Math.round(t)];
     const v = art.press.view;
-    const m = [Math.round(v.x), Math.round(v.y), Math.round(v.zoom * 100)];
+    const m = [Math.round(t), Math.round(v.x), Math.round(v.y), Math.round(v.zoom * 100)];
     for (const pl of art.placed) m.push(Math.round(pl.x), Math.round(pl.y), Math.round(pl.rotate));
     return m;
   };
-  /** How a played session's marks (the start, then each second) compare with the script's: how many within 40 units, the largest gap. */
+  if (!SCRIPT)
+    setInterval(() => {
+      if (now() > 30 * 60000 || session.events.length > 200000) session.full = true;
+      if (!session.full) session.marks.push(mark(now()));
+    }, 1000);
+  /** The session up to now, for a recording to carry: what a script of it needs. */
+  const sessionOf = (/** @type {any} */ rec) => {
+    const to = r1(now());
+    // A finger still down is lifted where it was, so the script ends with nothing held.
+    const lifts = [...session.down.values()].map((d) => ({ ...d, t: to, type: "pointerup", b: 0, bs: 0 }));
+    return {
+      name: CAPTURE || "",
+      device: DEVICE,
+      from: r1(rec.t0),
+      pre: r1(rec.t0 - rec.called),
+      to,
+      full: session.full,
+      late: stage.late,
+      events: [...session.events, ...lifts],
+      draws: session.draws.map((/** @type {number[]} */ a) => a.slice()),
+      marks: session.marks.slice(),
+      storage: session.storage,
+    };
+  };
+  /**
+   * How a played session's marks compare with the script's, from the script's first touch on (while
+   * the page loads nothing is played, and what it shows meanwhile differs from load to load): how
+   * many within 40 units, the largest gap.
+   */
   const follows = () => {
-    const want = stage.script?.marks ?? [];
+    const want = stage.want;
+    if (!want) return null;
     let same = 0;
     let worst = 0;
     let other = 0;
-    const n = Math.min(want.length, stage.marks.length);
-    for (let i = 0; i < n; i++) {
+    let n = 0;
+    for (let i = 0; i < Math.min(want.length, stage.marks.length); i++) {
       const a = want[i];
       const b = stage.marks[i];
+      if (a[0] < stage.gate) continue;
+      n++;
       if (a.length !== b.length) {
         other++;
         continue;
       }
       let gap = 0;
-      for (let j = 0; j < a.length; j++) gap = Math.max(gap, Math.abs(a[j] - b[j]));
+      for (let j = 1; j < a.length; j++) gap = Math.max(gap, Math.abs(a[j] - b[j]));
       worst = Math.max(worst, gap);
       if (gap <= 40) same++;
     }
-    return { seconds: n, same, worst, other };
+    return { seconds: n, same, worst, other, against: stage.against };
   };
   const nextRun = () => {
     const k = RUN + 1;
@@ -734,71 +846,93 @@
   const stageEnd = () => {
     stage.on = false;
     const rec = R.rec;
-    if (CAPTURE) {
-      // A finger still down is lifted where it was, so the script ends with nothing held.
-      for (const [id, d] of stage.down) stage.events.push({ t: stage.seconds * 1000, type: "pointerup", sel: d[2], x: d[0], y: d[1], id, pt: d[3], b: 0, bs: 0, prim: true, d: 0 });
-    } else {
-      // The touches of the last frame, and that lift.
-      const ev = stage.script.events;
-      while (stage.next < ev.length) fire(ev[stage.next++]);
-    }
-    rec.staged = { name: STAGED, mode: CAPTURE ? "capture" : "script", series: stage.series, seconds: stage.seconds, late: stage.late, run: RUN, runs: RUNS, alt: ALT_ASKED, touches: CAPTURE ? stage.events.length : stage.fired, of: SCRIPT ? stage.script.events.length : stage.events.length, missed: stage.missed, unnamed: stage.unnamed, draws: stage.draws, wantDraws: SCRIPT ? (stage.script.draws ?? -1) : -1, marks: stage.marks, follows: SCRIPT ? follows() : null };
-    stage.after = () => {
+    const sc = stage.script;
+    // The script's last touches (those of the last frame, and a lift).
+    if (SCRIPT) while (stage.next < sc.events.length) fire(sc.events[stage.next++]);
+    const seconds = SCRIPT ? Math.ceil((sc.to - sc.from) / 1000) : stage.seconds;
+    rec.staged = { name: STAGED, mode: CAPTURE ? "capture" : "script", series: stage.series, seconds, late: stage.late, run: RUN, runs: RUNS, alt: ALT_ASKED, touches: SCRIPT ? stage.fired : session.events.length, of: SCRIPT ? sc.events.length : session.events.length, missed: stage.missed, draws: stage.drawn, seeded: stage.seeded, wantDraws: SCRIPT && sc.draws ? sc.draws.reduce((/** @type {number} */ n, /** @type {number[]} */ a) => n + (a?.length ?? 0), 0) : -1, marks: SCRIPT ? stage.marks : [], follows: SCRIPT ? follows() : null };
+    stage.after = (/** @type {string} */ told) => {
       stage.over = true;
-      if (CAPTURE) {
-        const body = { name: CAPTURE, at: rec.at, ua: navigator.userAgent, window: [innerWidth, innerHeight], dpr: devicePixelRatio, engine: riso.VERSION, start: stage.start, seconds: stage.seconds, late: stage.late, draws: stage.draws, unnamed: stage.unnamed, events: stage.events, marks: stage.marks, storage: stage.storage };
-        fetch(`/__phone-script/${CAPTURE}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(
-          (x) => say(x.ok ? `${slow}Kept as "${CAPTURE}": ${stage.events.length} touches, ${stage.seconds} s${stage.unnamed ? ` (${stage.unnamed} touches not kept)` : ""}` : `The script wasn't kept (${x.status})`),
-          () => say("The script wasn't kept (no answer from the Mac)"),
-        );
-        return;
-      }
-      const u = nextRun();
+      if (CAPTURE) return say(`${slow}Kept: ${told} (${rec.staged.touches} touches)`);
       const f = rec.staged.follows;
-      const how = f.same === f.seconds ? "as captured" : `as captured in ${f.same} of ${f.seconds} s`;
+      const how = !f ? "nothing to compare with yet" : f.same === f.seconds ? "as in the script" : `as in the script at ${f.same} of ${f.seconds} checks`;
+      const u = nextRun();
       if (!u) return say(`${slow}Done: ${RUNS > 1 ? `${RUNS} runs saved` : "saved"} (${how})`);
       say(`${slow}Run ${RUN + 1} of ${RUNS} saved (${how}) · the next starts by itself`);
       setTimeout(() => location.replace(u), 3000);
     };
     stop();
   };
-  const stageTick = () => {
-    if (stage.over || R.saved) return;
-    requestAnimationFrame(stageTick);
-    const t = now();
-    const run = RUNS > 1 ? `Run ${RUN + 1} of ${RUNS} · ` : "";
-    if (!stage.on) {
-      if (R.rec || stage.t0) return; // ending, or saving
-      if (stage.failed) {
-        say(stage.failed);
-        stage.over = true;
-        return;
-      }
-      if (t < stage.start) return stageSay(`${run}${CAPTURE ? "Wait: your touches count" : "Hands off: it plays by itself"} in ${Math.ceil((stage.start - t) / 1000)} s`);
+  if (CAPTURE) {
+    const wait = setInterval(() => {
+      const t = now();
+      if (t < stage.start) return stageSay(`Wait: your touches count in ${Math.ceil((stage.start - t) / 1000)} s`);
       if (!R.art || !load.sharp) {
         stage.late = true;
         return stageSay("Waiting for the page…");
       }
+      clearInterval(wait);
       start();
       if (!R.rec) {
         stage.over = true;
         return;
       }
-      stage.t0 = R.rec.t0;
+      stage.on = true;
+      const end = R.rec.t0 + stage.seconds * 1000;
+      const left = setInterval(() => stageSay(`● Touch as you would · ${Math.max(0, Math.ceil((end - now()) / 1000))} s`), 200);
+      setTimeout(
+        () => {
+          clearInterval(left);
+          stageEnd();
+        },
+        Math.max(0, end - now()),
+      );
+    }, 100);
+  }
+  const stageTick = () => {
+    if (stage.over || R.saved) return;
+    requestAnimationFrame(stageTick);
+    if (stage.failed) {
+      say(stage.failed);
+      stage.over = true;
+      return;
+    }
+    if (stage.ending) return; // saving
+    const sc = stage.script;
+    const run = RUNS > 1 ? `Run ${RUN + 1} of ${RUNS} · ` : "";
+    const begins = sc.from - sc.pre;
+    if (!stage.begun) {
+      // The script waits for the page (its type sharp) before its first touch and before recording.
+      if (now() - stage.hold >= stage.gate) {
+        if (R.art && load.sharp) stage.begun = true;
+        else {
+          stage.hold = now() - stage.gate;
+          stage.late = true;
+          return stageSay("Waiting for the page…");
+        }
+      }
+    }
+    const at = now() - stage.hold;
+    while (stage.next < sc.events.length && sc.events[stage.next].t <= at) fire(sc.events[stage.next++]);
+    // Where everything is, at the moments the script's own session noted it (or each second).
+    while (stage.want ? stage.marks.length < stage.want.length && stage.want[stage.marks.length][0] <= at : (stage.marks.length + 1) * 1000 <= Math.min(at, sc.to)) stage.marks.push(mark(stage.want ? stage.want[stage.marks.length][0] : (stage.marks.length + 1) * 1000));
+    if (!stage.on && at >= begins) {
+      start();
+      if (!R.rec) {
+        stage.over = true;
+        return;
+      }
       stage.on = true;
       return;
     }
-    const at = t - stage.t0;
-    if (SCRIPT) {
-      const ev = stage.script.events;
-      while (stage.next < ev.length && ev[stage.next].t <= at) fire(ev[stage.next++]);
+    if (stage.on && at >= sc.to) {
+      stage.ending = true;
+      return stageEnd();
     }
-    while (stage.marks.length < Math.min(stage.seconds, Math.floor(at / 1000)) + 1) stage.marks.push(mark());
-    if (at >= stage.seconds * 1000) return stageEnd();
-    stageSay(`${run}${CAPTURE ? "● Touch as you would" : "▶ Playing, hands off"} · ${Math.ceil(stage.seconds - at / 1000)} s`);
+    stageSay(stage.on ? `${run}▶ Playing, hands off · ${Math.ceil((sc.to - at) / 1000)} s` : `${run}Hands off: it plays by itself · recording in ${Math.ceil((begins - at) / 1000)} s`);
   };
   // Asked for before the app's own frames are, so each frame's touches are played before it draws.
-  if (STAGED) requestAnimationFrame(stageTick);
+  if (SCRIPT) requestAnimationFrame(stageTick);
 
   // With ?ab=settle (any internal switch of the artwork, art._<name>), a recording flips the switch
   // every second, so both settings meet the same dragging and the same phone, drift and all; the
@@ -876,7 +1010,7 @@
       .then((name) => {
         R.saved = null;
         say(`${slow}Saved ${name} · Record again`);
-        stage.after?.();
+        stage.after?.(name);
       })
       .catch((e) => {
         R.saved = rec;
@@ -906,6 +1040,7 @@
     const d = art.press.display ?? {};
     /** @type {any} */
     const rec = {
+      called: now(),
       at: new Date().toISOString(),
       href: location.href,
       ua: navigator.userAgent,
@@ -962,6 +1097,8 @@
     rec.seconds = r1((now() - rec.t0) / 1000);
     delete rec.trace;
     delete rec.view;
+    // What a script of this session needs (a played session isn't made a script again).
+    if (!SCRIPT) rec.session = sessionOf(rec);
     abReport(rec);
     if (PROFILE) {
       const keys = Object.keys(prof.self).sort((x, y) => prof.self[y] - prof.self[x]).slice(0, 60);

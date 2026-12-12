@@ -47,12 +47,13 @@ export function report(rec) {
   if (rec.staged) {
     const g = rec.staged;
     const f = g.follows;
-    const dice = g.wantDraws >= 0 ? `; the app drew ${g.draws} random numbers (captured: ${g.wantDraws})` : "";
-    out.push(
-      g.mode === "capture"
-        ? `  a staged session, captured as "${g.name}": ${g.touches} touches over ${g.seconds} s${g.unnamed ? `; ${g.unnamed} touches landed on something without a name and aren't in the script` : ""}${g.late ? "; the page was late to be ready, so it started late" : ""}`
-        : `  a staged session: "${g.name}" played back${g.runs > 1 ? `, run ${g.run + 1} of ${g.runs}${g.alt ? ` (in turn with ${g.alt})` : ""}` : ""}: ${g.touches} of ${g.of} touches${g.missed ? `, ${g.missed} with nothing to land on` : ""}${g.late ? "; the page was late to be ready, so it started late" : ""}; ${f ? `everything was where the captured session had it (within 40) at ${f.same} of ${f.seconds} checks, a second apart, the largest gap ${f.worst}${f.other ? `; at ${f.other} the placements weren't the same in number` : ""}` : ""}${dice}`,
-    );
+    const late = g.late ? "; the page was late to be ready, so it started late" : "";
+    if (g.mode === "capture") out.push(`  a staged session, captured as "${g.name}": ${g.touches} touches over ${g.seconds} s${late}`);
+    else {
+      const dice = g.wantDraws >= 0 ? `the app drew ${g.draws} random numbers (the script's session: ${g.wantDraws}${g.seeded ? `; ${g.seeded} past the script's` : ""})` : `the app drew ${g.draws} random numbers, from a fixed seed`;
+      const where = f ? `everything was where ${f.against} had it (within 40) at ${f.same} of ${f.seconds} checks, a second apart, the largest gap ${f.worst}${f.other ? `; at ${f.other} the placements weren't the same in number` : ""}` : "nothing to compare with yet: later runs on this device are compared with this one";
+      out.push(`  a staged session: "${g.name}" played back${g.runs > 1 ? `, run ${g.run + 1} of ${g.runs}${g.alt ? ` (in turn with ${g.alt})` : ""}` : ""}: ${g.touches} of ${g.of} touches and keys${g.missed ? `, ${g.missed} with nothing to land on` : ""}${late}; ${where}; ${dice}`);
+    }
   }
   if (rec.js?.loop > 15) out.push("NOT VALID: JavaScript ran without the fast compiler (iOS 27 does this on plain http pages). Script times, frame rates and anything waiting on script are not the app's; only the GPU waits can be read, as a lower bound.");
   if (rec.js) out.push(`JavaScript speed: ${rec.js.loop} ns a step in a number loop, ${rec.js.objects} over small objects (the fast compiler on: about 0.5 to 1.5 and 1.5 to 6; off: 25 or more and 17 or more)`);
@@ -129,17 +130,18 @@ export function report(rec) {
 }
 
 /**
- * One staged session in short: the frames that moved cards (the GPU not waited for), all together
- * and second by second of the session, with the setting of a switch flipped every second (?ab).
+ * One recording in short: the frames that moved cards (the GPU not waited for), all together and
+ * second by second, with the setting of a switch flipped every second (?ab).
  * @param {any} rec
  */
 export function runStats(rec) {
   const F = rec.frames;
-  const g = rec.staged;
+  const g = rec.staged ?? {};
+  const n = Math.max(1, Math.ceil(g.seconds ?? rec.seconds));
   /** @type {number[][]} */
-  const seconds = Array.from({ length: g.seconds }, () => []);
+  const seconds = Array.from({ length: n }, () => []);
   /** @type {number[]} */
-  const on = new Array(g.seconds).fill(-1);
+  const on = new Array(n).fill(-1);
   const art = [];
   const print = [];
   let last = -1;
@@ -158,19 +160,19 @@ export function runStats(rec) {
     }
     const ms = F[i + 1][0] - f[0];
     const k = Math.floor(f[0] / 1000);
-    if (ms > 200 || F[i + 1][8] || k >= g.seconds) continue;
+    if (ms > 200 || F[i + 1][8] || k >= n) continue;
     seconds[k].push(ms);
     on[k] = ab;
   }
   const all = seconds.flat();
   return {
-    run: g.run,
+    run: g.run ?? 0,
     port: new URL(rec.href).port,
     engine: rec.engine,
     context: rec.context,
     js: rec.js?.loop,
-    late: g.late,
-    follows: g.follows,
+    late: !!g.late,
+    follows: g.follows ?? null,
     frames: all.length,
     ms: mean(all),
     within: all.length ? (100 * all.filter((v) => v <= 17.5).length) / all.length : Number.NaN,
@@ -181,7 +183,7 @@ export function runStats(rec) {
 }
 
 /**
- * A staged series: the session as it was captured by hand, its played runs, and each pair of runs
+ * A staged series: the session as it was recorded by hand (if it was), its played runs, and each pair of runs
  * (the first as the address says, the second with the alternative) compared second by second of
  * the session. With a switch flipped every second, in the other order on the second run of a pair
  * (alt abflip), the comparison is of the switch instead: the same second with it on and with it off.
@@ -193,10 +195,10 @@ export function seriesReport(series) {
   const row = (/** @type {ReturnType<typeof runStats>} */ r) =>
     `${f1(1000 / r.ms)} a second (${r.frames} frames), ${f1(r.within)}% within 17.5 ms; GPU after the artwork ${f1(r.art)}, after the print ${f1(r.print)}${r.js > 15 ? "; NOT VALID: no fast compiler" : ""}${r.late ? "; started late" : ""}`;
   const out = [`staged series "${series.name}"${series.alt ? (flip ? "; a switch flipped every second, in the other order on every second run" : `; A as the address says, B with ${series.alt}`) : ""}; frames that moved cards`];
-  if (series.hand) out.push(`  by hand, when it was captured: ${row(series.hand)}`);
+  if (series.hand) out.push(`  by hand, when it was recorded: ${row(series.hand)}`);
   for (const r of runs) {
     const f = r.follows;
-    out.push(`  run ${r.run + 1}${series.alt && !flip ? (r.run % 2 ? " B" : " A") : ""}: ${row(r)}; as captured at ${f.same} of ${f.seconds} checks (largest gap ${f.worst}); port ${r.port}${r.context ? `, canvas ${r.context.samples ? `${r.context.samples} samples` : "not multisampled"}, ${r.context.kept ? "kept" : "not kept"}` : ""}, engine ${r.engine}`);
+    out.push(`  run ${r.run + 1}${series.alt && !flip ? (r.run % 2 ? " B" : " A") : ""}: ${row(r)}; ${f ? `as in the script at ${f.same} of ${f.seconds} checks (largest gap ${f.worst})` : "nothing to compare with yet"}; port ${r.port}${r.context ? `, canvas ${r.context.samples ? `${r.context.samples} samples` : "not multisampled"}, ${r.context.kept ? "kept" : "not kept"}` : ""}, engine ${r.engine}`);
   }
   /** @type {number[]} */
   const every = [];

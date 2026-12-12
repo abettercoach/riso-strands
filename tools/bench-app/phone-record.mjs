@@ -12,8 +12,9 @@
 // With --passes=new, the app's own engine (riso-strands-artwork.js) draws the artwork and prints
 // with drumroll's passes (new-passes.js); its other release is left alone.
 //
-// Recordings go to .devdata/phone/ with a summary beside each (phone-report.mjs); the scripts of
-// staged sessions (?capture=<name>, ?script=<name>: see phone-record.page.js) to .devdata/phone/scripts/.
+// Recordings go to .devdata/phone/ with a summary beside each (phone-report.mjs). Each recording's
+// session is kept as a script in .devdata/phone/scripts/, to play again with ?script=<name> (see
+// phone-record.page.js); phone-script.mjs writes a script without a recording.
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -30,6 +31,7 @@ const PORT = Number(opt.port ?? 8091);
 const outDir = path.join(root, ".devdata/phone");
 fs.mkdirSync(outDir, { recursive: true });
 const recorder = () => fs.readFileSync(new URL("./phone-record.page.js", import.meta.url), "utf8");
+const scriptFile = (/** @type {string} */ name) => path.join(outDir, "scripts", `${name}.json`);
 const ENGINE = opt.engine ? path.resolve(opt.engine) : "";
 const OWN = opt.own ? path.resolve(opt.own) : "";
 const PASSES = opt.passes === "new";
@@ -47,29 +49,49 @@ const server = http.createServer((req, res) => {
       try {
         const rec = JSON.parse(Buffer.concat(parts).toString("utf8"));
         const name = `rec-${rec.at.replace(/[:.]/g, "-")}`;
+        // A recording carries its page's session from the moment it began to load: kept as a script
+        // that plays it again (?script=<name>), under the name it was captured as or one made from
+        // its time, and as "last".
+        const s = rec.session;
+        delete rec.session;
+        let lines = "";
+        if (s?.full) lines = "\nNo script of this session: the page had been open too long.";
+        else if (s) {
+          rec.script = /^[a-z0-9-]{1,40}$/.test(s.name) && s.name !== "last" ? s.name : `r${rec.at.slice(8, 10)}-${rec.at.slice(11, 19).replace(/:/g, "")}`;
+          const script = { name: rec.script, at: rec.at, recording: name, href: rec.href, ua: rec.ua, device: s.device, window: rec.window, dpr: rec.dpr, engine: rec.engine, from: s.from, pre: s.pre, to: s.to, late: s.late, hand: { ...runStats(rec), file: name }, events: s.events, draws: s.draws, marks: s.marks, storage: s.storage };
+          const file = scriptFile(rec.script);
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          // An earlier script of the same name is kept beside it.
+          if (fs.existsSync(file)) fs.renameSync(file, file.replace(/\.json$/, `.${fs.statSync(file).mtime.toISOString().replace(/[:.]/g, "-")}.json`));
+          fs.writeFileSync(file, JSON.stringify(script));
+          fs.writeFileSync(scriptFile("last"), JSON.stringify(script));
+          const first = s.events[0]?.t ?? s.from;
+          lines = `\nKept as the script "${rec.script}" (and "last"): ${s.events.length} touches and keys; played again, it takes ${Math.max(0, (s.from - Math.min(first, s.from)) / 1000).toFixed(0)} s of what came before the recording, then the recorded ${((s.to - s.from) / 1000).toFixed(0)} s (which begin ${(s.from / 1000).toFixed(0)} s after the page began to load).`;
+        }
         fs.writeFileSync(path.join(outDir, `${name}.json`), JSON.stringify(rec));
-        const text = report(rec);
+        const text = `${report(rec)}${lines}`;
         fs.writeFileSync(path.join(outDir, `${name}.txt`), `${text}\n`);
         console.log(`\n${text}\n`);
-        // A staged session: the captured one is kept in short beside its script, and the played
+        // A played session: the first run of a script that has no session of its own to compare
+        // with (a written one) becomes what later runs on that device are compared with; and the
         // runs of a series (which may come to recorders on two ports) are put beside each other.
         const g = rec.staged;
-        if (g && /^[a-z0-9-]{1,40}$/.test(g.name) && /^[a-z0-9]{1,16}$/.test(g.series)) {
-          const hand = path.join(outDir, "scripts", `${g.name}.hand.json`);
-          if (g.mode === "capture") {
-            fs.mkdirSync(path.dirname(hand), { recursive: true });
-            fs.writeFileSync(hand, JSON.stringify({ ...runStats(rec), file: name }));
-          } else {
-            const file = path.join(outDir, `series-${g.series}.json`);
-            const series = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { name: g.name, alt: g.alt, hand: fs.existsSync(hand) ? JSON.parse(fs.readFileSync(hand, "utf8")) : undefined, runs: {} };
-            series.runs[g.run] = { ...runStats(rec), file: name };
-            fs.writeFileSync(file, JSON.stringify(series));
-            const all = seriesReport(series);
-            fs.writeFileSync(file.replace(/\.json$/, ".txt"), `${all}\n`);
-            console.log(`${all}\n`);
+        if (g?.mode === "script" && /^[A-Za-z0-9-]{1,40}$/.test(g.name) && /^[a-z0-9]{1,16}$/.test(g.series)) {
+          const script = fs.existsSync(scriptFile(g.name)) ? JSON.parse(fs.readFileSync(scriptFile(g.name), "utf8")) : {};
+          const device = /iPhone|iPad|Android/.exec(rec.ua)?.[0] ?? "desktop";
+          if (script.events && !script.marks?.length && !script.ref?.[device]) {
+            script.ref = { ...script.ref, [device]: g.marks };
+            fs.writeFileSync(scriptFile(g.name), JSON.stringify(script));
           }
+          const file = path.join(outDir, `series-${g.series}.json`);
+          const series = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { name: g.name, alt: g.alt, hand: script.hand, runs: {} };
+          series.runs[g.run] = { ...runStats(rec), file: name };
+          fs.writeFileSync(file, JSON.stringify(series));
+          const all = seriesReport(series);
+          fs.writeFileSync(file.replace(/\.json$/, ".txt"), `${all}\n`);
+          console.log(`${all}\n`);
         }
-        res.end(`${rec.seconds} s`);
+        res.end(`${rec.seconds} s${rec.script ? ` · script "${rec.script}"` : ""}`);
       } catch (e) {
         console.error(e);
         res.writeHead(500).end(String(e));
@@ -133,36 +155,15 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  // A staged session's script (the touches of one captured session): kept on the Mac, served back.
-  const script = /^\/__phone-script\/([a-z0-9-]{1,40})$/.exec(url.split("?")[0]);
+  // A script (a session to play again: one a recording carried, or a written one), served to the page.
+  const script = req.method === "GET" ? /^\/__phone-script\/([A-Za-z0-9-]{1,40})$/.exec(url.split("?")[0]) : null;
   if (script) {
-    const file = path.join(outDir, "scripts", `${script[1]}.json`);
-    if (req.method === "POST") {
-      /** @type {Buffer[]} */
-      const parts = [];
-      req.on("data", (d) => parts.push(d));
-      req.on("end", () => {
-        try {
-          const o = JSON.parse(Buffer.concat(parts).toString("utf8"));
-          fs.mkdirSync(path.dirname(file), { recursive: true });
-          // An earlier script of the same name is kept beside it.
-          if (fs.existsSync(file)) fs.renameSync(file, file.replace(/\.json$/, `.${fs.statSync(file).mtime.toISOString().replace(/[:.]/g, "-")}.json`));
-          fs.writeFileSync(file, JSON.stringify(o));
-          console.log(`\nscript "${script[1]}" kept: ${o.events?.length} touches over ${o.seconds} s, window ${o.window?.join(" × ")}${o.unnamed ? `; ${o.unnamed} touches landed on something without a name and aren't in it` : ""}${o.late ? "; the page was late to be ready, so it started late" : ""}\n`);
-          res.end("ok");
-        } catch (e) {
-          console.error(e);
-          res.writeHead(500).end(String(e));
-        }
-      });
-      return;
-    }
-    if (!fs.existsSync(file)) {
+    if (!fs.existsSync(scriptFile(script[1]))) {
       res.writeHead(404).end("no such script");
       return;
     }
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(fs.readFileSync(file));
+    res.end(fs.readFileSync(scriptFile(script[1])));
     return;
   }
   // Another release's scripts in place of the app's side-release copy, or of its own engine.
