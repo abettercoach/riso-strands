@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The print's baked fields on this phone</title>
+<style>
+:root{--ink:#1c1b19;--paper:#f6f3ec;--line:#d9d3c5;--accent:#1d4ed8}
+@media (prefers-color-scheme:dark){:root{--ink:#f1eee6;--paper:#171614;--line:#3a372f;--accent:#93b4ff}}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{padding:16px;max-width:720px;margin:auto}
+h1{font-size:22px;margin:8px 0}
+button{font:inherit;font-weight:600;padding:12px 18px;border-radius:10px;border:0;background:var(--accent);color:var(--paper)}
+button:disabled{opacity:.5}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+#status{margin:12px 0;font-weight:600}
+table{width:100%;border-collapse:collapse;margin:8px 0 16px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+td.n,th.n{text-align:right;white-space:nowrap}
+#out{display:none}
+canvas{display:block;max-width:100%;height:auto!important}
+</style>
+</head>
+<body>
+<main>
+<h1>The print's baked fields on this phone</h1>
+<p>Times drumroll's print of one recorded frame at five zooms: with the view still, when every print bakes its paper and edge fields again, and with nothing baked. Keep the screen on and the page in front; it takes about a minute.</p>
+<button id="run">Run</button>
+<div id="status"></div>
+<section id="out">
+  <table><thead><tr><th>Zoom</th><th class="n">View still</th><th class="n">Baked again</th><th class="n">Nothing baked</th></tr></thead><tbody id="zooms"></tbody></table>
+  <table><thead><tr><th>Across a power of two</th><th class="n">View still (mean of the two)</th><th class="n">Baked again, new size</th></tr></thead><tbody id="sizes"></tbody></table>
+  <p id="facts"></p>
+</section>
+</main>
+<script type="module">
+{
+  const $ = (id) => document.getElementById(id);
+  const { jsSpeed, warning } = await import("./tools/bench-app/js-speed.js");
+  const js = jsSpeed();
+  $("status").textContent = warning(js);
+  $("run").addEventListener("click", async () => {
+    $("run").disabled = true;
+    try {
+      const { ab } = await import("./tools/print-ab/ab.js");
+      const r = await ab({
+        rec: "rec.json",
+        app: "app/",
+        frame: 0,
+        quality: "normal",
+        width: innerWidth,
+        height: innerHeight,
+        iterations: 24,
+        pictures: false,
+        breakdown: false,
+        bake: true,
+        say: (s) => { $("status").textContent = s; },
+      });
+      const { shots, ...rest } = r;
+      const c = r.bakeCases.cases;
+      const ms = (k) => (c[k] ? `${c[k].median.toFixed(2)} ms` : "–");
+      $("zooms").innerHTML = [0.25, 0.5, 1, 2, 4].map((z) =>
+        `<tr><td>${z}</td><td class="n">${ms(`zoom ${z}: view still`)}</td><td class="n">${ms(`zoom ${z}: baked again, same size`)}</td><td class="n">${ms(`zoom ${z}: nothing baked`)}</td></tr>`).join("");
+      $("sizes").innerHTML = [[0.45, 0.55], [1.8, 2.2]].map(([lo, hi]) => {
+        const still = (c[`zoom ${lo}: view still`].median + c[`zoom ${hi}: view still`].median) / 2;
+        return `<tr><td>${lo} and ${hi}</td><td class="n">${still.toFixed(2)} ms</td><td class="n">${ms(`zoom ${lo} and ${hi}: baked again, new size`)}</td></tr>`;
+      }).join("");
+      const wrong = Object.entries(c).filter(([k, v]) => (/baked again/.test(k) ? v.bakes < 0.9 : v.bakes > 0.1)).map(([k]) => k);
+      $("facts").textContent = `${r.size[0]} × ${r.size[1]} device pixels. JavaScript speed ${js.loop} ns a step. Today's print with the view still: ${r.timing.today.median.toFixed(2)} ms.${wrong.length ? ` Not as meant (bakes per print): ${wrong.join("; ")}.` : " Every case baked as often as it was meant to."}`;
+      $("out").style.display = "block";
+      const sent = await fetch("/__result", { method: "POST", body: JSON.stringify({ page: "bake", at: new Date().toISOString(), ua: navigator.userAgent, js, dpr: devicePixelRatio, ...rest }) }).then((x) => x.ok, () => false);
+      $("status").textContent = warning(js) || (sent ? "Done. The results were sent to the Mac. To run again, reload the page." : "Done, but the results could not be sent: tell the Mac what the tables say.");
+    } catch (e) {
+      $("status").textContent = `Failed: ${e && e.message || e}`;
+      fetch("/__result", { method: "POST", body: JSON.stringify({ page: "bake", error: String(e && e.stack || e), ua: navigator.userAgent }) }).catch(() => {});
+    }
+  });
+}
+</script>
+</body>
+</html>

@@ -31,6 +31,7 @@ const write = (/** @type {string} */ to, /** @type {string} */ text) => {
 // The code: the page, the A/B, drumroll's source, the libraries.
 copy(path.join(root, "tools/print-ab/phone.html"), "index.html");
 copy(path.join(root, "tools/layout-ab/phone.html"), "layout.html");
+copy(path.join(root, "tools/print-ab/bake.html"), "bake.html");
 copy(path.join(root, "tools/gpu-costs/phone.html"), "costs.html");
 copy(path.join(root, "tools/gpu-costs/costs.js"));
 for (const f of ["tools/print-ab/ab.js", "tools/layout-ab/ab.js", "tools/layout-ab/frame.js", "tools/bench-app/replay.js", "tools/bench-app/js-speed.js", "tools/bench-app/press.json"])
@@ -122,5 +123,5 @@ if (opt.serve) {
   const port = Number(opt.port ?? 8077);
   await serve({ root: out, host: "0.0.0.0", port, results: path.join(root, ".devdata/phone") });
   const lan = Object.values(os.networkInterfaces()).flat().find((i) => i?.family === "IPv4" && !i.internal)?.address;
-  console.log(`on the phone, open http://${lan}:${port}/index.html (print), /layout.html (artwork passes) or /costs.html (basic costs)`);
+  console.log(`on the phone, open http://${lan}:${port}/index.html (print), /bake.html (the print's baked fields), /layout.html (artwork passes) or /costs.html (basic costs)`);
 }

@@ -21,7 +21,8 @@ const quantile = (/** @type {number[]} */ a, /** @type {number} */ p) => [...a].
 /**
  * @param {{rec: string, frame?: number, app?: string, iterations?: number, runs?: number,
  *   width?: number, height?: number, base?: string, quality?: string, pictures?: boolean,
- *   breakdown?: boolean, runsSplit?: boolean, say?: (s: string) => void}} o
+ *   breakdown?: boolean, runsSplit?: boolean, bake?: boolean, say?: (s: string) => void}} o
+ *   `bake`: also time the print's baked fields (still, baked again, not baked, by zoom).
  */
 export async function ab({
   rec: recUrl,
@@ -36,6 +37,7 @@ export async function ab({
   pictures = true,
   breakdown: doBreakdown = true,
   runsSplit: doRunsSplit = false,
+  bake: doBake = false,
   say = () => {},
 }) {
   say("loading…");
@@ -393,6 +395,69 @@ export async function ab({
     }
     runsSplit = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, +quantile(v.slice(1), 0.5).toFixed(2)]));
   }
+  // The print bakes the fields that don't boil over an area around the view, and again when the
+  // view leaves it or crosses a power-of-two zoom. What a print costs: with the view still; when
+  // every print bakes again, at the same size (a pan past the area) or at a new one (a zoom across
+  // a power of two, so the bake's textures are made anew); with nothing baked (the fields read
+  // live, as when they boil); and all of it by zoom. The plates stay the same throughout.
+  /** @type {{zoom: number, cases: Record<string, {median: number, p90: number, bakes: number}>} | null} */
+  let bakeCases = null;
+  if (doBake) {
+    pull(0);
+    const v0 = press.state.view;
+    const stateAt = (/** @type {number} */ zoom, dx = 0) => ({
+      ...press.state,
+      view: { ...v0, at: [v0.at[0] + dx, v0.at[1]], zoom, pxPerMm: (v0.pxPerMm / v0.zoom) * zoom },
+    });
+    const live = { ...config, boiling: ["edges", "sheet"] };
+    /** @type {Record<string, (b: number) => {config: any, state: any}>} */
+    const cases = {};
+    for (const z of [0.25, 0.5, 1, 2, 4]) {
+      cases[`zoom ${z}: view still`] = () => ({ config, state: stateAt(z) });
+      cases[`zoom ${z}: nothing baked`] = () => ({ config: live, state: stateAt(z) });
+      // Two screens over and back: outside the baked area each time, the bake the same size.
+      cases[`zoom ${z}: baked again, same size`] = (b) => ({ config, state: stateAt(z, b % 2 ? (2 * size[0]) / z : 0) });
+    }
+    // Either side of a power of two: the bake's size differs each time.
+    for (const [lo, hi] of [
+      [0.45, 0.55],
+      [1.8, 2.2],
+    ]) {
+      cases[`zoom ${lo}: view still`] = () => ({ config, state: stateAt(lo) });
+      cases[`zoom ${hi}: view still`] = () => ({ config, state: stateAt(hi) });
+      cases[`zoom ${lo} and ${hi}: baked again, new size`] = (b) => ({ config, state: stateAt(b % 2 ? hi : lo) });
+    }
+    /** @type {Record<string, number[]>} */
+    const got = Object.fromEntries(Object.keys(cases).map((k) => [k, []]));
+    /** @type {Record<string, number[]>} */
+    const baked = Object.fromEntries(Object.keys(cases).map((k) => [k, []]));
+    const rounds = Math.max(4, Math.round(iterations / 4));
+    for (let rep = 0; rep < rounds; rep++) {
+      for (const name of Object.keys(cases).sort(() => Math.random() - 0.5)) {
+        const one = (/** @type {number} */ b) => {
+          const t = newTargets[b % 3];
+          engine.print({ ...cases[name](b), runs: [runOf()], plates, target: t });
+          return t.fb;
+        };
+        // Its shader and first bake, outside the timing.
+        one(BATCH - 1);
+        const before = engine.stats.bakes;
+        got[name].push(time(one));
+        baked[name].push((engine.stats.bakes - before) / BATCH);
+      }
+      say(`baked fields ${rep + 1}/${rounds}`);
+      await tick();
+    }
+    bakeCases = {
+      zoom: v0.zoom,
+      cases: Object.fromEntries(
+        Object.keys(cases).map((k) => [
+          k,
+          { median: +quantile(got[k], 0.5).toFixed(2), p90: +quantile(got[k], 0.9).toFixed(2), bakes: +quantile(baked[k], 0.5).toFixed(2) },
+        ]),
+      ),
+    };
+  }
   // A picture of the runs, for the eye.
   printNew({ fb: null, width: size[0], height: size[1] }, runSet, runPlates);
   const runsShot = pictures ? image(read()) : "";
@@ -407,6 +472,7 @@ export async function ab({
     timing,
     breakdown,
     runsSplit,
+    bakeCases,
     ua: navigator.userAgent,
     shots: pictures
       ? { today: image(A), drumroll: image(B), baked: image(C), diff: image(diff), "diff-baked": image(stillVsLive.diff), runs: runsShot }
