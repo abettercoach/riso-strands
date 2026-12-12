@@ -1,5 +1,5 @@
-// Assembles the phone pages, served from the Mac over Wi-Fi: the print A/B (index.html) and the
-// artwork passes A/B (layout.html).
+// Assembles the phone pages, served from the Mac over Wi-Fi: the print A/B (index.html), the
+// artwork passes A/B (layout.html) and the GPU's basic costs (costs.html).
 //   node tools/print-ab/artifact.mjs --app=<an app's public folder> [--rec=…] [--out=…] [--serve [--port=8077]]
 // The pages hold frames of a recorded session (only the artworks on screen then) and only the
 // open-licence font files those frames name, beside the libraries, drumroll's source and the
@@ -31,6 +31,8 @@ const write = (/** @type {string} */ to, /** @type {string} */ text) => {
 // The code: the page, the A/B, drumroll's source, the libraries.
 copy(path.join(root, "tools/print-ab/phone.html"), "index.html");
 copy(path.join(root, "tools/layout-ab/phone.html"), "layout.html");
+copy(path.join(root, "tools/gpu-costs/phone.html"), "costs.html");
+copy(path.join(root, "tools/gpu-costs/costs.js"));
 for (const f of ["tools/print-ab/ab.js", "tools/layout-ab/ab.js", "tools/bench-app/replay.js", "tools/bench-app/js-speed.js", "tools/bench-app/press.json"])
   copy(path.join(root, f));
 // The scene builder the artwork A/B reuses, and what it imports.
@@ -120,5 +122,5 @@ if (opt.serve) {
   const port = Number(opt.port ?? 8077);
   await serve({ root: out, host: "0.0.0.0", port, results: path.join(root, ".devdata/phone") });
   const lan = Object.values(os.networkInterfaces()).flat().find((i) => i?.family === "IPv4" && !i.internal)?.address;
-  console.log(`on the phone, open http://${lan}:${port}/index.html (print) or /layout.html (artwork passes)`);
+  console.log(`on the phone, open http://${lan}:${port}/index.html (print), /layout.html (artwork passes) or /costs.html (basic costs)`);
 }

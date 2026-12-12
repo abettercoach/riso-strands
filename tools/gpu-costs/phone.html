@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graphics costs phone test</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111);--ink:light-dark(#121212,#eee);--soft:light-dark(#5a5a5a,#aaa);--line:light-dark(#ddd,#333);--accent:#e3120b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif;overflow-x:clip}
+main{max-width:640px;margin:0 auto;padding:20px 16px 8px;position:relative;z-index:1;background:var(--bg)}
+h1{font-size:30px;line-height:1.1;margin:0 0 8px}
+p{margin:0 0 12px;color:var(--soft)}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 20px;border-radius:10px;border:0;background:var(--accent);color:#fff}
+button.quiet{background:none;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.5}
+#status{margin:12px 0;font-weight:600}
+table{width:100%;border-collapse:collapse;margin:8px 0 16px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+td.n{text-align:right;white-space:nowrap}
+#out{display:none}
+canvas{position:fixed;left:0;top:0;opacity:0;pointer-events:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Graphics costs on this phone</h1>
+<p>Times the basic operations the artwork and print passes are made of, on this phone's graphics chip: clearing and filling sets of images, a depth pass, one pass per ink against one for all, and the last draw onto a canvas set up three ways. Keep the screen on and the page in front; it takes under a minute.</p>
+<button id="run">Run</button>
+<div id="status"></div>
+<section id="out">
+  <table><thead><tr><th>A frame of</th><th>ms</th><th>ms, each waited for</th></tr></thead><tbody id="times"></tbody></table>
+  <p id="facts"></p>
+</section>
+</main>
+<script type="module">
+{
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const { jsSpeed, warning } = await import("./tools/bench-app/js-speed.js");
+  const js = jsSpeed();
+  $("status").textContent = warning(js);
+  $("run").addEventListener("click", async () => {
+    $("run").disabled = true;
+    let result;
+    try {
+      const { costs } = await import("./tools/gpu-costs/costs.js");
+      const r = await costs({ rounds: 9, say: (s) => { $("status").textContent = s; } });
+      result = { js, dpr: devicePixelRatio, ...r };
+      $("times").innerHTML = r.cases.map((c) => `<tr><td>${esc(c.name)}</td><td class="n">${c.flush.median.toFixed(2)}</td><td class="n">${c.wait.median.toFixed(2)}</td></tr>`).join("");
+      $("facts").textContent = `Images of ${r.size[0]} × ${r.size[1]} pixels. JavaScript speed ${js.loop} ns a step. Check: a frame in batches of 4 took ${r.check.of4.join(", ")} ms, in batches of 16 ${r.check.of16.join(", ")} ms.`;
+    } catch (e) {
+      result = { js, error: String(e && e.stack || e) };
+      $("status").textContent = `Failed: ${e && e.message || e}`;
+    }
+    $("out").style.display = "block";
+    const sent = await fetch("/__result", { method: "POST", body: JSON.stringify({ page: "costs", at: new Date().toISOString(), ua: navigator.userAgent, ...result }) }).then((x) => x.ok, () => false);
+    if (!result.error) $("status").textContent = warning(js) || (sent ? "Done. The results were sent to the Mac." : "Done, but the results could not be sent: tell the Mac's side.");
+    else if (sent) $("status").textContent += " The error was sent to the Mac.";
+  });
+}
+</script>
+</body>
+</html>
