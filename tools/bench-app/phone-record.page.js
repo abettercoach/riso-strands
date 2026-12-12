@@ -382,6 +382,8 @@
         }
         const told = /** @type {any} */ (globalThis).__newPasses;
         if (told) told.ran = 0;
+        const bakes = told?.bakes ?? 0;
+        const compiles = told?.compiles ?? 0;
         R.frame = { ...f, sync };
         const t = now();
         try {
@@ -402,7 +404,7 @@
           // the rest, the recorder's own time, waited for the GPU, what was redrawn (0 nothing,
           // 1 the same scene, 2 the view moved, 3 placements changed), draw calls, print calls,
           // GPU left from the frame before, what the new passes ran (1 the artwork passes, 2 the
-          // print; -1 without them)]
+          // print; -1 without them), times the new print baked its textures, shaders it compiled]
           rec.frames.push([
             r1(t - rec.t0),
             r1(t1 - t),
@@ -418,6 +420,8 @@
             g.printCalls,
             r1(before),
             told ? told.ran : -1,
+            (told?.bakes ?? 0) - bakes,
+            (told?.compiles ?? 0) - compiles,
           ]);
         }
       };

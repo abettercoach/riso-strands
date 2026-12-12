@@ -17,9 +17,9 @@ const share = (/** @type {number[]} */ a, /** @type {number} */ over) => (a.leng
 /** @param {any} rec */
 export function report(rec) {
   const F = rec.frames.map((/** @type {number[]} */ f) => {
-    const [t, whole, art, print, artGpu, printGpu, endGpu, own, sync, what, artCalls, printCalls, before, ran] = f;
+    const [t, whole, art, print, artGpu, printGpu, endGpu, own, sync, what, artCalls, printCalls, before, ran, bakes, compiles] = f;
     const script = whole - artGpu - printGpu - own;
-    return { t, script, art, print, rest: script - art - print, artGpu, printGpu, endGpu, gpu: artGpu + printGpu + endGpu, sync: !!sync, what, drawn: what > 0, artCalls, printCalls, before, ran: ran ?? -1 };
+    return { t, script, art, print, rest: script - art - print, artGpu, printGpu, endGpu, gpu: artGpu + printGpu + endGpu, sync: !!sync, what, drawn: what > 0, artCalls, printCalls, before, ran: ran ?? -1, bakes: bakes ?? 0, compiles: compiles ?? 0, length16: f.length > 14 };
   });
   // Each animation frame's length (its start to the next one's), and whether a frame was drawn in it.
   const T = rec.ticks;
@@ -81,6 +81,15 @@ export function report(rec) {
     out.push(line("GPU, after the print", stat(G.map((f) => f.printGpu))));
     out.push(line("GPU, after the rest", stat(G.map((f) => f.endGpu))));
     out.push(line("script + GPU", stat(G.map((f) => f.script + f.gpu))));
+  }
+  if (F.some((f) => f.ran >= 0 && f.length16)) {
+    // The new print bakes its still textures over an area around the view, and again when the view
+    // leaves it or crosses a zoom step: what those prints cost beside the others.
+    const P = F.filter((f) => f.sync && (f.ran & 2) !== 0);
+    out.push(`Prints by the new pass: ${F.filter((f) => (f.ran & 2) !== 0).length}, of which ${F.filter((f) => f.bakes > 0).length} baked its textures again and ${F.filter((f) => f.compiles > 0).length} compiled a shader. GPU after the print (waited for), ms:`);
+    out.push(line("no bake", stat(P.filter((f) => !f.bakes && !f.compiles).map((f) => f.printGpu))));
+    out.push(line("baked again", stat(P.filter((f) => f.bakes > 0).map((f) => f.printGpu))));
+    out.push(line("compiled a shader", stat(P.filter((f) => f.compiles > 0).map((f) => f.printGpu))));
   }
   if (rec.skip) {
     // The same frames by which passes ran: a pass's cost in place is the difference between rows.

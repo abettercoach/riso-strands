@@ -21,7 +21,8 @@ import { frameBuilder, printConfig } from "../layout-ab/frame.js";
 const riso = /** @type {any} */ (globalThis).riso;
 /**
  * What ran, for the recorder and for checks: counts since the page loaded, and `ran` for the
- * frame at hand (1 the artwork passes, 2 the print; the recorder reads and clears it).
+ * frame at hand (1 the artwork passes, 2 the print; the recorder reads and clears it). `bakes` and
+ * `compiles` are the print's own counters: times it baked its still textures, shaders compiled.
  */
 const told = {
   name: "new",
@@ -29,6 +30,8 @@ const told = {
   artworkDraws: 0,
   prints: 0,
   ran: 0,
+  bakes: 0,
+  compiles: 0,
 };
 /** @type {any} */ (globalThis).__newPasses = told;
 
@@ -127,6 +130,8 @@ function swap(art) {
     printed = true;
     told.prints++;
     told.ran |= 2;
+    told.bakes = engine.stats.bakes;
+    told.compiles = engine.stats.compiles;
   };
   const ensure = press.ensurePrinter.bind(press);
   press.ensurePrinter = (/** @type {any[]} */ ...args) => {
