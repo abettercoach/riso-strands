@@ -1,0 +1,82 @@
+// Serves an app that runs on its own server to a phone on the same network, unchanged except for a
+// recorder (phone-record.page.js, added to the end of the app's artwork script): a Record button on
+// the page, and a recording of where each frame's time goes, posted back here.
+//
+//   node tools/bench-app/phone-record.mjs [--from=8009] [--port=8091]
+//
+// Recordings go to .devdata/phone/ with a summary beside each (phone-report.mjs).
+import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { report } from "./phone-report.mjs";
+
+const root = path.resolve(new URL("../..", import.meta.url).pathname);
+const opt = Object.fromEntries(process.argv.slice(2).map((a) => [...a.replace(/^--/, "").split("="), "1"].slice(0, 2)));
+const FROM = Number(opt.from ?? 8009);
+const PORT = Number(opt.port ?? 8091);
+const outDir = path.join(root, ".devdata/phone");
+fs.mkdirSync(outDir, { recursive: true });
+const recorder = () => fs.readFileSync(new URL("./phone-record.page.js", import.meta.url), "utf8");
+
+const server = http.createServer((req, res) => {
+  const url = req.url ?? "/";
+  if (req.method === "POST" && url === "/__phone-record") {
+    /** @type {Buffer[]} */
+    const parts = [];
+    req.on("data", (d) => parts.push(d));
+    req.on("end", () => {
+      try {
+        const rec = JSON.parse(Buffer.concat(parts).toString("utf8"));
+        const name = `rec-${rec.at.replace(/[:.]/g, "-")}`;
+        fs.writeFileSync(path.join(outDir, `${name}.json`), JSON.stringify(rec));
+        const text = report(rec);
+        fs.writeFileSync(path.join(outDir, `${name}.txt`), `${text}\n`);
+        console.log(`\n${text}\n`);
+        res.end(`${rec.seconds} s`);
+      } catch (e) {
+        console.error(e);
+        res.writeHead(500).end(String(e));
+      }
+    });
+    return;
+  }
+  // The artwork script gets the recorder; everything else passes through as it is.
+  const patch = req.method === "GET" && /\/riso-strands-artwork\.js$/.test(url.split("?")[0]);
+  const headers = { ...req.headers, host: `localhost:${FROM}` };
+  if (patch) for (const h of ["accept-encoding", "if-none-match", "if-modified-since"]) delete headers[h];
+  const up = http.request({ host: "127.0.0.1", port: FROM, path: url, method: req.method, headers }, (r) => {
+    if (!patch || r.statusCode !== 200) {
+      res.writeHead(r.statusCode ?? 502, r.headers);
+      r.pipe(res);
+      return;
+    }
+    /** @type {Buffer[]} */
+    const parts = [];
+    r.on("data", (d) => parts.push(d));
+    r.on("end", () => {
+      const body = `${Buffer.concat(parts).toString("utf8")}\n;${recorder()}`;
+      res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
+      res.end(body);
+    });
+  });
+  up.on("error", (e) => res.writeHead(502).end(String(e)));
+  req.pipe(up);
+});
+// The app's WebSocket, passed through.
+server.on("upgrade", (req, socket, head) => {
+  const up = net.connect(FROM, "127.0.0.1", () => {
+    const lines = [`${req.method} ${req.url} HTTP/1.1`];
+    for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+    up.write(`${lines.join("\r\n")}\r\n\r\n`);
+    if (head.length) up.write(head);
+    socket.pipe(up).pipe(socket);
+  });
+  up.on("error", () => socket.destroy());
+  socket.on("error", () => up.destroy());
+});
+server.listen(PORT, "0.0.0.0", () => {
+  const lan = Object.values(os.networkInterfaces()).flat().find((a) => a && a.family === "IPv4" && !a.internal)?.address;
+  console.log(`the app at localhost:${FROM}, with the recorder: http://${lan ?? "localhost"}:${PORT}/`);
+});
