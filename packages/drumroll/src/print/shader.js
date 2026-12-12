@@ -44,6 +44,9 @@ export const EFFECTS = /** @type {const} */ ([
  * @property {boolean} [still] The effects' fields don't move from pull to pull (nothing boils), so
  *   they're baked with the still fields: the print reads one texture per four fields instead of the
  *   noise texture per field. Pinned pixels still read the noise texture.
+ * @property {boolean} [perInk] One plate per ink, as the artwork passes draw them (draw/): ink i's
+ *   coverage in plate i's red, its cut in green; then a marks plate, the pinned mark in its green
+ *   and the run in its blue. The other channels are unused (the passes blend with alpha).
  */
 
 /** vec4s per run per ink in the Runs block: misregister, phase, phase pinned, cells, angle and flags. */
@@ -61,7 +64,15 @@ const hash = (/** @type {string} */ at) => `fract(sin(dot(${at}, vec2(12.9898, 7
  * Where each channel sits in the plates.
  * @param {ShaderConfig} config
  */
-export function plateLayout({ inks, cut = false, pinned = false, runs = 1 }) {
+export function plateLayout({ inks, cut = false, pinned = false, runs = 1, perInk = false }) {
+  if (perInk)
+    return {
+      ink: Array.from({ length: inks }, (_, i) => ({ plate: i, comp: "r" })),
+      cuts: cut ? Array.from({ length: inks }, (_, i) => ({ plate: i, comp: "g" })) : [],
+      pin: pinned ? { plate: inks, comp: "g" } : null,
+      run: runs > 1 ? { plate: inks, comp: "b" } : null,
+      plates: pinned || runs > 1 ? inks + 1 : inks,
+    };
   let n = 0;
   const at = () => {
     const k = n++;

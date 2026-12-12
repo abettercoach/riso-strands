@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Artwork passes A/B</title>
+<body style="margin:0">
+<div id="out" style="position:fixed;left:0;bottom:0;background:#fffe;padding:6px 10px;font:13px system-ui;z-index:1">loading…</div>
+<script type="module">
+  // ?rec=<url>&app=<url>&frames=0.2,0.6&iterations=12&quality=normal; see run.mjs.
+  import { ab } from "./ab.js";
+  const q = new URLSearchParams(location.search);
+  const out = document.getElementById("out");
+  window.__ab = ab({
+    rec: q.get("rec"),
+    app: q.get("app") ?? "",
+    frames: q.get("frames") ? q.get("frames").split(",").map(Number) : undefined,
+    iterations: Number(q.get("iterations") ?? 12),
+    quality: q.get("quality") ?? "",
+    say: (s) => (out.textContent = s),
+  }).then((r) => { out.textContent = "done"; return r; }, (e) => { out.textContent = `failed: ${e.stack ?? e}`; throw e; });
+</script>
+</body>

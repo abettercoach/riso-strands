@@ -71,11 +71,15 @@ first time → seen again:
 - **p5:** the host it attaches to.
 - **`drumroll-canvas` is kept free** for a possible Canvas-2D-style drawing API onto drums.
 
+## Decided along the way
+- 2026-12-12, before the artwork passes: the 1-px edge between cards follows the pixel's centre (the
+  run of the card whose paper covers it; depth from the paper's interior), and small type (under
+  about 12 px per em) is drawn as exact-size coverage masks without ink spread, which is under a
+  pixel there. Evidence: the recorded sessions' workload (`tools/bench-app/workload.mjs`).
+
 ## Still open (owner decides as each step reaches it)
 - New dependencies: msdfgen as WebAssembly; optionally twgl.js and rbush.
 - The look:
-  - the 1-px edge between cards (id by pixel centre, depth by interior);
-  - small type as exact-size coverage masks;
   - whether the lookup table's 8-bit filtering passes a ΔE check.
 - AGENTS.md's description ("built with p5.strands") and the repo's name.
 
