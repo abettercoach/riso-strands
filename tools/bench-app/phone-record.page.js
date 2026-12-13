@@ -544,6 +544,64 @@
       }
     );
   }
+  // &plates=rg: an ink plate holds two numbers a pixel (the ink's coverage in red, its cut in green)
+  // in a texture of four; this stores it as two (RG8). The marks plate, the last, stays as it is.
+  // A framebuffer of several textures that were sized with no data is taken for the plates.
+  if (new URLSearchParams(location.search).get("plates") === "rg") {
+    const P = /** @type {any} */ (WebGL2RenderingContext.prototype);
+    /** @type {WeakMap<object, any>} */
+    const states = new WeakMap();
+    const of = (/** @type {object} */ gl) => {
+      let st = states.get(gl);
+      if (!st) states.set(gl, (st = { tex: null, sized: new WeakMap(), atts: [] }));
+      return st;
+    };
+    const bindT = P.bindTexture;
+    const texI = P.texImage2D;
+    const fbT = P.framebufferTexture2D;
+    const bindF = P.bindFramebuffer;
+    const check = P.checkFramebufferStatus;
+    P.bindTexture = function (/** @type {number} */ target, /** @type {any} */ t) {
+      if (target === this.TEXTURE_2D) of(this).tex = t;
+      return bindT.call(this, target, t);
+    };
+    P.texImage2D = function (/** @type {any[]} */ ...a) {
+      const st = of(this);
+      if (a[0] === this.TEXTURE_2D && st.tex) {
+        if (a.length === 9 && a[2] === this.RGBA8 && a[8] === null && a[3] > 1) st.sized.set(st.tex, [a[3], a[4]]);
+        else st.sized.delete(st.tex);
+      }
+      return texI.apply(this, a);
+    };
+    P.bindFramebuffer = function (/** @type {number} */ target, /** @type {any} */ fb) {
+      of(this).atts = [];
+      return bindF.call(this, target, fb);
+    };
+    P.framebufferTexture2D = function (/** @type {number} */ target, /** @type {number} */ att, /** @type {number} */ tt, /** @type {any} */ t, /** @type {number} */ level) {
+      const st = of(this);
+      if (t && st.sized.has(t) && att >= this.COLOR_ATTACHMENT0 && att < this.COLOR_ATTACHMENT0 + 16) st.atts.push([att, t]);
+      return fbT.call(this, target, att, tt, t, level);
+    };
+    P.checkFramebufferStatus = function (/** @type {number} */ target) {
+      const st = of(this);
+      if (st.atts.length >= 2) {
+        const last = Math.max(...st.atts.map((/** @type {any[]} */ x) => x[0]));
+        const was = st.tex;
+        for (const [att, t] of st.atts) {
+          if (att === last) continue;
+          const [w, h] = st.sized.get(t);
+          bindT.call(this, this.TEXTURE_2D, t);
+          texI.call(this, this.TEXTURE_2D, 0, this.RG8, w, h, 0, this.RG, this.UNSIGNED_BYTE, null);
+          R.platesRG = (R.platesRG ?? 0) + 1;
+        }
+        bindT.call(this, this.TEXTURE_2D, was);
+        st.atts = [];
+      }
+      return check.call(this, target);
+    };
+  }
+  // ?ab=copy: which way up the recorder's own copy reads the print (&copyflip=0 turns it over).
+  const COPY_FLIP = new URLSearchParams(location.search).get("copyflip") !== "0";
   // Switches for ?ab= that the recorder provides itself, to measure what a part of the frame costs
   // in place (the engine's code is left as it is; none of them is a way to draw):
   //   twice   every draw of the artwork is followed by a twin that makes the same calls (its
@@ -552,11 +610,98 @@
   //   asks    every question to the graphics process (getParameter, isEnabled) is asked twice
   //   blank   the artwork's draws are left out: what the plates cost with nothing drawn on them
   //   papers  only pass 1's draws (the papers) are made
-  const DIAGS = ["twice", "asks", "blank", "papers"];
+  //   copy    the press's copy of the print onto the canvas is one bare draw of the recorder's own
+  //           (three vertices, one texture read a pixel) in place of p5's image(): what p5's way of
+  //           drawing an image costs on a canvas this size
+  //   build   the artwork builds its frame (every placement's shapes and type, as rows for the
+  //           GPU) twice and uses the second: what building the frame costs in the script
+  const DIAGS = ["twice", "asks", "blank", "papers", "copy", "build"];
+  const bareCopy = (/** @type {any} */ art) => {
+    const p = art.p;
+    const image = p.image;
+    /** @type {any} */
+    let made = null;
+    const st = { copies: 0 };
+    R.copy = st;
+    const make = (/** @type {WebGL2RenderingContext} */ gl) => {
+      const sh = (/** @type {number} */ type, /** @type {string} */ src) => {
+        const x = /** @type {WebGLShader} */ (gl.createShader(type));
+        gl.shaderSource(x, src);
+        gl.compileShader(x);
+        return x;
+      };
+      const pr = /** @type {WebGLProgram} */ (gl.createProgram());
+      // The framebuffer's picture as p5 shows it: its first row at the top of the canvas.
+      gl.attachShader(
+        pr,
+        sh(
+          gl.VERTEX_SHADER,
+          `#version 300 es
+out vec2 v;
+void main() {
+  vec2 c = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  v = vec2(c.x, ${COPY_FLIP ? "1.0 - c.y" : "c.y"});
+  gl_Position = vec4(c * 2.0 - 1.0, 0.0, 1.0);
+}`,
+        ),
+      );
+      gl.attachShader(
+        pr,
+        sh(
+          gl.FRAGMENT_SHADER,
+          `#version 300 es
+precision highp float;
+uniform sampler2D t;
+in vec2 v;
+out vec4 o;
+void main() { o = texture(t, v); }`,
+        ),
+      );
+      gl.linkProgram(pr);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(`copy: ${gl.getProgramInfoLog(pr)}`);
+      return { gl, pr, t: gl.getUniformLocation(pr, "t"), vao: gl.createVertexArray() };
+    };
+    p.image = function (/** @type {any} */ img, /** @type {any[]} */ ...rest) {
+      const tex = art._copy && img === art.press?.cache ? img.colorTexture : null;
+      if (!tex) return image.call(this, img, ...rest);
+      const gl = /** @type {WebGL2RenderingContext} */ (p.drawingContext);
+      if (made?.gl !== gl) made = make(gl);
+      // p5 remembers its own shader as the one in use, so everything goes back as it was.
+      const program = gl.getParameter(gl.CURRENT_PROGRAM);
+      const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+      const unit = gl.getParameter(gl.ACTIVE_TEXTURE);
+      gl.activeTexture(gl.TEXTURE0);
+      const bound = gl.getParameter(gl.TEXTURE_BINDING_2D);
+      gl.useProgram(made.pr);
+      gl.bindVertexArray(made.vao);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.uniform1i(made.t, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindTexture(gl.TEXTURE_2D, bound);
+      gl.activeTexture(unit);
+      gl.bindVertexArray(vao);
+      gl.useProgram(program);
+      st.copies++;
+    };
+  };
   const diagnose = (/** @type {any} */ art) => {
     const which = new URLSearchParams(location.search).get("ab") ?? "";
     if (!DIAGS.includes(which)) return;
     art[`_${which}`] = false;
+    if (which === "copy") return bareCopy(art);
+    if (which === "build") {
+      const build = art.buildFrame;
+      const st = { builds: 0 };
+      R.build = st;
+      art.buildFrame = function () {
+        if (art._build) {
+          build.call(this);
+          st.builds++;
+        }
+        return build.call(this);
+      };
+      return;
+    }
     /** @type {any} */
     const st = { gl: null, inArt: false, programs: 0, ptr: new Map(), u1: null, uv: null, twins: 0 };
     R.diag = st;
@@ -1149,7 +1294,13 @@
       try {
         const g = art.p.drawingContext;
         const at = g.getContextAttributes();
-        return { samples: at.antialias ? g.getParameter(g.SAMPLES) : 0, kept: !!at.preserveDrawingBuffer };
+        return {
+          samples: at.antialias ? g.getParameter(g.SAMPLES) : 0,
+          kept: !!at.preserveDrawingBuffer,
+          depth: g.getParameter(g.DEPTH_BITS),
+          stencil: g.getParameter(g.STENCIL_BITS),
+          platesRG: R.platesRG ?? 0,
+        };
       } catch {
         return null;
       }
