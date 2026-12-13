@@ -869,7 +869,8 @@ test("posterize and channels print each drum's plate as the JS reference, to wit
          const pl = art5.place(doc5([{ type: "image", image: "p", x: 20, y: 10, w: 40, h: 30, fit: "stretch", separation: c.sep }], images));
          await settle5();
          const s = art5.pictures.lookup(pl.artwork.items[0], pl);
-         const draws = art5.buildFrame().frame.draws.filter((d) => d.image);
+         const built = art5.buildFrame().frame;
+         const draws = built.draws.filter((d) => d.image);
          const plain = plates5();
          art5._own = true; art5.lastKey = ""; art5.draw();
          const own = plates5();
@@ -880,7 +881,7 @@ test("posterize and channels print each drum's plate as the JS reference, to wit
          const box = plain.map((pp) => { const o = []; for (let y = 10; y < 40; y++) for (let x = 20; x < 60; x++) o.push(pp[y * 80 + x]); return o; });
          let outside = 0;
          plain.forEach((pp) => { for (let y = 0; y < 50; y++) for (let x = 0; x < 80; x++) if ((x < 20 || x >= 60 || y < 10 || y >= 40) && pp[y * 80 + x]) outside++; });
-         out.push({ name: c.name, box, outside, own: differ(plain, own), control: differ(plain, again), textures: s.packed, drums: s.drums, packed: draws.map((d) => d.packed), image1: draws.every((d) => !!d.image1 === (s.packed === 2)) });
+         out.push({ name: c.name, box, outside, own: differ(plain, own), control: differ(plain, again), textures: s.packed, drums: s.drums, packed: draws.map((d) => d.packed), units: built.pictures, image1: draws.every((d) => !!d.image1 === (s.packed === 2)) });
          pl.remove();
        }
        return { out, pixels, packedShaders, ownPacked };
@@ -909,6 +910,7 @@ test("posterize and channels print each drum's plate as the JS reference, to wit
     expect(c.packed.length, c.name).toBeGreaterThan(0);
     for (const k of c.packed) expect(k, c.name).toBe(c.textures);
     expect(c.image1, c.name).toBe(true);
+    expect(c.units, `${c.name}: the units counted where its draws were added`).toBe(c.textures);
   }
   expect(r.out[0].drums).toEqual([0, 1, 2]);
   expect(r.out[3].drums).toEqual([1, 2, 3, 4]);

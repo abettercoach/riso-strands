@@ -53,6 +53,9 @@ export const MASK_ROW = 15;
  *   it's pinned (else it's under the view).
  * @property {[number, number, number]} view The press's view: its corner in drawing px, its zoom.
  * @property {Draw[]} draws In order.
+ * @property {0 | 1 | 2} [pictures] The texture units its pictures take (one; two when one is
+ *   separated into five or six inks), as the frame's maker counted them when it added their draws:
+ *   none if it has no picture.
  * @property {{instance: number, run: number, depth?: number, pin?: number}[]} papers Pass 1: each
  *   card's paper (an instance of `instances`), any order. `depth`: its depth in pass 1, when that
  *   isn't the instance's. `pin`: the pinned mark pass 1 writes inside its inset (0 or 1), for a
@@ -212,8 +215,8 @@ export function createDrawing(gl) {
           restore();
         }
       },
-      // Unit 2 holds a picture, when a draw has one.
-      f.draws.some((d) => d.image1) ? 4 : f.draws.some((d) => d.image) ? 3 : 2,
+      // Units 2 and 3 hold a picture, when a draw has one.
+      2 + (f.pictures ?? 0),
     );
 
     function passes() {
@@ -333,15 +336,17 @@ export function createDrawing(gl) {
             ramp = -1;
             inksNow = amountsNow = "";
           }
-          if (d.image && d.image !== imageNow) {
-            imageNow = d.image;
-            gl.activeTexture(gl.TEXTURE2);
-            gl.bindTexture(gl.TEXTURE_2D, imageNow);
-          }
-          if (d.image1 && d.image1 !== image1Now) {
-            image1Now = d.image1;
-            gl.activeTexture(gl.TEXTURE3);
-            gl.bindTexture(gl.TEXTURE_2D, image1Now);
+          if (d.image) {
+            if (d.image !== imageNow) {
+              imageNow = d.image;
+              gl.activeTexture(gl.TEXTURE2);
+              gl.bindTexture(gl.TEXTURE_2D, imageNow);
+            }
+            if (d.image1 && d.image1 !== image1Now) {
+              image1Now = d.image1;
+              gl.activeTexture(gl.TEXTURE3);
+              gl.bindTexture(gl.TEXTURE_2D, image1Now);
+            }
           }
           if (d.blend !== blendNow) {
             blendNow = d.blend;
