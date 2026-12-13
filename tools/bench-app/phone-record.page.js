@@ -673,14 +673,33 @@
   //   skipink an ink that no draw of the artwork's last frame added to its plate is left out of
   //           the print: its registration, its wander's two noise reads and its plate's read, for
   //           every pixel (its coverage is 0 everywhere). Meant to be the same print.
-  // The print's last five are a second body of the print shader's main() under a switch (uPVar),
-  // the first body being the shader's own lines. After a recording of skiptable or skipink the
-  // print is made both ways on the device at six zooms and the canvas compared byte for byte.
+  //   ppaper  pnoise for the paper only: the two reads of its fine grain (which the tooth uses
+  //           too) and the one of its formation take 0.5 (the wrong picture). Of bare paper's 13
+  //           noise reads these 3; the two of the grain are the ones that walk the noise tile
+  //           far apart from pixel to pixel below a zoom of about 1.
+  //   pwander pnoise for the wander only: its two reads an ink take 0.5 (the wrong picture where
+  //           the wander shows). 10 of bare paper's 13.
+  //   pfilm   pnoise for the ink film only: an ink's edges, streaks and drift take 0.5 (the wrong
+  //           picture where there is ink). 3 reads for each ink a pixel has.
+  //   fine8   the paper's fine grain is read from one-channel copies of the two channels of the
+  //           noise tile it uses (made on the page from the tile itself): the same texels, a
+  //           quarter of the memory walked. Meant to be the same print.
+  //   noise8  every noise read is from a one-channel copy of its channel (three copies): fine8,
+  //           and the same for the wander, the edges, streaks, drift and the paper's formation.
+  //           Meant to be the same print.
+  //           (Tried on a Mac's GPU and left out: the edges' read of a pixel the screen prints
+  //           solid, coverage 0.996 or more, taken at one place of the tile: 0 bytes differ and
+  //           a print takes as long. With that read and the screen's arithmetic under a test,
+  //           3 to 6 bytes differ by 1 where the wander shows.)
+  // The print's last ten are a second body of the print shader's main() under a switch (uPVar),
+  // the first body being the shader's own lines. After a recording of one meant to be the same
+  // print, the print is made both ways on the device at six zooms and the canvas compared byte
+  // for byte.
   // (Tried and left out: the wander's noise read only where the wander shows. The same reads under
   // a test came out a few bytes different on a Mac's GPU.)
   // After a recording of bykind, clipif, clipvs or pix the plates are drawn both ways on the device
   // at four zooms and compared byte for byte.
-  const DIAGS = ["twice", "asks", "blank", "papers", "copy", "build", "onepx", "onedraw", "flat", "noboxes", "bykind", "noclip", "nomask", "clipif", "clipvs", "pix", "pflat", "pnoise", "ptable", "pscreen", "skiptable", "skipink"];
+  const DIAGS = ["twice", "asks", "blank", "papers", "copy", "build", "onepx", "onedraw", "flat", "noboxes", "bykind", "noclip", "nomask", "clipif", "clipvs", "pix", "pflat", "pnoise", "ptable", "pscreen", "skiptable", "skipink", "ppaper", "pwander", "pfilm", "fine8", "noise8"];
   /** The switches pass 2's patched shader carries, and each one's number in its uVar (0: as it is). @type {Record<string, number>} */
   const PIX = { bykind: 1, noclip: 2, nomask: 3, clipif: 4, clipvs: 5, pix: 6 };
   /** Those meant to draw the same picture. */
@@ -688,9 +707,11 @@
   /** Whether pix takes the clip's cos and sin from the vertex shader, as clipvs does. */
   const PIX_VS = true;
   /** The print's switches: each a second body of the print shader's main(), used while uPVar is 1. */
-  const PRINT = ["pnoise", "ptable", "pscreen", "skiptable", "skipink"];
+  const PRINT = ["pnoise", "ptable", "pscreen", "skiptable", "skipink", "ppaper", "pwander", "pfilm", "fine8", "noise8"];
   /** Those meant to make the same print. */
-  const PRINT_SAME = ["skiptable", "skipink"];
+  const PRINT_SAME = ["skiptable", "skipink", "fine8", "noise8"];
+  /** The noise tile's side in texels (drumroll's NOISE_SIZE), for the one-channel copies. */
+  const NOISE_SIDE = 512;
   // The print shader with main()'s body twice: its own lines while uPVar is 0, and the lines as
   // the switch changes them while it is 1 (two bodies, not a test at each line: a compiler may
   // work out both sides of a small test, and then nothing would be left out).
@@ -725,6 +746,30 @@
         n++;
         return `  if (${on.join(" && ")}) ${line}\n`;
       });
+    } else if (which === "ppaper" || which === "pwander" || which === "pfilm") {
+      // pnoise for the lines of one group of effects.
+      const lines = { ppaper: /^ {2}float (fine|ph) = /, pwander: /^ {2}wx\d+ = /, pfilm: /^ {2}(st\d+ = |float rag\d+ = )/ }[which];
+      alt = body.replace(/^[^\n]*$/gm, (line) =>
+        lines.test(line)
+          ? line.replace(/texture\(uNoise, \([^;]*?\) \/ [0-9.]+\)\.[rgb]/g, () => {
+              n++;
+              return "0.5";
+            })
+          : line,
+      );
+      if (n !== { ppaper: 3, pwander: 2 * inks, pfilm: 3 * inks }[which]) n = 0;
+    } else if (which === "fine8" || which === "noise8") {
+      // A read of the tile's channel c is the same read of the copy that holds only c.
+      const lines = which === "fine8" ? /^ {2}float fine = / : /./;
+      alt = body.replace(/^[^\n]*$/gm, (line) =>
+        lines.test(line)
+          ? line.replace(/texture\(uNoise, (\([^;]*?\) \/ [0-9.]+)\)\.([rgb])/g, (_, at, ch) => {
+              n++;
+              return `texture(uPNoise${ch.toUpperCase()}, ${at}).r`;
+            })
+          : line,
+      );
+      if (n !== (which === "fine8" ? 2 : 3 + 5 * inks) || (which === "noise8" && alt.includes("uNoise,"))) n = 0;
     } else if (which === "skipink") {
       // An ink's lines, from its registration to its coverage, under a test of uPInk (1: a draw
       // added ink to its plate). Left out, its coverage is the 0 it would have come to.
@@ -735,7 +780,8 @@
       if (n !== inks) n = 0;
     }
     if (c < 0 || !n) throw new Error(`${which}: the print shader isn't as expected`);
-    return `${src.slice(0, c)}uniform float uPVar;\nuniform float uPInk[${Math.max(inks, 1)}];\n${top}  if (uPVar < 0.5) {\n${body}  } else {\n${alt}  }\n}\n`;
+    const more = which === "fine8" || which === "noise8" ? "uniform sampler2D uPNoiseR;\nuniform sampler2D uPNoiseG;\nuniform sampler2D uPNoiseB;\n" : "";
+    return `${src.slice(0, c)}uniform float uPVar;\nuniform float uPInk[${Math.max(inks, 1)}];\n${more}${top}  if (uPVar < 0.5) {\n${body}  } else {\n${alt}  }\n}\n`;
   };
   // bykind: the rest of pass 2's main(), from the shape's kind on, with each kind's arithmetic
   // under its own branch. What every other kind contributes today is multiplied by 0, so the
@@ -1084,6 +1130,67 @@ void main() { o = texture(t, v); }`,
       const u1f = P.uniform1f.bind(gl);
       const u1fv = P.uniform1fv.bind(gl);
       const use = P.useProgram.bind(gl);
+      const drawA = P.drawArrays.bind(gl);
+      const active = P.activeTexture.bind(gl);
+      // fine8, noise8: one-channel copies of the noise tile's red, green and blue, bound to units
+      // of their own when the print draws (the tile is whatever the print has bound for uNoise by
+      // then).
+      /** @type {{program: any, unit: number, copies: any[] | null, set: Set<any>, error: string}} */
+      const f8 = { program: null, unit: gl.TEXTURE0, copies: null, set: new Set(), error: "" };
+      const UNITS = [12, 13, 14];
+      const fine8 = (/** @type {any} */ program) => {
+        if (!f8.copies) {
+          const at = gl.getUniform(program, gl.getUniformLocation(program, "uNoise"));
+          active(gl.TEXTURE0 + at);
+          const tile = getP(gl.TEXTURE_BINDING_2D);
+          const was = { fb: getP(gl.FRAMEBUFFER_BINDING), align: getP(gl.UNPACK_ALIGNMENT), flip: getP(gl.UNPACK_FLIP_Y_WEBGL), pre: getP(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL) };
+          const fb = gl.createFramebuffer();
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tile, 0);
+          const px = new Uint8Array(NOISE_SIDE * NOISE_SIDE * 4);
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) gl.readPixels(0, 0, NOISE_SIDE, NOISE_SIDE, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          else f8.error = "fine8: the noise tile can't be read";
+          gl.bindFramebuffer(gl.FRAMEBUFFER, was.fb);
+          gl.deleteFramebuffer(fb);
+          gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+          const copy = (/** @type {number} */ channel, /** @type {number} */ unit) => {
+            const one = new Uint8Array(NOISE_SIDE * NOISE_SIDE);
+            for (let i = 0; i < one.length; i++) one[i] = px[4 * i + channel];
+            const t = gl.createTexture();
+            active(gl.TEXTURE0 + unit);
+            gl.bindTexture(gl.TEXTURE_2D, t);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, NOISE_SIDE, NOISE_SIDE, 0, gl.RED, gl.UNSIGNED_BYTE, one);
+            for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.REPEAT]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+            return t;
+          };
+          f8.copies = UNITS.map((unit, channel) => copy(channel, unit));
+          gl.pixelStorei(gl.UNPACK_ALIGNMENT, was.align);
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, was.flip);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, was.pre);
+          if (f8.error) R.errors.push(f8.error);
+        }
+        if (!f8.set.has(program)) {
+          f8.set.add(program);
+          ["uPNoiseR", "uPNoiseG", "uPNoiseB"].forEach((name, i) => gl.uniform1i(gl.getUniformLocation(program, name), UNITS[i]));
+        }
+        UNITS.forEach((unit, i) => {
+          active(gl.TEXTURE0 + unit);
+          gl.bindTexture(gl.TEXTURE_2D, /** @type {any[]} */ (f8.copies)[i]);
+        });
+        active(f8.unit);
+      };
+      if (which === "fine8" || which === "noise8") {
+        gl.activeTexture = (/** @type {number} */ unit) => {
+          f8.unit = unit;
+          return active(unit);
+        };
+        gl.drawArrays = (/** @type {number} */ mode, /** @type {number} */ first, /** @type {number} */ count) => {
+          if (f8.program) fine8(f8.program);
+          return drawA(mode, first, count);
+        };
+      }
       const getP = P.getParameter.bind(gl);
       const isE = P.isEnabled.bind(gl);
       // flat: pass 2's fragment shader gets a switch (uFlat) that writes every plate in full
@@ -1144,6 +1251,7 @@ void main() { o = texture(t, v); }`,
           st.u1 = st.uv = null;
         }
         use(program);
+        f8.program = program && patched.printPrograms.has(program) ? program : null;
         if (program && program === st.flatProgram) {
           st.flatLoc ??= gl.getUniformLocation(program, "uFlat");
           u1f(st.flatLoc, art._flat ? 1 : 0);
