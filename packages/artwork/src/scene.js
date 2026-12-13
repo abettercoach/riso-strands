@@ -44,6 +44,8 @@ const INCHES = { px: 1 / 96, mm: 1 / 25.4, in: 1 };
  * @property {number} placement The placement it is in, by its place in the list.
  * @property {WebGLTexture} [image] A placed picture's separation: its instances read their tone
  *   from it. (Absent on everything else.)
+ * @property {1 | 2} [packed] Its separation holds several inks, in this many textures.
+ * @property {WebGLTexture} [image1] The second, for inks 4 and 5.
  */
 
 /**
@@ -92,6 +94,20 @@ function child(
  */
 
 /**
+ * A picture's separation, ready to draw (pictures.js).
+ * @typedef {object} Picture
+ * @property {number} id The same for the same picture and settings.
+ * @property {WebGLTexture} texture
+ * @property {number} width
+ * @property {number} height
+ * @property {number[]} [drums] Several inks: the drums it puts ink on, each its own amount...
+ * @property {1 | 2} [packed] ...packed four a texture in this many textures,
+ * @property {WebGLTexture} [texture1] the second for drums 4 and 5.
+ * @property {string} [swatch] One ink: the swatch that gives it (a separation standing by may
+ *   not be the object's).
+ */
+
+/**
  * @typedef {object} SceneContext
  * @property {number} W Canvas width, CSS px.
  * @property {number} H
@@ -106,7 +122,7 @@ function child(
  * @property {Keep | null} [keep] What placements emitted in earlier frames, to use again.
  * @property {{start: () => any, end: (m: any) => any, again: (k: any) => boolean}} [noting] The
  *   typesetter's notes of what a placement's type was given (text.js).
- * @property {(o: any, placement: any) => {id: number, texture: WebGLTexture, width: number, height: number} | null} [picture]
+ * @property {(o: any, placement: any) => Picture | null} [picture]
  *   An image object's separation, once it's ready (pictures.js); without it, or until then, an
  *   image prints nothing.
  */
@@ -191,7 +207,7 @@ export function buildScene(placements, ctx) {
    * @param {Ink} ink
    * @param {number[]} b Drawing-coordinate box x0, y0, x1, y1 (unrotated is fine: it's padded).
    * @param {() => void} fn
-   * @param {{id: number, texture: WebGLTexture}} [pic] A picture: a batch of its own, by its id.
+   * @param {Picture} [pic] A picture: a batch of its own, by its id.
    */
   function item(ink, b, fn, pic) {
     const start = n;
@@ -220,7 +236,11 @@ export function buildScene(placements, ctx) {
       box: [x0, y0, x1, y1],
       placement: placing,
     };
-    if (pic) it.image = pic.texture;
+    if (pic) {
+      it.image = pic.texture;
+      if (pic.packed) it.packed = pic.packed;
+      if (pic.texture1) it.image1 = pic.texture1;
+    }
     items.push(it);
   }
 
@@ -558,8 +578,15 @@ export function buildScene(placements, ctx) {
       else hw = hh * aspect;
     }
     const b = [cx - hw, cy - hh, cx + hw, cy + hh];
-    // Its ink: the separation's swatch, with the object's mode, knockout and overlap.
-    const parts = inkOf({ ...o, inks: undefined, swatch: o.separation.inks[0] }, env.swatches, t);
+    // Its ink: the separation's swatch, with the object's mode, knockout and overlap; separated
+    // into several inks, each drum it touches at 1, its amount from the separation.
+    const parts = pic.drums
+      ? inkOf(
+          { ...o, inks: Object.fromEntries(pic.drums.map((d) => [d, 1])), swatch: undefined },
+          env.swatches,
+          t,
+        )
+      : inkOf({ ...o, inks: undefined, swatch: pic.swatch }, env.swatches, t);
     for (const part of parts) {
       style = solidStyle([cx, cy, hw, hh], angle);
       item(

@@ -750,3 +750,219 @@ test("while new settings load, the last ready separation stays on screen: every 
   expect(r.during).toEqual({ held: { pictures: 1, separations: 2 }, standing: 1 });
   expect(r.after).toEqual({ held: { pictures: 1, separations: 1 }, standing: 0, firstGone: true });
 });
+
+// Separations of several inks (posterize, channels): a press of five drums, a colour picture.
+const FIVE = `
+  const press5 = riso.createPress(p, { inks: ["black", "blue", "red", "yellow", "green"], screens: "solid", effects: false, units: "px" });
+  for (const d of press5.drums) d.offset = [0, 0];
+  const art5 = riso.artwork(press5);
+  const colour = (w, h) => {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const g = c.getContext("2d");
+    const im = g.createImageData(w, h);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) im.data.set([(x * 37 + y * 11) & 255, (x * 7 + y * 53) & 255, (x * 91 ^ y * 29) & 255, 255], (y * w + x) * 4);
+    g.putImageData(im, 0, 0);
+    return { src: c.toDataURL("image/png"), pixels: Array.from(im.data) };
+  };
+  const swatches5 = { k: { inks: { 0: 1 } }, b: { inks: { 1: 1 } }, r: { inks: { 2: 0.8 } }, y: { inks: { 3: 1 } }, g: { inks: { 4: 1 } }, mix: { inks: { 0: 0.3, 2: 1 } } };
+  const doc5 = (items, images) => ({ schema: "riso-artwork", version: 1, units: "px", swatches: swatches5, images, items });
+  const settle5 = async () => {
+    for (let i = 0; i < 2000; i++) { art5.draw(); if (!art5.stats.pending && !art5.pictures.pending) return; await tick(); }
+    throw new Error("never settled");
+  };
+  const plates5 = () => art5.plates.textures.map((t) => read(t, art5.plates.width, art5.plates.height));
+`;
+
+// The separations the artwork asks for, in drumroll's terms (swatches as drum amounts, a swatch's
+// density folded in), for the JS reference.
+const CASES = [
+  {
+    name: "posterize, 3 drums",
+    sep: {
+      style: "posterize",
+      bands: [
+        { from: 0, ink: "mix" },
+        { from: 0.3, ink: null },
+        { from: 0.55, ink: "b" },
+        { from: 0.8, ink: "r" },
+      ],
+      density: { r: 1.5 },
+      contrast: 0.2,
+    },
+    ref: {
+      style: "posterize",
+      bands: [
+        { from: 0, ink: { 0: 0.3, 2: 1 } },
+        { from: 0.3, ink: null },
+        { from: 0.55, ink: { 1: 1 } },
+        { from: 0.8, ink: { 2: 1.2 } },
+      ],
+      contrast: 0.2,
+    },
+    inks: 3,
+  },
+  {
+    name: "posterize, 5 drums",
+    sep: {
+      style: "posterize",
+      bands: [
+        { from: 0, ink: "g" },
+        { from: 0.2, ink: "y" },
+        { from: 0.4, ink: "k" },
+        { from: 0.6, ink: "b" },
+        { from: 0.85, ink: null },
+      ],
+      density: 0.8,
+      invert: true,
+    },
+    ref: {
+      style: "posterize",
+      bands: [
+        { from: 0, ink: { 4: 0.8 } },
+        { from: 0.2, ink: { 3: 0.8 } },
+        { from: 0.4, ink: { 0: 0.8 } },
+        { from: 0.6, ink: { 1: 0.8 } },
+        { from: 0.85, ink: null },
+      ],
+      invert: true,
+    },
+    inks: 5,
+  },
+  {
+    name: "channels, 3 drums",
+    sep: { style: "channels", channels: { c: "b", m: "r", y: "k" }, strength: { m: 0.7 }, brightness: 0.05 },
+    ref: {
+      style: "channels",
+      channels: { c: { 1: 1 }, m: { 2: 0.8 }, y: { 0: 1 } },
+      strength: { m: 0.7 },
+      brightness: 0.05,
+    },
+    inks: 3,
+  },
+  {
+    name: "channels, 5 drums",
+    sep: { style: "channels", channels: { c: "b", m: "r", y: "y", k: "g" }, density: { g: 1.3 } },
+    ref: { style: "channels", channels: { c: { 1: 1 }, m: { 2: 0.8 }, y: { 3: 1 }, k: { 4: 1.3 } } },
+    inks: 5,
+  },
+];
+
+test("posterize and channels print each drum's plate as the JS reference, to within 1/255, with 3 and 5 drums; the own form byte for byte the plain", async ({
+  page,
+}) => {
+  const { separatePixel } = await import("drumroll/separate");
+  const r = await sketch(
+    page,
+    `${PRELUDE(80, 50)}
+     ${FIVE}
+     return (async () => {
+       const { src, pixels } = colour(40, 30);
+       const images = { p: { src, width: 40, height: 30 } };
+       let packedShaders = 0, ownPacked = 0;
+       const source = gl.shaderSource.bind(gl);
+       gl.shaderSource = (sh, s) => { if (s.includes("vec4 picture = texture(uImage, puv);")) { packedShaders++; if (s.includes("if (c0.z < 1.0e9")) ownPacked++; } return source(sh, s); };
+       const out = [];
+       for (const c of ${JSON.stringify(CASES)}) {
+         const pl = art5.place(doc5([{ type: "image", image: "p", x: 20, y: 10, w: 40, h: 30, fit: "stretch", separation: c.sep }], images));
+         await settle5();
+         const s = art5.pictures.lookup(pl.artwork.items[0], pl.artwork);
+         const draws = art5.buildFrame().frame.draws.filter((d) => d.image);
+         const plain = plates5();
+         art5._own = true; art5.lastKey = ""; art5.draw();
+         const own = plates5();
+         art5._own = false; art5.lastKey = ""; art5.draw();
+         const again = plates5();
+         const differ = (a, b) => { let n = 0; a.forEach((x, j) => { for (let i = 0; i < x.length; i++) if (x[i] !== b[j][i]) n++; }); return n; };
+         // Each drum's plate inside the box, row by row.
+         const box = plain.map((pp) => { const o = []; for (let y = 10; y < 40; y++) for (let x = 20; x < 60; x++) o.push(pp[y * 80 + x]); return o; });
+         let outside = 0;
+         plain.forEach((pp) => { for (let y = 0; y < 50; y++) for (let x = 0; x < 80; x++) if ((x < 20 || x >= 60 || y < 10 || y >= 40) && pp[y * 80 + x]) outside++; });
+         out.push({ name: c.name, box, outside, own: differ(plain, own), control: differ(plain, again), textures: s.packed, drums: s.drums, packed: draws.map((d) => d.packed), image1: draws.every((d) => !!d.image1 === (s.packed === 2)) });
+         pl.remove();
+       }
+       return { out, pixels, packedShaders, ownPacked };
+     })();`,
+  );
+  for (const [i, c] of r.out.entries()) {
+    const want = CASES[i];
+    let worst = 0;
+    let edge = 0;
+    let inked = 0;
+    for (let p = 0; p < 40 * 30; p++) {
+      const px = r.pixels.slice(p * 4, p * 4 + 4).map((/** @type {number} */ v) => v / 255);
+      const ref = separatePixel(px, want.ref, want.inks);
+      // A tone within a hair of a band's from may land either side in float32: not compared.
+      const bands = /** @type {any} */ (want.ref).bands;
+      if (bands) {
+        const s = /** @type {any} */ (want.ref);
+        const luma = 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
+        let t = Math.min(1, Math.max(0, luma + (s.brightness ?? 0)));
+        t = Math.min(1, Math.max(0, (t - 0.5) * (1 + (s.contrast ?? 0)) + 0.5));
+        if (s.invert) t = 1 - t;
+        if (
+          bands.some((/** @type {any} */ b, /** @type {number} */ k) => k > 0 && Math.abs(t - b.from) < 1e-4)
+        ) {
+          edge++;
+          continue;
+        }
+      }
+      for (let d = 0; d < 5; d++) {
+        const got = c.box[d][p];
+        const exp = d < want.inks ? Math.round(ref[d] * 255) : 0;
+        worst = Math.max(worst, Math.abs(got - exp));
+        if (got) inked++;
+      }
+    }
+    expect(worst, c.name).toBeLessThanOrEqual(1);
+    expect(edge, c.name).toBeLessThan(20);
+    expect(inked, c.name).toBeGreaterThan(600);
+    expect(c.outside, c.name).toBe(0);
+    expect(c.control, c.name).toBe(0);
+    expect(c.own, `${c.name}: own form against plain`).toBe(0);
+    expect(c.textures, c.name).toBe(want.inks > 4 ? 2 : 1);
+    expect(c.packed.length, c.name).toBeGreaterThan(0);
+    for (const k of c.packed) expect(k, c.name).toBe(c.textures);
+    expect(c.image1, c.name).toBe(true);
+  }
+  expect(r.out[0].drums).toEqual([0, 1, 2]);
+  expect(r.out[3].drums).toEqual([1, 2, 3, 4]);
+  // The packed variant in 1 and 2 textures, each in both forms.
+  expect(r.packedShaders).toBe(4);
+  expect(r.ownPacked).toBe(2);
+});
+
+test("a separation of five or six inks counts its two textures: past the limit, nothing stands by", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(80, 50)}
+     ${FIVE}
+     return (async () => {
+       const { src } = colour(20, 20);
+       const images = { p: { src, width: 20, height: 20 } };
+       const bands = (ids) => ids.map((ink, i) => ({ from: i / ids.length, ink }));
+       const card = (ids, contrast) => doc5([{ type: "image", image: "p", x: 10, y: 10, w: 20, h: 20, separation: { style: "posterize", bands: bands(ids), contrast } }], images);
+       // 20 × 20 pixels: one texture 400, two 800; two separations of two textures each are 1600.
+       const limits = { separationPixels: 1599 };
+       const f = window.fetch;
+       const out = {};
+       for (const [name, ids] of [["three", ["k", "b", "r"]], ["five", ["k", "g"]]]) {
+         const pl = art5.place(card(ids, 0), { limits });
+         await settle5();
+         window.fetch = (...a) => new Promise((res) => setTimeout(res, 200)).then(() => f(...a));
+         pl.set(card(ids, 0.3));
+         out[name] = { standing: pl.standby.size, textures: art5.pictures.lookup(pl.artwork.items[0], pl.artwork, pl.standby)?.packed ?? 0 };
+         await settle5();
+         window.fetch = f;
+         pl.remove();
+       }
+       return out;
+     })();`,
+  );
+  expect(r.three).toEqual({ standing: 1, textures: 1 });
+  expect(r.five).toEqual({ standing: 0, textures: 0 });
+});

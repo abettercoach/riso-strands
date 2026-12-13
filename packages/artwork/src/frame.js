@@ -180,7 +180,7 @@ export function frameBuilder(art) {
       }
       const ink = b.ink;
       // A batch of a picture is all of one picture (its key has the picture's id).
-      const image = b.items[0].image;
+      const { image, image1, packed } = b.items[0];
       /** @type {Map<string, {inks: number[], amounts: number[], mode: string, grow: number, alphaRamp: boolean}>} */
       const groups = new Map();
       for (let j = 0; j < n; j++) {
@@ -213,6 +213,8 @@ export function frameBuilder(art) {
           px,
         };
         if (image) d.image = image;
+        if (packed) d.packed = packed;
+        if (image1) d.image1 = image1;
         // A knockout fading with a gradient fades its ink, not its cut: two blends.
         if (g.mode === "cover" && g.alphaRamp)
           draws.push({ ...d, blend: "coverInk" }, { ...d, alphaRamp: false, blend: "marks" });

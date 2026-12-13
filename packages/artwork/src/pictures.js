@@ -12,9 +12,22 @@ import { DEFAULTS, LIMITS, separationKey } from "./schema.js";
 const LOADS = 2;
 
 /**
+ * A separation's settings as drumroll takes them, worked out from an image object's and its
+ * artwork's swatches.
+ * @typedef {object} Wanted
+ * @property {string} key Equal for equal separations.
+ * @property {any} settings drumroll's SeparationSettings.
+ * @property {number} inkCount The inks its textures hold: 1 for style "ink" (the draw's swatch
+ *   gives the ink), else up to the highest drum it touches.
+ * @property {number[] | null} drums Several inks: the drums it touches (null for style "ink").
+ * @property {string} [swatch] Style "ink": the swatch that gives its ink (not part of the key:
+ *   the same picture and settings in another swatch is the same separation).
+ *
  * @typedef {object} Separated One picture separated with one set of settings.
  * @property {number} id
- * @property {any} settings
+ * @property {any} settings drumroll's.
+ * @property {number} inkCount
+ * @property {number[] | null} drums
  * @property {ReturnType<typeof createSeparation> | null} sep Null until it's made.
  * @property {number} refs
  *
@@ -28,16 +41,20 @@ const LOADS = 2;
  * @property {boolean} loading Queued or loading.
  * @property {string | null} error Why it can't be drawn.
  *
- * @typedef {{picture: Picture, separated: Separated}[]} Held What a placement holds.
+ * @typedef {{picture: Picture, separated: Separated, swatch?: string}[]} Held What a placement
+ *   holds (with style "ink", the swatch it was held for).
  */
 
 /**
  * @param {WebGL2RenderingContext} gl
  * @param {() => void} changed Called when a picture is ready to draw (or failed).
- * @param {() => void} [prepare] Called when a picture becomes ready, before `changed`: to compile
- *   what drawing it needs off the frame.
+ * @param {(form: true | 1 | 2) => void} [prepare] Called when a picture becomes ready, before
+ *   `changed`, for each form of pass 2 it needs (true: one ink; 1 or 2: several inks, in that many
+ *   textures): to compile it off the frame.
+ * @param {(name: string) => number} [drumOf] A swatch's ink named rather than numbered: its drum,
+ *   or -1.
  */
-export function createPictures(gl, changed, prepare = () => {}) {
+export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -1) {
   /** By src. @type {Map<string, Picture>} */
   const pictures = new Map();
   /** @type {Picture[]} */
@@ -94,7 +111,8 @@ export function createPictures(gl, changed, prepare = () => {}) {
     pic.loading = false;
     // (Its pixels counted once against its artwork's; loading it again for new settings doesn't.)
     pic.budget = null;
-    let made = false;
+    /** The forms of pass 2 what it made needs. @type {Set<true | 1 | 2>} */
+    const made = new Set();
     try {
       if (pictures.get(pic.src) !== pic) return;
       if (gl.isContextLost()) throw new Error("riso-strands-artwork: the GL context is lost");
@@ -103,13 +121,13 @@ export function createPictures(gl, changed, prepare = () => {}) {
         for (const sd of missing(pic)) {
           const sep = createSeparation(gl);
           try {
-            sep.update(up, settingsOf(sd.settings), { inks: 1 });
+            sep.update(up, sd.settings, { inks: sd.inkCount });
           } catch (e) {
             sep.dispose();
             throw e;
           }
           sd.sep = sep;
-          made = true;
+          made.add(sd.drums ? /** @type {1 | 2} */ (sep.textures.length) : true);
         }
       } finally {
         gl.deleteTexture(up.texture);
@@ -120,28 +138,90 @@ export function createPictures(gl, changed, prepare = () => {}) {
       bitmap.close();
     }
     if (pictures.get(pic.src) !== pic) return;
-    if (made) {
-      try {
-        prepare();
-      } catch {
-        // Then the first frame that draws it compiles it.
-      }
+    if (made.size) {
+      for (const form of made)
+        try {
+          prepare(form);
+        } catch {
+          // Then the first frame that draws it compiles it.
+        }
       gen++;
     }
     changed();
   }
 
-  /** @param {any} s */
-  function settingsOf(s) {
+  /**
+   * What an image object's separation is, as drumroll takes it. Style "ink" is separated into one
+   * amount, the draw's swatch giving the ink; the others into an amount for each drum they touch,
+   * each swatch's amounts (a gradient's highest) × its density folded in. Null if it can't be
+   * separated (no ink it names is on the press).
+   * @param {any} s The object's separation. @param {Record<string, any>} [swatches]
+   * @returns {Wanted | null}
+   */
+  function wanted(s, swatches = {}) {
     const d = DEFAULTS.separation;
-    return {
-      style: s.style,
-      inks: [0],
-      density: s.density ?? d.density,
+    const tones = {
       brightness: s.brightness ?? d.brightness,
       contrast: s.contrast ?? d.contrast,
       invert: s.invert ?? d.invert,
     };
+    /** @param {string} id */
+    const densityOf = (id) =>
+      typeof s.density === "object" ? (s.density[id] ?? 1) : (s.density ?? d.density);
+    if (s.style === "ink") {
+      const settings = { style: "ink", inks: [0], density: densityOf(s.inks?.[0]), ...tones };
+      return {
+        key: `ink|${separationKey({ ...s, density: settings.density })}`,
+        settings,
+        inkCount: 1,
+        drums: null,
+        swatch: s.inks?.[0],
+      };
+    }
+    let top = 0;
+    /** A swatch's amounts by drum, × its density; null for none. @param {string | null | undefined} id */
+    const amounts = (id) => {
+      if (typeof id !== "string" || !Object.hasOwn(swatches, id)) return null;
+      /** @type {Record<number, number>} */
+      const out = {};
+      for (const [k, v] of Object.entries(swatches[id]?.inks ?? {})) {
+        const drum = /^\d+$/.test(k) ? Number(k) : drumOf(k);
+        if (!(drum >= 0)) continue;
+        const a = typeof v === "number" ? v : Math.max(v.from, v.to);
+        if (!(a > 0)) continue;
+        out[drum] = Math.min(2, a * densityOf(id));
+        top = Math.max(top, drum + 1);
+      }
+      return Object.keys(out).length ? out : null;
+    };
+    /** @type {any} */
+    let settings;
+    if (s.style === "posterize")
+      settings = {
+        style: "posterize",
+        bands: s.bands.map((/** @type {any} */ b) => ({ from: b.from, ink: amounts(b.ink) })),
+        ...tones,
+      };
+    else {
+      /** @type {Record<string, any>} */
+      const channels = {};
+      for (const [k, id] of Object.entries(s.channels ?? {})) {
+        const to = amounts(/** @type {string} */ (id));
+        if (to) channels[k] = to;
+      }
+      settings = { style: "channels", channels, strength: { ...s.strength }, ...tones };
+    }
+    if (!top) return null;
+    /** @type {number[]} */
+    const drums = [];
+    const vs =
+      s.style === "posterize"
+        ? settings.bands.map((/** @type {any} */ b) => b.ink)
+        : Object.values(settings.channels);
+    for (const v of vs)
+      for (const k of Object.keys(v ?? {})) if (!drums.includes(Number(k))) drums.push(Number(k));
+    drums.sort((a, b) => a - b);
+    return { key: `${top}|${JSON.stringify(settings)}`, settings, inkCount: top, drums };
   }
 
   /** Every image object in a list, nested ones too. @param {any[]} items @param {any[]} out */
@@ -169,6 +249,8 @@ export function createPictures(gl, changed, prepare = () => {}) {
       const im = Object.hasOwn(artwork.images ?? {}, o.image) ? artwork.images[o.image] : null;
       const src = im?.src;
       if (typeof src !== "string" || !o.separation) continue;
+      const w = wanted(o.separation, artwork.swatches);
+      if (!w) continue;
       let pic = pictures.get(src);
       if (!pic) {
         pic = {
@@ -183,15 +265,14 @@ export function createPictures(gl, changed, prepare = () => {}) {
         };
         pictures.set(src, pic);
       }
-      const key = separationKey(o.separation);
-      let sd = pic.seps.get(key);
+      let sd = pic.seps.get(w.key);
       if (!sd) {
-        sd = { id: ++serial, settings: { ...o.separation }, sep: null, refs: 0 };
-        pic.seps.set(key, sd);
+        sd = { id: ++serial, settings: w.settings, inkCount: w.inkCount, drums: w.drums, sep: null, refs: 0 };
+        pic.seps.set(w.key, sd);
       }
       pic.refs++;
       sd.refs++;
-      held.push({ picture: pic, separated: sd });
+      held.push({ picture: pic, separated: sd, swatch: w.swatch });
       want(pic);
     }
     return held;
@@ -217,18 +298,32 @@ export function createPictures(gl, changed, prepare = () => {}) {
    * @param {any} o
    * @param {any} artwork
    * @param {Map<string, Held[number]>} [standby]
-   * @returns {{id: number, texture: WebGLTexture, width: number, height: number} | null}
+   * @returns {import("./scene.js").Picture | null}
    */
   function lookup(o, artwork, standby) {
     if (!o.separation || !Object.hasOwn(artwork.images ?? {}, o.image)) return null;
     const src = artwork.images[o.image]?.src;
     const pic = pictures.get(src);
     if (!pic || pic.error) return null;
-    let sd = pic.seps.get(separationKey(o.separation));
-    if (!sd?.sep?.texture) sd = standby?.get(src)?.separated;
+    const w = wanted(o.separation, artwork.swatches);
+    let sd = w ? pic.seps.get(w.key) : undefined;
+    let swatch = w?.swatch;
+    if (!sd?.sep?.texture) {
+      sd = standby?.get(src)?.separated;
+      swatch = standby?.get(src)?.swatch;
+    }
     const sep = sd?.sep;
     if (!sd || !sep?.texture) return null;
-    return { id: sd.id, texture: sep.texture, width: sep.width, height: sep.height };
+    /** @type {import("./scene.js").Picture} */
+    const out = { id: sd.id, texture: sep.texture, width: sep.width, height: sep.height };
+    if (!sd.drums) out.swatch = swatch;
+    if (sd.drums) {
+      const t = sep.textures;
+      out.drums = sd.drums;
+      out.packed = /** @type {1 | 2} */ (t.length);
+      if (t[1]) out.texture1 = t[1];
+    }
+    return out;
   }
 
   // A context lost and restored takes every separation with it: each picture is loaded and

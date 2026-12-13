@@ -96,8 +96,9 @@ export class Placed {
     const all = new Map([...this.held, ...standby.values()].map((h) => [h.separated, h.picture]));
     let pixels = 0;
     for (const [sd, pic] of all) {
+      // Pixels × the textures it holds (two for five or six inks; not made yet, as many as it needs).
       const [w, h] = sd.sep ? [sd.sep.width, sd.sep.height] : shrunk(...(pic.size ?? [0, 0]), L.imageSide);
-      pixels += w * h;
+      pixels += w * h * (sd.sep ? sd.sep.textures.length : Math.ceil(sd.inkCount / 4));
     }
     if (all.size > L.separations || pixels > L.separationPixels) standby.clear();
     const kept = new Set(standby.values());
@@ -236,7 +237,8 @@ export class Art {
         for (const pl of this.placed) pl.settle();
         this.moved();
       },
-      () => this.preparePictures(),
+      (form) => this.preparePictures(form),
+      (name) => this.press.drums.find((/** @type {any} */ d) => d.inkName === name)?.index ?? -1,
     );
     /** @type {(() => void)[]} */
     this.waiting = [];
@@ -367,9 +369,9 @@ export class Art {
   }
 
   /** Compiles what drawing pictures needs now, off the frame (called when one becomes ready). */
-  preparePictures() {
+  preparePictures(/** @type {true | 1 | 2} */ form = true) {
     if (!this._plates || !this.drawing) return;
-    this.drawing.prepare(this.press.drums.length, { own: this._own, image: true });
+    this.drawing.prepare(this.press.drums.length, { own: this._own, image: form });
   }
 
   /** A placement moved, changed, came, left or changed places: draw again. */
