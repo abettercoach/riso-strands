@@ -16,8 +16,9 @@ const APP = {
 };
 
 test("lean: each of the edges' three fields per ink is placed in the noise by whether it shows", () => {
-  const plain = printFragment(APP);
-  const lean = printFragment({ ...APP, lean: true });
+  const plain = printFragment({ ...APP, lean: false });
+  const lean = printFragment(APP);
+  assert.equal(printFragment({ ...APP, lean: true }), lean);
   assert.ok(!plain.includes("won") && !plain.includes("ron"));
   assert.equal(lean.split("float won = sign(A(fxWobble));").length, 2);
   assert.equal(lean.split("float ron = sign(A(fxEdges));").length, 2);
@@ -35,5 +36,5 @@ test("lean: each of the edges' three fields per ink is placed in the noise by wh
 
 test("lean: a print with no edges is the same shader", () => {
   const effects = (APP.effects ?? []).filter((e) => e !== "edges");
-  assert.equal(printFragment({ ...APP, effects, lean: true }), printFragment({ ...APP, effects }));
+  assert.equal(printFragment({ ...APP, effects }), printFragment({ ...APP, effects, lean: false }));
 });

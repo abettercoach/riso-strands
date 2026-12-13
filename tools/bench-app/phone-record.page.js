@@ -638,7 +638,12 @@
   //           may be filled (a scissor): what the artwork costs apart from filling pixels
   //   onedraw pass 2's instances all go in one draw, with the first draw's settings (the wrong
   //           picture): what the number of draws costs, the pixels filled staying about the same
-  const DIAGS = ["twice", "asks", "blank", "papers", "copy", "build", "onepx", "onedraw"];
+  //   flat    pass 2's shader does none of its shape arithmetic: every pixel a shape's box reaches
+  //           is written in full (the wrong picture): what a shape's arithmetic costs a pixel,
+  //           apart from reaching the pixel and writing it. (The shader carries a switch for it.)
+  //   noboxes the draws that are outlines only are left out: what the pixels inside an outline's
+  //           box cost (nearly all of them empty)
+  const DIAGS = ["twice", "asks", "blank", "papers", "copy", "build", "onepx", "onedraw", "flat", "noboxes"];
   const bareCopy = (/** @type {any} */ art) => {
     const p = art.p;
     const image = p.image;
@@ -796,7 +801,7 @@ void main() { o = texture(t, v); }`,
     }
   };
   /** Switches that are off in the engine as released: a recording leaves them off. */
-  const OFF_AFTER = ["reuse", "bare", "all", "lean"];
+  const OFF_AFTER = ["reuse", "bare", "all"];
   const diagnose = (/** @type {any} */ art) => {
     const which = new URLSearchParams(location.search).get("ab") ?? "";
     if ("_reuse" in art && art.press && "_bare" in art.press) together(art);
@@ -817,7 +822,7 @@ void main() { o = texture(t, v); }`,
       return;
     }
     /** @type {any} */
-    const st = { gl: null, inArt: false, inPasses: false, scissored: false, programs: 0, ptr: new Map(), u1: null, uv: null, twins: 0 };
+    const st = { gl: null, inArt: false, inPasses: false, scissored: false, programs: 0, ptr: new Map(), u1: null, uv: null, twins: 0, flatShader: null, flatProgram: null, flatLoc: null };
     R.diag = st;
     const install = (/** @type {any} */ gl) => {
       st.gl = gl;
@@ -830,6 +835,28 @@ void main() { o = texture(t, v); }`,
       const use = P.useProgram.bind(gl);
       const getP = P.getParameter.bind(gl);
       const isE = P.isEnabled.bind(gl);
+      // flat: pass 2's fragment shader gets a switch (uFlat) that writes every plate in full
+      // before any arithmetic; it's set each time the program comes into use.
+      if (which === "flat") {
+        const source = P.shaderSource.bind(gl);
+        const attach = P.attachShader.bind(gl);
+        gl.shaderSource = (/** @type {any} */ shader, /** @type {string} */ src) => {
+          if (src.includes("oMarks = vec4(vPinned") && src.includes("void main() {\n")) {
+            const writes = [...src.matchAll(/^ {2}o\w+ = vec4\([^\n]*\) \* uOn\[\d+\];$/gm)].map((m) =>
+              m[0].replaceAll("ramp * mk", "1.0").replaceAll("cutMark * mk", "0.0").replace(/\bmk\b/g, "1.0"),
+            );
+            src = src
+              .replace("uniform float uGrow;\n", "uniform float uGrow;\nuniform float uFlat;\n")
+              .replace("void main() {\n", `void main() {\n  if (uFlat > 0.5) {\n${writes.join("\n")}\n    return;\n  }\n`);
+            st.flatShader = shader;
+          }
+          return source(shader, src);
+        };
+        gl.attachShader = (/** @type {any} */ program, /** @type {any} */ shader) => {
+          if (shader === st.flatShader) st.flatProgram = program;
+          return attach(program, shader);
+        };
+      }
       const clear = P.clearBufferfv.bind(gl);
       // onepx: once the passes have cleared the plates and the depth, only one pixel may be filled.
       gl.clearBufferfv = (/** @type {number} */ buffer, /** @type {number} */ i, /** @type {any} */ v) => {
@@ -865,7 +892,12 @@ void main() { o = texture(t, v); }`,
           st.programs++;
           st.u1 = st.uv = null;
         }
-        return use(program);
+        use(program);
+        if (program && program === st.flatProgram) {
+          st.flatLoc ??= gl.getUniformLocation(program, "uFlat");
+          u1f(st.flatLoc, art._flat ? 1 : 0);
+        }
+        return;
       };
       gl.drawArraysInstanced = (/** @type {number} */ mode, /** @type {number} */ first, /** @type {number} */ count, /** @type {number} */ n) => {
         if (!st.inArt) return drawI(mode, first, count, n);
@@ -908,6 +940,17 @@ void main() { o = texture(t, v); }`,
       dr.draw = (/** @type {any} */ target, /** @type {any} */ frame, /** @type {any} */ o) => {
         if (art._onedraw && frame.draws.length > 1)
           frame = { ...frame, draws: [{ ...frame.draws[0], start: 0, count: frame.instances.length / 36 }] };
+        if (art._noboxes) {
+          // Kinds 5 and 6 are a rect's and an ellipse's outline (the artwork's scene.js KIND).
+          const outline = (/** @type {any} */ d) => {
+            for (let i = d.start; i < d.start + d.count; i++) {
+              const k = frame.instances[i * 36];
+              if (k !== 5 && k !== 6) return false;
+            }
+            return d.count > 0;
+          };
+          frame = { ...frame, draws: frame.draws.filter((/** @type {any} */ d) => !outline(d)) };
+        }
         st.inPasses = true;
         try {
           return inner(target, frame, o);
@@ -1460,7 +1503,7 @@ void main() { o = texture(t, v); }`,
     } catch (e) {
       rec.leanSame = { error: String(e) };
     } finally {
-      press._lean = false;
+      press._lean = true;
       press.view.zoom = zoom;
       press.time = time;
       press.print();
@@ -1598,15 +1641,16 @@ void main() { o = texture(t, v); }`,
       R.sync = null;
       rec.errors.push(`sync: ${e}`);
     }
-    // The lean print's shader is made before the clock starts, not in the first second it's on.
+    // The print's other shader (not lean) is made before the clock starts, not in the first
+    // second it's used.
     if (AB === "lean" && R.art?.press && "_lean" in R.art.press) {
       try {
-        R.art.press._lean = true;
+        R.art.press._lean = false;
         R.art.press.print();
       } catch (e) {
         rec.errors.push(`lean: ${e}`);
       } finally {
-        R.art.press._lean = false;
+        R.art.press._lean = true;
       }
     }
     rec.t0 = now();

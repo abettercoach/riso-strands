@@ -63,7 +63,9 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   the ink boils (pinholes, streaks, drift, mottle) and the paper and edges don't. `press.seed`
   makes the texture repeatable.
 - Edges also wander on the paper (part of `edges`, about 0.065 mm at full strength), shown by zoom
-  as above.
+  as above. Where the wander or the ragged edge doesn't show, the print reads its noise field at
+  one point in place of all over the noise: the same print, without what reading the noise far
+  apart from pixel to pixel costs zoomed out.
 - Experimental until M4.
 
 ## Artwork *(ADR-0011, `docs/artwork-schema.md`)*

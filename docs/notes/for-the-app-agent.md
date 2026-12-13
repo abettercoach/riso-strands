@@ -3,6 +3,17 @@
 A running list, kept on the library's side. Nothing here has been changed in the app's repo.
 Newest first; an item leaves the list when the app has taken it.
 
+## 2026-12-13
+
+### 3. Coming with the release after 0.3.0-fresh.3 (not cut yet): the print, zoomed out
+
+- Nothing to change in the app, the API or the picture: on the iPhone the print came out byte for
+  byte the same at six zooms, in four runs.
+- What it does: zoomed far out (zoom 0.13 and under), the print's part of a frame goes from 13 ms
+  to 6, and a frame while cards move from 20.4 ms to 16.9 (frames late: 74% to 30%). At the usual
+  zoom nothing shows either way.
+- Measured with 0.3.0-fresh.3 and the plain canvas (items 1 and 2), the same played session.
+
 ## 2026-12-12
 
 All numbers: an iPhone 15, the app's page with `?engine=beta`, cards dragged, the same recorded

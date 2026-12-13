@@ -49,7 +49,9 @@ export const EFFECTS = /** @type {const} */ ([
  *   and the run in its blue. The other channels are unused (the passes blend with alpha).
  * @property {boolean} [lean] Where none of the edges shows (the wander is shown from a zoom up,
  *   ADR-0013; the ragged edge fades out zoomed far out) their noise fields are read at one point
- *   in place of all over the noise: what's read is multiplied by a strength of 0 either way.
+ *   in place of all over the noise: what's read is multiplied by a strength of 0 either way, and
+ *   reading the noise far apart from pixel to pixel is slow (an iPhone, a print zoomed far out:
+ *   13 ms to 6). Default true; false reads them all over, for tests and A/Bs.
  */
 
 /** vec4s per run per ink in the Runs block: misregister, phase, phase pinned, cells, angle and flags. */
@@ -352,7 +354,7 @@ void main() {
   s += "  float zoom = A(zoom);\n  float tu = A(tu);\n";
   // Lean: 1 where the wander or the ragged edge shows, 0 where its strength is 0. A field's place
   // in the noise is multiplied by it: where nothing shows, every pixel reads the same texel.
-  const lean = !!config.lean && fx.has("edges");
+  const lean = config.lean !== false && fx.has("edges");
   if (lean) s += "  float won = sign(A(fxWobble));\n  float ron = sign(A(fxEdges));\n";
   for (let i = 0; i < n; i++) s += inkSource(i, screens[i], fx, baked, layout, pinned, cut, stillAt, lean);
   s += mixSource(n);

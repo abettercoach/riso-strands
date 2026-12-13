@@ -323,9 +323,9 @@ export class Press {
     this._bare = false;
     /**
      * The print reads the edges' noise fields at one point where they don't show (drumroll's
-     * `lean`): the same print, byte for byte. Off: an internal switch, for tests and A/Bs.
+     * `lean`): the same print, byte for byte. An internal switch: false for tests and A/Bs.
      */
-    this._lean = false;
+    this._lean = true;
     /** @type {ReturnType<typeof createCopy> | null} */
     this.copier = null;
     this.lastKey = "";
