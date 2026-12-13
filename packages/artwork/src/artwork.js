@@ -139,8 +139,6 @@ export class Art {
     this._plates = gl.getParameter(gl.MAX_DRAW_BUFFERS) > press.drums.length;
     /** Pass 1 settles the papers it can (frame.js). An internal switch, for tests and A/Bs. */
     this._settle = true;
-    /** The batching's grid is kept between frames (render.js). An internal switch, for tests and A/Bs. */
-    this._grid = true;
     /**
      * Placements that haven't changed keep the rows they emitted (scene.js), and only the others
      * are emitted again. Off: an internal switch, for tests and A/Bs.

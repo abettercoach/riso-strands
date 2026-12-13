@@ -38,6 +38,9 @@ export function frameBuilder(art) {
     };
     art.type.frame();
     const C = art.placed.length;
+    // Rows are noted and kept only in a frame that follows one with the same key: while the key
+    // changes every frame (a pan, a zoom) nothing kept could be used, and keeping costs.
+    let keeping = false;
     if (art._reuse) {
       // What every placement's rows depend on. (A pan or a zoom is in it: type is set by its size
       // on screen and by what's on the canvas, and the coverage map is in canvas pixels.)
@@ -56,12 +59,13 @@ export function frameBuilder(art) {
         art.type.gen,
         art.epoch,
       ].join("|");
-      if (key !== keep.key) {
+      keeping = key === keep.key;
+      if (!keeping) {
         keep.key = key;
         keep.of = new WeakMap();
       }
     }
-    const scene = buildScene(art.placed, art._reuse ? { ...ctx, keep, noting: art.type.noting } : ctx);
+    const scene = buildScene(art.placed, keeping ? { ...ctx, keep, noting: art.type.noting } : ctx);
     const { items, count } = scene;
     const flat = scene.data;
     // Per instance: its placement's depth (the first placed is the farthest) and whether it is pinned.
@@ -135,7 +139,7 @@ export function frameBuilder(art) {
       }
     }
     // Batches as today's renderer makes them, laid out in order.
-    const batches = batch(items, p.width, p.height, !art._grid);
+    const batches = batch(items, p.width, p.height);
     const instances = new Float32Array(count * STRIDE);
     const depth = new Float32Array(count * 2);
     /** @type {import("drumroll/draw").Draw[]} */

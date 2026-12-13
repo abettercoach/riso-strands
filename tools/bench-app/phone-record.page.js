@@ -754,21 +754,15 @@ void main() { o = texture(t, v); }`,
     };
   };
   // Switches of the engine's own that ?ab= reaches through the artwork: `bare` is the press's
-  // (its own copy of the print onto the canvas), `small` the two small savings together (that
-  // copy and the batching's kept grid), `all` those and the kept rows.
+  // (its own copy of the print onto the canvas), `all` that and the kept rows together.
   const together = (/** @type {any} */ art) => {
     /** @type {Record<string, (on: boolean) => void>} */
     const sets = {
       bare: (on) => {
         art.press._bare = on;
       },
-      small: (on) => {
-        art.press._bare = on;
-        art._grid = on;
-      },
       all: (on) => {
         art.press._bare = on;
-        art._grid = on;
         art._reuse = on;
       },
     };
@@ -785,7 +779,7 @@ void main() { o = texture(t, v); }`,
     }
   };
   /** Switches that are off in the engine as released: a recording leaves them off. */
-  const OFF_AFTER = ["reuse", "bare", "small", "all"];
+  const OFF_AFTER = ["reuse", "bare", "all"];
   const diagnose = (/** @type {any} */ art) => {
     const which = new URLSearchParams(location.search).get("ab") ?? "";
     if ("_reuse" in art && art.press && "_bare" in art.press) together(art);
@@ -1325,7 +1319,7 @@ void main() { o = texture(t, v); }`,
   // and how many bytes differ. Once, outside the frames that were timed.
   const copyCheck = (/** @type {any} */ rec) => {
     const press = R.art?.press;
-    if (!press || !("_bare" in press) || !["bare", "small", "all"].includes(AB ?? "")) return;
+    if (!press || !("_bare" in press) || !["bare", "all"].includes(AB ?? "")) return;
     try {
       const gl = /** @type {WebGL2RenderingContext} */ (R.art.p.drawingContext);
       const w = gl.drawingBufferWidth;
@@ -1369,11 +1363,7 @@ void main() { o = texture(t, v); }`,
   const abReport = (/** @type {any} */ rec) => {
     const F = rec.frames;
     if (!AB || !F.some((/** @type {number[]} */ f) => f[16] >= 0)) return;
-    if (R.art) {
-      R.art[`_${AB}`] = !DIAGS.includes(AB) && !OFF_AFTER.includes(AB);
-      // The kept grid is on in the engine as it is.
-      if (AB === "small" || AB === "all") R.art._grid = true;
-    }
+    if (R.art) R.art[`_${AB}`] = !DIAGS.includes(AB) && !OFF_AFTER.includes(AB);
     const mean = (/** @type {number[]} */ v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : Number.NaN);
     const med = (/** @type {number[]} */ v) => [...v].sort((x, y) => x - y)[v.length >> 1];
     /** Per block: the intervals after frames that moved cards and weren't waited for. @type {{on: number, ms: number[]}[]} */

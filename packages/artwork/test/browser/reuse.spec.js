@@ -1,7 +1,6 @@
-// Rows kept between frames (scene.js) and the batching's kept grid (render.js): the frame an
-// artwork builds with them is the frame it builds without, value for value, through a session of
-// cards moved over each other, turned, put on top, taken off, put back, edited, pinned, and the
-// view panned and zoomed.
+// Rows kept between frames (scene.js): the frame an artwork builds with them is the frame it builds
+// without, value for value, through a session of cards moved over each other, turned, put on top,
+// taken off, put back, edited, pinned, and the view panned and zoomed.
 import { expect, test } from "@playwright/test";
 import { sketch } from "./helpers.js";
 
@@ -60,12 +59,11 @@ const SESSION = `
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
     return true;
   };
-  /** How a frame built with the switches on differs from one built with them off ("" if not at all), and how many placements' rows were kept. */
+  /** How a frame built with the switch on differs from one built with it off ("" if not at all), and how many placements' rows were kept. */
   const differ = (on) => {
     Object.assign(art, on);
     const a = art.buildFrame();
     art._reuse = false;
-    art._grid = false;
     const b = art.buildFrame();
     const what = [];
     if (!same(a.frame.instances, b.frame.instances)) what.push("instances");
@@ -86,14 +84,13 @@ const SESSION = `
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return px;
   });
-  /** Bytes of the plates that differ between a draw with the switches on and one with them off. */
+  /** Bytes of the plates that differ between a draw with the switch on and one with it off. */
   const platesDiffer = (on) => {
     Object.assign(art, on);
     art.lastKey = "";
     art.draw();
     const a = plates();
     art._reuse = false;
-    art._grid = false;
     art.lastKey = "";
     art.draw();
     const b = plates();
@@ -119,7 +116,7 @@ test("rows kept between frames: the frame is the one built from nothing, through
          // New type (a card put on, or edited) is set over a few frames: the session waits for it,
          // as an app's frames would come anyway, and what's kept meanwhile is checked each frame.
          for (let f = 0; f < 60; f++) {
-           const d = differ({ _reuse: true, _grid: true });
+           const d = differ({ _reuse: true });
            out.steps++;
            if (d.what) out.wrong.push(n + " " + did + ": " + d.what);
            out.kept += d.kept;
@@ -131,7 +128,7 @@ test("rows kept between frames: the frame is the one built from nothing, through
            await tick();
          }
          if (n % 20 === 19) {
-           const q = platesDiffer({ _reuse: true, _grid: true });
+           const q = platesDiffer({ _reuse: true });
            out.plates += q.n;
            out.set += q.set;
          }
@@ -170,11 +167,13 @@ test("rows kept between frames: a card drawn over another's type, and off it aga
        const over = art.place(card(2), { x: 260, y: 190 });
        cards.push(under, over);
        await settle();
+       // (The first frame with the switch on keeps nothing: rows are kept from a frame that follows one like it.)
+       differ({ _reuse: true });
        const out = { wrong: [], kept: [], instances: [] };
        for (const [x, y] of [[260, 190], [260, 190], [180, 82], [140, 82], [102, 82], [102, 82], [140, 82], [260, 190], [260, 190]]) {
          over.move({ x, y });
          for (let f = 0; f < 60; f++) {
-           const d = differ({ _reuse: true, _grid: true });
+           const d = differ({ _reuse: true });
            if (d.what) out.wrong.push(x + ": " + d.what);
            if (!art.type.pending) { out.kept.push(d.kept); out.instances.push(d.instances); break; }
            await tick();
@@ -199,52 +198,74 @@ test("rows kept between frames: fields set by hand need changed(), which keeps n
      return (async () => {
        await art.type.fontsReady;
        await settle();
-       const first = differ({ _reuse: true, _grid: true });
-       const still = differ({ _reuse: true, _grid: true });
+       // The first frame with the switch on keeps nothing (rows are kept from a frame that follows
+       // one like it), the second keeps what it emits, the third uses it.
+       const first = differ({ _reuse: true });
+       const second = differ({ _reuse: true });
+       const still = differ({ _reuse: true });
        cards[0].x += 40;
        art.changed();
-       const after = differ({ _reuse: true, _grid: true });
+       const after = differ({ _reuse: true });
        // Where the card now lies, type may be set that wasn't before: once that's done, all is kept again.
        let then = after;
        for (let f = 0; f < 60; f++) {
-         then = differ({ _reuse: true, _grid: true });
+         then = differ({ _reuse: true });
          if (!art.type.pending) break;
          await tick();
        }
        // The frame that put the last new stamp in the atlas keeps that card's rows from the next on.
-       differ({ _reuse: true, _grid: true });
-       then = differ({ _reuse: true, _grid: true });
+       differ({ _reuse: true });
+       then = differ({ _reuse: true });
        // Fonts changing (type measures and draws again) keeps nothing either.
        art.fontsChanged();
-       const fonts = differ({ _reuse: true, _grid: true });
-       return { first, still, after, then, fonts, placed: art.placed.length };
+       const fonts = differ({ _reuse: true });
+       return { first, second, still, after, then, fonts, placed: art.placed.length };
      })();`,
   );
-  expect(r.still.what + r.after.what + r.then.what).toBe("");
+  expect(r.first.what + r.second.what + r.still.what + r.after.what + r.then.what).toBe("");
+  expect(r.first.kept + r.second.kept).toBe(0);
   expect(r.still.kept).toBe(r.placed);
   expect(r.after.kept).toBe(0);
   expect(r.then.kept).toBe(r.placed);
   expect(r.fonts.kept).toBe(0);
 });
 
-test("the batching's kept grid: the same frame as a grid made for each call", async ({ page }) => {
+test("rows kept between frames: nothing is kept while the view moves, nor in the frame it stops in", async ({
+  page,
+}) => {
+  // A pan changes what all rows depend on every frame: what one frame kept the next couldn't use,
+  // so those frames are built as with the switch off. The frame after the view stops keeps what
+  // it emits, and the one after that uses it.
   const r = await sketch(
     page,
     `${SESSION}
      return (async () => {
        await art.type.fontsReady;
        await settle();
-       const wrong = [];
-       for (let n = 0; n < 60; n++) {
-         step(n);
-         const d = differ({ _reuse: false, _grid: true });
-         if (d.what) wrong.push(n + ": " + d.what);
-       }
-       return { wrong, plates: platesDiffer({ _reuse: false, _grid: true }).n };
+       const out = { wrong: [], kept: [], noted: [], placed: art.placed.length };
+       const start = art.type.noting.start;
+       let notes = 0;
+       art.type.noting.start = function () { notes++; return start.call(this); };
+       const see = () => {
+         notes = 0;
+         const d = differ({ _reuse: true });
+         if (d.what) out.wrong.push(d.what);
+         out.kept.push(d.kept);
+         out.noted.push(notes);
+       };
+       see(); see(); see();
+       for (let i = 0; i < 4; i++) { press.view.x += 3; see(); }
+       see(); see();
+       cards[0].move({ x: cards[0].x + 5, y: cards[0].y });
+       see();
+       return out;
      })();`,
   );
   expect(r.wrong).toEqual([]);
-  expect(r.plates).toBe(0);
+  // Three frames still, four of a pan, two still, one with a card moved.
+  expect(r.kept).toEqual([0, 0, r.placed, 0, 0, 0, 0, 0, r.placed, r.placed - 1]);
+  // Type is noted only in the frames that keep what they emit (every placement, then the one moved).
+  expect(r.noted).toEqual([0, r.placed, 0, 0, 0, 0, 0, r.placed, 0, 1]);
 });
 
 test("rows kept between frames: stamps handed back by a full atlas aren't used again", async ({ page }) => {
@@ -303,10 +324,12 @@ test("rows kept between frames: type set with no paper anywhere is set again whe
        cards.length = 0;
        const words = art.place(doc([{ type: "text", x: 0, y: 0, w: 130, h: 50, text: "words with no paper", font: "Space Grotesk", size: 16, inset: 0, inks: { 0: 1 } }]), { x: 120, y: 100 });
        await settle();
+       // (The first frame with the switch on keeps nothing: rows are kept from a frame that follows one like it.)
+       differ({ _reuse: true });
        const out = { wrong: [], kept: [], instances: [] };
        const see = async () => {
          for (let f = 0; f < 60; f++) {
-           const d = differ({ _reuse: true, _grid: true });
+           const d = differ({ _reuse: true });
            if (d.what) out.wrong.push(d.what);
            if (!art.type.pending) { out.kept.push(d.kept); out.instances.push(d.instances); break; }
            await tick();
