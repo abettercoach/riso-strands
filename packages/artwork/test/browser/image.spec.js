@@ -184,3 +184,56 @@ test("loadImage fetches http(s) URLs, and refuses what it should, always by reje
     expect(r.out[k].message, k).toMatch(re);
   }
 });
+
+test("loadImage reads a body without a length only up to the byte limit, finds a JPEG's size past large segments, and holds a picture to its declared size and the budget", async ({
+  page,
+}) => {
+  const r = await withLoader(
+    page,
+    `const L = riso.artwork.loadImage;
+     const out = {};
+     // A body that never ends, with no Content-Length: read until past the limit, then given up.
+     let pulled = 0;
+     const fetch0 = window.fetch;
+     window.fetch = async () => new Response(new ReadableStream({
+       pull(c) { pulled++; c.enqueue(new Uint8Array(64 * 1024)); },
+     }), { headers: { "content-type": "image/png" } });
+     out.endless = await Promise.race([
+       L("https://pictures.test/endless.png", { imageBytes: 1 << 20 }).then(() => "loaded", (e) => e.message),
+       new Promise((res) => setTimeout(() => res("still reading after 3 s"), 3000)),
+     ]);
+     out.pulled = pulled;
+     window.fetch = fetch0;
+
+     // A JPEG with 320 KB of APP2 segments (as an ICC profile would be) before its start of frame.
+     const jpeg = Uint8Array.from(atob(picture(40, 30, "image/jpeg").split(",")[1]), (c) => c.charCodeAt(0));
+     const seg = (n) => { const s = new Uint8Array(n + 4); s[0] = 0xff; s[1] = 0xe2; s[2] = (n + 2) >> 8; s[3] = (n + 2) & 255; return s; };
+     const join = (parts) => { const t = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let i = 0; for (const p of parts) { t.set(p, i); i += p.length; } return t; };
+     const b64 = (b) => { let s = ""; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };
+     const fat = join([jpeg.subarray(0, 2), ...Array.from({ length: 5 }, () => seg(65000)), jpeg.subarray(2)]);
+     const fatUrl = "data:image/jpeg;base64," + b64(fat);
+     out.fat = await L(fatUrl).then((x) => [x.width, x.height], (e) => e.message);
+     // More segments than any picture has, each tiny: refused, not walked forever.
+     const many = join([jpeg.subarray(0, 2), ...Array.from({ length: 2000 }, () => seg(2)), jpeg.subarray(2)]);
+     out.many = await L("data:image/jpeg;base64," + b64(many)).then(() => "loaded", (e) => e.message);
+
+     // The header's size is what counts.
+     const good = picture(40, 30);
+     out.declared = await L(good, {}, { size: [40, 30] }).then((x) => [x.width, x.height], (e) => e.message);
+     out.lied = await L(good, {}, { size: [1, 1] }).then(() => "loaded", (e) => e.message);
+     const budget = { pixels: 40 * 30 * 2 + 5 };
+     out.budget = [];
+     for (let i = 0; i < 3; i++) out.budget.push(await L(good, {}, { budget }).then(() => "loaded", (e) => e.message));
+     out.left = budget.pixels;
+     return out;`,
+  );
+  expect(r.endless).toMatch(/more than 1048576 bytes/);
+  expect(r.pulled).toBeLessThan(40);
+  expect(r.fat).toEqual([40, 30]);
+  expect(r.many).toMatch(/isn't a PNG, JPEG or WebP/);
+  expect(r.declared).toEqual([40, 30]);
+  expect(r.lied).toMatch(/is 40 × 30, not the 1 × 1 the artwork says/);
+  expect(r.budget.slice(0, 2)).toEqual(["loaded", "loaded"]);
+  expect(r.budget[2]).toMatch(/past the artwork's pixels of images in all/);
+  expect(r.left).toBe(5);
+});

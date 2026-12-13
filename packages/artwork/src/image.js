@@ -7,6 +7,39 @@
 
 import { LIMITS, srcProblem } from "./schema.js";
 
+/** Segments a JPEG may have before its start of frame (an ICC profile takes up to 255). */
+const JPEG_SEGMENTS = 1024;
+
+/**
+ * A response's body, read chunk by chunk and given up on past `max` bytes, whatever its
+ * Content-Length says.
+ * @param {Response} response @param {number} max
+ */
+async function bodyOf(response, max) {
+  if (!response.body) return new Uint8Array(await response.arrayBuffer());
+  const reader = response.body.getReader();
+  /** @type {Uint8Array[]} */
+  const chunks = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      reader.cancel().catch(() => {});
+      throw new Error(`riso-strands-artwork: image more than ${max} bytes`);
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
+}
+
 /**
  * A picture's size from its header, before decoding it: PNG, JPEG or WebP. Null if it's none of
  * them or the header is cut short.
@@ -24,9 +57,12 @@ export function pictureSize(b) {
   if (b.length >= 24 && u32(0) === 0x89504e47 && u32(4) === 0x0d0a1a0a && ascii(12, 4) === "IHDR")
     return [u32(16), u32(20)];
   if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
-    // Markers to a start of frame (SOF0–15 but DHT C4, JPG C8 and DAC CC), which holds the size.
+    // Markers to a start of frame (SOF0–15 but DHT C4, JPG C8 and DAC CC), which holds the size,
+    // stepping from segment to segment however long they are (ICC profiles and XMP can be large),
+    // but over no more than JPEG_SEGMENTS of them.
     let i = 2;
-    while (i + 9 < b.length) {
+    let segments = 0;
+    while (i + 9 < b.length && segments++ < JPEG_SEGMENTS) {
       if (b[i] !== 0xff) return null;
       const m = b[i + 1];
       if (m === 0xff) {
@@ -60,11 +96,16 @@ export function pictureSize(b) {
  * false. Rejects (never throws) on a refused `src`, more than `limits.imageBytes` bytes, more than
  * `limits.imagePixels` pixels before shrinking, or a picture that doesn't decode. The bitmap keeps
  * straight alpha (premultiplyAlpha "none"), as a separation reads it.
+ *
+ * Its size is read from its header before decoding, and that is the size that counts: given
+ * `options.size`, a picture of another size is refused; given `options.budget`, its pixels are
+ * taken from the budget's, and a picture past what's left is refused.
  * @param {string} src
  * @param {Partial<typeof LIMITS>} [limits]
+ * @param {{size?: [number, number], budget?: {pixels: number}}} [options]
  * @returns {Promise<{bitmap: ImageBitmap, width: number, height: number}>}
  */
-export async function loadImage(src, limits = {}) {
+export async function loadImage(src, limits = {}, options = {}) {
   const L = { ...LIMITS, ...limits };
   const problem = typeof src === "string" ? srcProblem(src, L) : "must be a string";
   if (problem) throw new Error(`riso-strands-artwork: image src ${problem}`);
@@ -72,15 +113,24 @@ export async function loadImage(src, limits = {}) {
   if (!response.ok) throw new Error(`riso-strands-artwork: image ${response.status} ${response.statusText}`);
   const declared = Number(response.headers.get("content-length"));
   if (declared > L.imageBytes) throw new Error(`riso-strands-artwork: image more than ${L.imageBytes} bytes`);
-  const blob = await response.blob();
-  if (blob.size > L.imageBytes)
-    throw new Error(`riso-strands-artwork: image more than ${L.imageBytes} bytes`);
-  const size = pictureSize(new Uint8Array(await blob.slice(0, 256 * 1024).arrayBuffer()));
+  const bytes = await bodyOf(response, L.imageBytes);
+  const size = pictureSize(bytes);
   if (!size) throw new Error("riso-strands-artwork: image isn't a PNG, JPEG or WebP");
-  if (size[0] * size[1] > L.imagePixels)
+  const [w, h] = size;
+  if (w * h > L.imagePixels)
+    throw new Error(`riso-strands-artwork: image ${w} × ${h} is more than ${L.imagePixels} pixels`);
+  if (options.size && (options.size[0] !== w || options.size[1] !== h))
     throw new Error(
-      `riso-strands-artwork: image ${size[0]} × ${size[1]} is more than ${L.imagePixels} pixels`,
+      `riso-strands-artwork: image is ${w} × ${h}, not the ${options.size[0]} × ${options.size[1]} the artwork says`,
     );
+  if (options.budget) {
+    if (w * h > options.budget.pixels)
+      throw new Error(
+        `riso-strands-artwork: image ${w} × ${h} is past the artwork's pixels of images in all`,
+      );
+    options.budget.pixels -= w * h;
+  }
+  const blob = new Blob([bytes]);
   /** @type {ImageBitmap} */
   let bitmap;
   try {
