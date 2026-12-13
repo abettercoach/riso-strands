@@ -557,6 +557,8 @@ export function createTypesetter(p, options) {
   }
   function pump() {
     const t0 = performance.now();
+    // Setting type ahead counts bars that no frame drew: the last frame's count is kept.
+    const bars = state.bars;
     preparing = true;
     try {
       while (ahead.length && performance.now() - t0 < AHEAD_MS) {
@@ -575,7 +577,7 @@ export function createTypesetter(p, options) {
       }
     } finally {
       preparing = false;
-      state.bars = 0;
+      state.bars = bars;
     }
     if (ahead.length) setTimeout(pump, 0);
     else {
