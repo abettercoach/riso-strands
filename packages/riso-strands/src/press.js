@@ -316,11 +316,11 @@ export class Press {
     this.cache = p.createFramebuffer({ antialias: false, depth: false });
     /**
      * The print is put onto the canvas by the press's own copy (copy.js) in place of p5's image().
-     * Off: an internal switch, for tests and A/Bs. Where the print is stretched to the canvas, a
+     * An internal switch: false for tests and A/Bs. Where the print is stretched to the canvas, a
      * value that lies halfway between two bytes can round the other way from p5's, by one step:
      * how often depends on the GPU (copy.spec.js).
      */
-    this._bare = false;
+    this._bare = true;
     /**
      * The print reads the edges' noise fields at one point where they don't show (drumroll's
      * `lean`): the same print, byte for byte. An internal switch: false for tests and A/Bs.

@@ -12,6 +12,8 @@ const SESSION = `
   p.resizeCanvas(420, 300);
   const press = riso.createPress(p, { inks: ["black", "blue", "red"], screens: "grain", units: "px" });
   const art = riso.artwork(press, { fonts: ${FONTS} });
+  // On by default; these tests switch it on themselves, from a frame built without it.
+  art._reuse = false;
   const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", swatches: { edge: { inks: { 0: 1 } } }, items });
   let seed = 11;
   const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;

@@ -141,9 +141,10 @@ export class Art {
     this._settle = true;
     /**
      * Placements that haven't changed keep the rows they emitted (scene.js), and only the others
-     * are emitted again. Off: an internal switch, for tests and A/Bs.
+     * are emitted again: the same frame, value for value. An internal switch: false for tests
+     * and A/Bs.
      */
-    this._reuse = false;
+    this._reuse = true;
     /**
      * Pass 2 is drawn by the shaders' own form (drumroll's `own`: each pixel works out only what
      * its own shape needs): the same plates, byte for byte. Off: an internal switch, for tests and A/Bs.
