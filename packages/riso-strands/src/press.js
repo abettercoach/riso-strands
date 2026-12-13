@@ -2,6 +2,7 @@
 // overlap colors current, and prints through the generated shader.
 
 import { createEngine, getInk, linearToSrgb8, MAX_DRUMS, neugebauerPrimaries, xyzToLab } from "drumroll";
+import { createCopy } from "./copy.js";
 import { createComposer } from "./print/compose.js";
 import { fit } from "./print/draw.js";
 import { blueNoiseTexture, NOISE_TILE, noiseTexture } from "./print/noise.js";
@@ -313,6 +314,15 @@ export class Press {
      */
     this.engine = null;
     this.cache = p.createFramebuffer({ antialias: false, depth: false });
+    /**
+     * The print is put onto the canvas by the press's own copy (copy.js) in place of p5's image().
+     * Off: an internal switch, for tests and A/Bs. Where the print is stretched to the canvas the
+     * two can round a value that lies halfway between two bytes differently (p5's quad reaches the
+     * canvas's corners to within float error, the copy exactly): one step, in a share of the bytes.
+     */
+    this._bare = false;
+    /** @type {ReturnType<typeof createCopy> | null} */
+    this.copier = null;
     this.lastKey = "";
     /** @type {{key: string, P: number[][]}} */
     this.colors = { key: "", P: [] };
@@ -760,6 +770,12 @@ export class Press {
       target.begin();
       blit();
       target.end();
+    } else if (this._bare && this.cache.colorTexture) {
+      // Onto the canvas: cleared as before, then the press's own copy. (The depth buffer stays
+      // cleared, where p5's image() left its plane in it.)
+      p.clear();
+      this.copier ??= createCopy(/** @type {WebGL2RenderingContext} */ (p.drawingContext));
+      this.copier.draw(this.cache.colorTexture);
     } else {
       blit();
     }
@@ -779,6 +795,8 @@ export class Press {
   remove() {
     this.printer?.remove();
     this.engine?.remove();
+    this.copier?.remove();
+    this.copier = null;
     this.plates = null;
     for (const d of this.drums) d.remove();
     this.composer.remove();
