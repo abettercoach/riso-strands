@@ -5,17 +5,24 @@ Newest first; an item leaves the list when the app has taken it.
 
 ## 2026-12-13
 
-### 3. Take 0.3.0-fresh.4 in place of 0.3.0-fresh.3: the print, zoomed out
+### 3. Take 0.3.0-fresh.5 in place of 0.3.0-fresh.3: the same picture for less
 
-- `release/riso-strands-0.3.0-fresh.4.zip` (the folder is not in git: ask the owner for the zip).
-  It carries everything in 0.3.0-fresh.3, so an app that hasn't taken that one takes this one;
-  items 1 and 2 below hold as written.
-- Nothing to change in the app, the API or the picture: on the iPhone the print came out byte for
-  byte the same at six zooms, in four runs.
-- What it does: zoomed far out (zoom 0.13 and under), the print's part of a frame goes from 13 ms
-  to 6, and a frame while cards move from 20.4 ms to 16.9 (frames late: 74% to 30%). At the usual
-  zoom nothing shows either way.
-- Measured with 0.3.0-fresh.3 and the plain canvas (items 1 and 2), the same played session.
+- `release/riso-strands-0.3.0-fresh.5.zip` (the folder is not in git: ask the owner for the zip).
+  It carries everything in 0.3.0-fresh.3 and 0.3.0-fresh.4, so an app that hasn't taken those
+  takes this one; items 1 and 2 below hold as written.
+- Nothing to change in the app, the API or the picture. On the iPhone the plates and the canvas
+  came out byte for byte the same in every run, and the owner looked at the app with it.
+- What it does, measured with the plain canvas (item 2) in the same played session:
+  - Zoomed far out (zoom 0.13 and under), the print's part of a frame goes from 13 ms to 6
+    (0.3.0-fresh.4's lean print).
+  - Rows kept for placements that haven't changed, the press's own copy onto the canvas, and a
+    second artwork pass in which each pixel works out only its own shape: together a frame while
+    cards move goes from 18.6 ms to 17.2 (54 a second to 58), and frames that come late from 49%
+    to 31% at the usual zoom, 57% to 35% zoomed in.
+- As before, a placement's fields set by hand need `art.changed()`; placements changed through the
+  artwork's own calls are followed by themselves. Nothing new is asked.
+- Only if the app ever draws in 3D onto the print's canvas after `press.print()`: the canvas's
+  depth buffer is now left cleared there. Overlays on other canvases are not affected.
 
 ## 2026-12-12
 

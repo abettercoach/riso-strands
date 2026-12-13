@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.0-fresh.5 (2026-12-13), side line (next/fresh): not a beta
+
+Three changes that draw the same picture for less, now on. Nothing for an app to set.
+
+- Artwork rows are kept: a placement that hasn't changed keeps the rows it emitted, and only the
+  others are emitted again. Nothing is kept while the view moves.
+- The press puts the print onto the canvas with its own copy, in place of p5's `image()`.
+- The artwork's second pass has each pixel work out only what its own shape needs: the distance of
+  its kind, type's lookup for type only, a gradient's ramp where there is one, the clip only for a
+  shape that has one.
+- In an app on an iPhone 15, the same scripted session with these switched on and off each second:
+  - All three: a frame while cards move goes from 18.6 ms to 17.2 (54 a second to 58). Frames that
+    come late go from 49% to 31% at the usual zoom, from 57% to 35% zoomed in and from 37% to 15%
+    zoomed far out.
+  - Kept rows and the copy alone: 0.96 ms less a frame (the artwork's script from 3.2 ms to 2.3).
+  - The second pass alone: about 2 ms less a frame zoomed in; at the usual zoom between nothing
+    and 0.6 ms.
+  - The same picture: on the phone 0 of 26.2 million bytes of the plates differ at four zooms, and
+    0 of 9.8 million bytes of the canvas, in every run.
+- Two things a sketch could notice. The copy leaves the canvas's depth buffer cleared, where p5's
+  `image()` left a plane in it: this shows only if a sketch draws in 3D onto the canvas after the
+  print. And where the print is stretched to the canvas, a value halfway between two bytes can
+  round the other way from p5's by one step on some GPUs (none on that phone).
+- To compare, each has an internal switch: `art._reuse`, `press._bare`, `art._own` (false is the
+  old way).
+
 ## 0.3.0-fresh.4 (2026-12-13), side line (next/fresh): not a beta
 
 - The print costs less zoomed far out. Where an edge effect doesn't show (the wander under zoom
