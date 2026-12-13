@@ -659,15 +659,84 @@
   //   pflat   the print's shader writes every pixel grey without its arithmetic or its texture
   //           reads (the wrong picture): what the print's arithmetic costs, apart from reaching
   //           the pixels and what comes after.
+  //   pnoise  the print reads none of its noise fields (the wander, the edges, streaks, drift, the
+  //           paper's tooth and formation take 0.5 everywhere: the wrong picture): what the noise
+  //           texture's reads cost, with five inks 13 a pixel and 3 more for each ink it has
+  //   ptable  the print reads no overprint table (the colour is a grey from the inks' coverage:
+  //           the wrong picture): what the table's reads cost, 4 a pixel with five inks
+  //   pscreen an ink's coverage goes to the table as the plate holds it: no screen, no ink-film
+  //           effects, no pinholes (the wrong picture where there is ink): what a pixel with ink
+  //           costs beyond a pixel of bare paper
+  //   skiptable   the table is read only for the overprints that have a weight at the pixel (a
+  //           read weighted by 0 adds 0: with five inks 3 of the 4 reads wherever the last two
+  //           inks are absent, bare paper included). Meant to be the same print.
+  //   skipink an ink that no draw of the artwork's last frame added to its plate is left out of
+  //           the print: its registration, its wander's two noise reads and its plate's read, for
+  //           every pixel (its coverage is 0 everywhere). Meant to be the same print.
+  // The print's last five are a second body of the print shader's main() under a switch (uPVar),
+  // the first body being the shader's own lines. After a recording of skiptable or skipink the
+  // print is made both ways on the device at six zooms and the canvas compared byte for byte.
+  // (Tried and left out: the wander's noise read only where the wander shows. The same reads under
+  // a test came out a few bytes different on a Mac's GPU.)
   // After a recording of bykind, clipif, clipvs or pix the plates are drawn both ways on the device
   // at four zooms and compared byte for byte.
-  const DIAGS = ["twice", "asks", "blank", "papers", "copy", "build", "onepx", "onedraw", "flat", "noboxes", "bykind", "noclip", "nomask", "clipif", "clipvs", "pix", "pflat"];
+  const DIAGS = ["twice", "asks", "blank", "papers", "copy", "build", "onepx", "onedraw", "flat", "noboxes", "bykind", "noclip", "nomask", "clipif", "clipvs", "pix", "pflat", "pnoise", "ptable", "pscreen", "skiptable", "skipink"];
   /** The switches pass 2's patched shader carries, and each one's number in its uVar (0: as it is). @type {Record<string, number>} */
   const PIX = { bykind: 1, noclip: 2, nomask: 3, clipif: 4, clipvs: 5, pix: 6 };
   /** Those meant to draw the same picture. */
   const PIX_SAME = ["bykind", "clipif", "clipvs", "pix"];
   /** Whether pix takes the clip's cos and sin from the vertex shader, as clipvs does. */
   const PIX_VS = true;
+  /** The print's switches: each a second body of the print shader's main(), used while uPVar is 1. */
+  const PRINT = ["pnoise", "ptable", "pscreen", "skiptable", "skipink"];
+  /** Those meant to make the same print. */
+  const PRINT_SAME = ["skiptable", "skipink"];
+  // The print shader with main()'s body twice: its own lines while uPVar is 0, and the lines as
+  // the switch changes them while it is 1 (two bodies, not a test at each line: a compiler may
+  // work out both sides of a small test, and then nothing would be left out).
+  const printSource = (/** @type {string} */ src, /** @type {string} */ which) => {
+    const top = "out vec4 color;\nvoid main() {\n";
+    const c = src.indexOf(top);
+    const body = src.slice(c + top.length, src.lastIndexOf("}"));
+    const inks = (body.match(/^ {2}float a\d+ = 0\.0;$/gm) ?? []).length;
+    let alt = body;
+    let n = 0;
+    if (which === "pnoise") {
+      alt = body.replace(/texture\(uNoise, \([^;]*?\) \/ [0-9.]+\)\.[rgb]/g, () => {
+        n++;
+        return "0.5";
+      });
+      if (alt.includes("uNoise")) n = 0;
+    } else if (which === "ptable") {
+      const grey = `  acc = vec3(1.0 - (${Array.from({ length: inks }, (_, i) => `a${i}`).join(" + ")}) / ${inks}.0);\n`;
+      alt = body.replace(/^ {2}acc \+= texture\(uTable, [^\n]*;\n/gm, () => (n++ ? "" : grey));
+    } else if (which === "pscreen") {
+      alt = body.replace(/^ {2}float a(\d+) = 0\.0;\n {2}if \(v\1 > 0\.0\) \{\n[\s\S]*?\n {2}\}\n/gm, (_, i) => {
+        n++;
+        return `  float a${i} = v${i};\n`;
+      });
+      if (n !== inks) n = 0;
+    } else if (which === "skiptable") {
+      // Each read's weight is a product of an ink's coverage or of what it leaves: a factor of 0
+      // makes the read's share 0 exactly, whatever was read.
+      alt = body.replace(/^ {2}(acc \+= texture\(uTable, [^\n]*;)\n/gm, (_, line) => {
+        const on = [...line.matchAll(/ \* (?:\(1\.0 - (a\d+)\)|(a\d+))/g)].map((m) => (m[1] ? `${m[1]} < 1.0` : `${m[2]} > 0.0`));
+        if (!on.length) return `  ${line}\n`;
+        n++;
+        return `  if (${on.join(" && ")}) ${line}\n`;
+      });
+    } else if (which === "skipink") {
+      // An ink's lines, from its registration to its coverage, under a test of uPInk (1: a draw
+      // added ink to its plate). Left out, its coverage is the 0 it would have come to.
+      alt = body.replace(/^ {2}\/\/ Ink (\d+)\n([\s\S]*?)^ {2}float a\1 = 0\.0;\n( {2}if \(v\1 > 0\.0\) \{\n[\s\S]*?\n {2}\}\n)/gm, (_, i, before, block) => {
+        n++;
+        return `  // Ink ${i}\n  float a${i} = 0.0;\n  if (uPInk[${i}] > 0.5) {\n${before}${block}  }\n`;
+      });
+      if (n !== inks) n = 0;
+    }
+    if (c < 0 || !n) throw new Error(`${which}: the print shader isn't as expected`);
+    return `${src.slice(0, c)}uniform float uPVar;\nuniform float uPInk[${Math.max(inks, 1)}];\n${top}  if (uPVar < 0.5) {\n${body}  } else {\n${alt}  }\n}\n`;
+  };
   // bykind: the rest of pass 2's main(), from the shape's kind on, with each kind's arithmetic
   // under its own branch. What every other kind contributes today is multiplied by 0, so the
   // numbers are the same; the lines are the shader's own, moved.
@@ -750,10 +819,10 @@
   };
   // The shaders are patched as they're given to the GPU, whenever that is: pass 2's two (the
   // vertex shader passes the clip's cos and sin on), or the print's for pflat.
-  /** @type {{which: string, pass2: any, programs: Map<any, any>, prints: Set<any>, printPrograms: Map<any, any>, force: number | null}} */
-  const patched = { which: new URLSearchParams(location.search).get("ab") ?? "", pass2: null, programs: new Map(), prints: new Set(), printPrograms: new Map(), force: null };
+  /** @type {{which: string, pass2: any, programs: Map<any, any>, prints: Set<any>, printPrograms: Map<any, any>, force: number | null, forceP: number | null, inks: Float32Array | null, inkLocs: Map<any, any>}} */
+  const patched = { which: new URLSearchParams(location.search).get("ab") ?? "", pass2: null, programs: new Map(), prints: new Set(), printPrograms: new Map(), force: null, forceP: null, inks: null, inkLocs: new Map() };
   R.patched = patched;
-  if (patched.which in PIX || patched.which === "pflat") {
+  if (patched.which in PIX || patched.which === "pflat" || PRINT.includes(patched.which)) {
     const P = WebGL2RenderingContext.prototype;
     const source = P.shaderSource;
     const attach = P.attachShader;
@@ -763,6 +832,11 @@
           const top = "out vec4 color;\nvoid main() {\n";
           if (src.includes("uniform sampler2D uPlate0;") && src.includes(top)) {
             src = src.replace(top, `uniform float uPFlat;\n${top}  if (uPFlat > 0.5) {\n    color = vec4(0.5, 0.5, 0.5, 1.0);\n    return;\n  }\n`);
+            patched.prints.add(shader);
+          }
+        } else if (PRINT.includes(patched.which)) {
+          if (src.includes("uniform sampler2D uPlate0;") && src.includes("out vec4 color;\nvoid main() {\n")) {
+            src = printSource(src, patched.which);
             patched.prints.add(shader);
           }
         } else if (src.includes("flat out vec4 c1;\n") && src.includes("  gl_Position = place(q, iPlace.x);\n")) {
@@ -967,6 +1041,37 @@ void main() { o = texture(t, v); }`,
       };
       return;
     }
+    // skipink: which plates the artwork's last draw added ink to (a draw that knocks out, or writes
+    // only the cut, adds none; an inverted drum prints where its plate is empty, so it always counts).
+    if (which === "skipink") {
+      const watch = (/** @type {any} */ drawing) => {
+        const draw = drawing.draw;
+        drawing.draw = (/** @type {any} */ target, /** @type {any} */ f, /** @type {any} */ o) => {
+          if (target === art.plates) {
+            const on = new Float32Array(target.inks);
+            for (const d of f.draws) {
+              if (!d.count || d.blend === "marks") continue;
+              for (const j of d.inks) if (d.amounts[j] > 0) on[j] = 1;
+            }
+            art.press.drums.forEach((/** @type {any} */ drum, /** @type {number} */ j) => {
+              if (drum.uniforms?.invert) on[j] = 1;
+            });
+            patched.inks = on;
+          }
+          return draw(target, f, o);
+        };
+      };
+      let drawing = art.drawing;
+      if (drawing) watch(drawing);
+      Object.defineProperty(art, "drawing", {
+        configurable: true,
+        get: () => drawing,
+        set: (v) => {
+          drawing = v;
+          if (v) watch(v);
+        },
+      });
+    }
     /** @type {any} */
     const st = { gl: null, inArt: false, inPasses: false, scissored: false, programs: 0, ptr: new Map(), u1: null, uv: null, twins: 0, flatShader: null, flatProgram: null, flatLoc: null };
     R.diag = st;
@@ -1048,8 +1153,13 @@ void main() { o = texture(t, v); }`,
           u1f(patched.programs.get(program), patched.force ?? (art[`_${which}`] ? (PIX[which] ?? 0) : 0));
         }
         if (program && patched.printPrograms.has(program)) {
-          if (!patched.printPrograms.get(program)) patched.printPrograms.set(program, gl.getUniformLocation(program, "uPFlat"));
-          u1f(patched.printPrograms.get(program), art._pflat ? 1 : 0);
+          if (!patched.printPrograms.get(program)) patched.printPrograms.set(program, gl.getUniformLocation(program, which === "pflat" ? "uPFlat" : "uPVar"));
+          u1f(patched.printPrograms.get(program), patched.forceP ?? (art[`_${which}`] ? 1 : 0));
+          if (which === "skipink") {
+            if (!patched.inkLocs.has(program)) patched.inkLocs.set(program, gl.getUniformLocation(program, "uPInk[0]"));
+            // (Before the artwork's first draw is seen, every ink is worked out.)
+            u1fv(patched.inkLocs.get(program), patched.inks ?? new Float32Array(art.press.drums.length).fill(1));
+          }
         }
         return;
       };
@@ -1663,6 +1773,67 @@ void main() { o = texture(t, v); }`,
       press.print();
     }
   };
+  // After a recording that flipped a print switch meant to make the same print (PRINT_SAME): on
+  // this device, at the view as the session left it and at five other zooms, the artwork drawn and
+  // then printed by the shader's own lines, by the switch's, and by its own again, and how many of
+  // the canvas's bytes differ. Once, outside the frames that were timed, the press's clock held.
+  const printCheck = (/** @type {any} */ rec) => {
+    const art = R.art;
+    const press = art?.press;
+    if (!press || !PRINT_SAME.includes(AB ?? "") || !patched.printPrograms.size) return;
+    const time = press.time;
+    const zoom = press.view.zoom;
+    try {
+      press.time = press.now();
+      const gl = /** @type {WebGL2RenderingContext} */ (art.p.drawingContext);
+      const w = gl.drawingBufferWidth;
+      const h = gl.drawingBufferHeight;
+      const read = (/** @type {number} */ v) => {
+        patched.forceP = v;
+        press.lastKey = null;
+        press.print();
+        const px = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return px;
+      };
+      const differ = (/** @type {Uint8Array} */ a, /** @type {Uint8Array} */ b) => {
+        let n = 0;
+        let most = 0;
+        for (let i = 0; i < a.length; i++) {
+          const d = Math.abs(a[i] - b[i]);
+          if (d) n++;
+          if (d > most) most = d;
+        }
+        return [n, most];
+      };
+      /** @type {any[]} */
+      const at = [];
+      for (const z of [zoom, 1, 0.5, 0.36, 0.2, 0.05]) {
+        press.view.zoom = z;
+        art.lastKey = "";
+        art.draw();
+        const first = read(0);
+        const on = read(1);
+        const again = read(0);
+        const colours = new Set();
+        for (let i = 0; i < first.length; i += 4 * 97) colours.add((first[i] << 16) | (first[i + 1] << 8) | first[i + 2]);
+        at.push({ zoom: Math.round(z * 1000) / 1000, differ: differ(on, first), again: differ(again, first), colours: colours.size });
+      }
+      rec.printSame = { switch: AB, bytes: w * h * 4, size: [w, h], at };
+    } catch (e) {
+      rec.printSame = { switch: AB, error: String(e) };
+    } finally {
+      patched.forceP = null;
+      press.view.zoom = zoom;
+      press.time = time;
+      try {
+        art.lastKey = "";
+        art.draw();
+        press.lastKey = null;
+        press.print();
+      } catch {}
+    }
+  };
   // After a recording that flipped a switch meant to draw the same picture (PIX_SAME, or the
   // engine's own form of pass 2, ab=own or ab=best): on this device, the plates of the board as it
   // stands, at four zooms, drawn with the shader as it is, with the switch, and as it is again, and
@@ -1930,6 +2101,7 @@ void main() { o = texture(t, v); }`,
     abReport(rec);
     copyCheck(rec);
     leanCheck(rec);
+    printCheck(rec);
     platesCheck(rec);
     if (PROFILE) {
       const keys = Object.keys(prof.self).sort((x, y) => prof.self[y] - prof.self[x]).slice(0, 60);
