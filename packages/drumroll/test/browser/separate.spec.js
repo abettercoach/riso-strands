@@ -78,6 +78,67 @@ test("the GPU pass is the JS reference to within 1/255, at two sizes and with 1,
   }
 });
 
+test("posterize and channels on the GPU are the JS reference to within 1/255, with 1, 3 and 5 inks, packed as the print packs plates", async ({
+  page,
+}) => {
+  const r = await inPage(
+    page,
+    `${PICTURE}
+     const P = (bands, more = {}) => ({ style: "posterize", bands, ...more });
+     const cases = [
+       { inks: 1, settings: P([{ from: 0, ink: 0 }, { from: 0.5, ink: null }], { contrast: 0.2 }) },
+       { inks: 3, settings: P([{ from: 0, ink: 2 }, { from: 0.3, ink: { 0: 1, 1: 0.5 } }, { from: 0.55, ink: 1 }, { from: 0.8, ink: null }], { density: { 1: 1.4 }, invert: true }) },
+       { inks: 5, settings: P([{ from: 0, ink: 4 }, { from: 0.2, ink: 3 }, { from: 0.4, ink: 0 }, { from: 0.6, ink: { 1: 0.7 } }, { from: 0.85, ink: 2 }], { density: 0.8, brightness: 0.1 }) },
+       { inks: 1, settings: { style: "channels", channels: { c: 0, m: 0, y: 0 } } },
+       { inks: 3, settings: { style: "channels", channels: { c: 0, m: 1, y: 2 }, strength: { m: 0.6 }, density: { 2: 1.5 } } },
+       { inks: 5, settings: { style: "channels", channels: { c: 0, m: 1, y: 2, k: 4 }, strength: { k: 1.3 }, contrast: -0.2 } },
+     ];
+     const out = [];
+     const img = picture(48, 40);
+     const src = await bitmap(img);
+     for (const c of cases) {
+       const sep = d.createSeparation(gl);
+       sep.update(src, c.settings, { inks: c.inks });
+       const plates = sep.textures.map((t) => read(t, 48, 40));
+       let worst = 0, edge = 0, inked = 0;
+       for (let p = 0; p < 48 * 40; p++) {
+         const px = Array.from(img.data.subarray(p * 4, p * 4 + 4), (v) => v / 255);
+         const ref = d.separatePixel(px, c.settings, c.inks);
+         // (A tone within a hair of a band's from may land either side in float32: not compared.)
+         if (c.settings.bands) {
+           const s = c.settings;
+           const luma = 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
+           const v = px[3] * luma + (1 - px[3]);
+           let t = Math.min(1, Math.max(0, v + (s.brightness ?? 0)));
+           t = Math.min(1, Math.max(0, (t - 0.5) * (1 + (s.contrast ?? 0)) + 0.5));
+           if (s.invert) t = 1 - t;
+           if (s.bands.some((b, i) => i > 0 && Math.abs(t - b.from) < 1e-5)) { edge++; continue; }
+         }
+         for (let i = 0; i < c.inks; i++) {
+           const plate = i >> 2, comp = i & 3;
+           const got = plates[plate][p * 4 + comp];
+           worst = Math.max(worst, Math.abs(got - Math.round(ref[i] * 255)));
+           if (got) inked++;
+         }
+       }
+       out.push({ style: c.settings.style, inks: c.inks, textures: sep.textures.length, layout: sep.inks.map((x) => x && x.plate + x.comp), worst, edge, inked, error: gl.getError() });
+       sep.dispose();
+     }
+     return out;`,
+  );
+  expect(r).toHaveLength(6);
+  for (const c of r) {
+    const at = `${c.style}, ${c.inks} inks`;
+    expect(c.worst, at).toBeLessThanOrEqual(1);
+    expect(c.edge, at).toBeLessThan(20);
+    expect(c.inked, at).toBeGreaterThan(300);
+    expect(c.textures, at).toBe(c.inks > 4 ? 2 : 1);
+    expect(c.error, at).toBe(0);
+  }
+  expect(r[2].layout).toEqual(["0r", "0g", "0b", "0a", "1r"]);
+  expect(r[4].layout).toEqual(["0r", "0g", "0b"]);
+});
+
 test("the picture's top is the separation's first row, from a canvas and from a texture", async ({
   page,
 }) => {

@@ -165,6 +165,44 @@ export function uploadPicture(gl, source) {
 }
 
 /**
+ * The uniforms of a style of several inks (glsl.js manyInks()): amounts by ink, laid out as vec4s
+ * by plate (ink i at plate i >> 2, channel i & 3).
+ * @param {WebGL2RenderingContext} gl @param {ReturnType<typeof program>} p @param {any} s settled()
+ * @param {number} plates
+ * @param {number} inkCount
+ */
+function manyUniforms(gl, p, s, plates, inkCount) {
+  /** Amounts by ink, as `plates` vec4s. @param {number[]} v */
+  const packed = (v) => {
+    const out = new Float32Array(plates * 4);
+    for (let i = 0; i < inkCount; i++) out[i] = v[i];
+    return out;
+  };
+  gl.uniform4f(p.loc("uTone"), s.brightness, s.contrast, +s.invert, 0);
+  gl.uniform4fv(p.loc("uDensity[0]"), packed(s.density));
+  const zero = new Array(inkCount).fill(0);
+  if (s.style === "posterize") {
+    gl.uniform1i(p.loc("uBands"), s.bands.length);
+    const from = new Float32Array(8);
+    const band = new Float32Array(8 * plates * 4);
+    s.bands.forEach((/** @type {any} */ b, /** @type {number} */ i) => {
+      from[i] = b.from;
+      band.set(packed(b.amounts), i * plates * 4);
+    });
+    gl.uniform1fv(p.loc("uFrom[0]"), from);
+    gl.uniform4fv(p.loc("uBand[0]"), band);
+  } else {
+    gl.uniform1i(p.loc("uBlack"), s.channels.k ? 1 : 0);
+    const chan = new Float32Array(4 * plates * 4);
+    ["c", "m", "y", "k"].forEach((k, i) => {
+      const v = (s.channels[k] ?? zero).map((/** @type {number} */ a) => a * s.strength[k]);
+      chan.set(packed(v), i * plates * 4);
+    });
+    gl.uniform4fv(p.loc("uChan[0]"), chan);
+  }
+}
+
+/**
  * @param {WebGL2RenderingContext} gl
  */
 export function createSeparation(gl) {
@@ -242,7 +280,7 @@ export function createSeparation(gl) {
     /** @type {{plates: number, ink: ({plate: number, comp: string} | null)[]}} */
     const layout = one
       ? { plates: 1, ink: packed.ink.map((_, i) => (i === s.inks[0] ? { plate: 0, comp: "r" } : null)) }
-      : packed;
+      : { plates: packed.plates, ink: packed.ink.map((x, i) => (s.inks.includes(i) ? x : null)) };
     const [format, fmt] = one ? [gl.R8, gl.RED] : [gl.RGBA8, gl.RGBA];
     const sh = sharedOf(gl);
     if (joined !== sh) {
@@ -304,12 +342,14 @@ export function createSeparation(gl) {
     }
     gl.useProgram(p.program);
     gl.uniform1i(p.loc("uSource"), 0);
-    gl.uniform4f(p.loc("uTone"), s.brightness, s.contrast, +s.invert, s.density);
     gl.uniform1i(p.loc("uFlipY"), +flipY);
-    const pick = new Float32Array(layout.plates * 4);
-    const at = /** @type {{plate: number, comp: string}} */ (layout.ink[s.inks[0]]);
-    pick[at.plate * 4 + "rgba".indexOf(at.comp)] = 1;
-    gl.uniform4fv(p.loc("uPick[0]"), pick);
+    if (s.style === "ink") {
+      gl.uniform4f(p.loc("uTone"), s.brightness, s.contrast, +s.invert, s.density);
+      const pick = new Float32Array(layout.plates * 4);
+      const at = /** @type {{plate: number, comp: string}} */ (layout.ink[/** @type {number} */ (s.inks[0])]);
+      pick[at.plate * 4 + "rgba".indexOf(at.comp)] = 1;
+      gl.uniform4fv(p.loc("uPick[0]"), pick);
+    } else manyUniforms(gl, p, /** @type {any} */ (s), layout.plates, inkCount);
     gl.bindVertexArray(sh.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindSampler(0, null);

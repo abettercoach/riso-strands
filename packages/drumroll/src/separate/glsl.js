@@ -15,6 +15,7 @@ void main() {
  * @param {number} plates Output textures (4 inks each).
  */
 export function separationFragment(style, plates) {
+  if (style === "posterize" || style === "channels") return manyInks(style, plates);
   if (style !== "ink") throw new Error(`drumroll: no shader for separation style "${style}"`);
   let s = `#version 300 es
 precision highp float;
@@ -45,5 +46,67 @@ void main() {
   float amount = clamp((1.0 - tone(v)) * uTone.w, 0.0, 1.0);
 `;
   for (let k = 0; k < plates; k++) s += `  plate${k} = uPick[${k}] * amount;\n`;
+  return `${s}}\n`;
+}
+
+/**
+ * Styles of several inks: every ink's amount, packed four to a plate (ink i in plate i >> 2,
+ * channel i & 3), each × its density and clamped.
+ * "posterize": uFrom[i] and uBand[i · plates + k], band i's amounts for plate k; the pixel's band is
+ * the last whose from its tone reaches.
+ * "channels": uChan[ch · plates + k], channel ch's amounts (× its strength) for plate k; uBlack 1
+ * when black takes the grey out of the other three.
+ * @param {"posterize" | "channels"} style @param {number} plates
+ */
+function manyInks(style, plates) {
+  let s = `#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D uSource;
+// brightness, contrast, invert (0 or 1)
+uniform vec4 uTone;
+uniform int uFlipY;
+uniform vec4 uDensity[${plates}];
+`;
+  s +=
+    style === "posterize"
+      ? `uniform int uBands;
+uniform float uFrom[8];
+uniform vec4 uBand[${8 * plates}];
+`
+      : `uniform int uBlack;
+uniform vec4 uChan[${4 * plates}];
+`;
+  for (let k = 0; k < plates; k++) s += `layout(location = ${k}) out vec4 plate${k};\n`;
+  s += `
+float tone(float v) {
+  float t = clamp(v + uTone.x, 0.0, 1.0);
+  t = clamp((t - 0.5) * (1.0 + uTone.y) + 0.5, 0.0, 1.0);
+  return uTone.z > 0.5 ? 1.0 - t : t;
+}
+
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  if (uFlipY == 1) p.y = textureSize(uSource, 0).y - 1 - p.y;
+  // Straight alpha, over white.
+  vec4 c = texelFetch(uSource, p, 0);
+`;
+  if (style === "posterize") {
+    s += `  float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float t = tone(c.a * luma + (1.0 - c.a));
+  int b = 0;
+  for (int i = 1; i < 8; i++) if (i < uBands && t >= uFrom[i]) b = i;
+`;
+    for (let k = 0; k < plates; k++)
+      s += `  plate${k} = clamp(uBand[b * ${plates} + ${k}] * uDensity[${k}], 0.0, 1.0);\n`;
+  } else {
+    s += `  vec3 rgb = c.a * c.rgb + (1.0 - c.a);
+  vec3 cmy = 1.0 - vec3(tone(rgb.r), tone(rgb.g), tone(rgb.b));
+  float k = uBlack == 1 ? min(cmy.r, min(cmy.g, cmy.b)) : 0.0;
+  cmy -= k;
+`;
+    for (let q = 0; q < plates; q++)
+      s += `  plate${q} = clamp((cmy.r * uChan[${q}] + cmy.g * uChan[${plates + q}] + cmy.b * uChan[${2 * plates + q}] + k * uChan[${3 * plates + q}]) * uDensity[${q}], 0.0, 1.0);\n`;
+  }
   return `${s}}\n`;
 }
