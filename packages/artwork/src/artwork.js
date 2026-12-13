@@ -144,6 +144,11 @@ export class Art {
      * are emitted again. Off: an internal switch, for tests and A/Bs.
      */
     this._reuse = false;
+    /**
+     * Pass 2 is drawn by the shaders' own form (drumroll's `own`: each pixel works out only what
+     * its own shape needs): the same plates, byte for byte. Off: an internal switch, for tests and A/Bs.
+     */
+    this._own = false;
     /** Bumped by changed(): nothing emitted before is kept. */
     this.epoch = 0;
     /** @type {ReturnType<typeof createDrawing> | null} */
@@ -355,7 +360,7 @@ export class Art {
       this.plates = this.drawing.plates(press.drums.length, w, h);
     const plates = /** @type {NonNullable<Art["plates"]>} */ (this.plates);
     // Top row first, as the drums' own buffers are.
-    this.drawing.draw(plates, built.frame, { flipY: true });
+    this.drawing.draw(plates, built.frame, { flipY: true, own: this._own });
     // The print reads the cut mark, and the pinned mark once anything is pinned.
     press.cutUsed = true;
     if (built.anyPinned) press.pinnedUsed = true;

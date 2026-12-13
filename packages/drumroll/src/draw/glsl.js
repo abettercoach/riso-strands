@@ -83,8 +83,13 @@ ${writes}  oMarks = vec4(uPin, uPin, uRun / 255.0, 0.0);
 `;
 }
 
-/** Pass 2's vertex shader. */
-export const SHAPE_VERTEX = `${HEAD}${VERTEX_COMMON}
+/**
+ * Pass 2's vertex shader. `own`: for shapeFragment's own form, with the clip's cos and sin worked
+ * out here (once a corner, not once a pixel) and passed on.
+ * @param {boolean} [own]
+ */
+export function shapeVertex(own = false) {
+  return `${HEAD}${VERTEX_COMMON}
 uniform float uGrow;
 uniform float uPx;
 out vec2 wp;
@@ -97,7 +102,7 @@ flat out vec4 s1;
 flat out vec4 s2;
 flat out vec4 c0;
 flat out vec4 c1;
-flat out float sm;
+${own ? "flat out vec2 ct;\n" : ""}flat out float sm;
 flat out float vPinned;
 void main() {
   vPinned = iPlace.y;
@@ -129,10 +134,181 @@ void main() {
   s2 = vec4(i5.w, i6.xyz);
   c0 = vec4(i6.w, i7.xyz);
   c1 = vec4(i7.w, i8.xyz);
-  sm = i8.w;
+${own ? "  ct = vec2(cos(i7.w), sin(i7.w));\n" : ""}  sm = i8.w;
   gl_Position = place(q, iPlace.x);
 }
 `;
+}
+
+// Pass 2's main() in parts, which shapeFragment puts together in one of two forms.
+/** The clip. `ccs`, `csn`: the cos and sin of its turn. */
+const clipPart = (
+  /** @type {string} */ ccs,
+  /** @type {string} */ csn,
+) => `  // The clip: a frame's box, turned with it, with round corners.
+  vec2 cd = wq - c0.xy;
+  float ccs = ${ccs};
+  float csn = ${csn};
+  vec2 cl = vec2(ccs * cd.x + csn * cd.y, ccs * cd.y - csn * cd.x);
+  vec2 chb = c0.zw;
+  float ccr = min(c1.y, min(chb.x, chb.y));
+  vec2 cqq = abs(cl) - chb + ccr;
+  float clipD = length(max(cqq, 0.0)) + min(max(cqq.x, cqq.y), 0.0) - ccr;
+  if (clipD > 0.0) discard;
+`;
+const MASKS = `  // A group's mask shapes: what's inside any of them shows.
+  if (c1.w > 0.5) {
+    float md = 1e9;
+    int first = int(c1.z + 0.5);
+    int count = int(c1.w + 0.5);
+    for (int i = 0; i < 64; i++) {
+      if (i >= count) break;
+      int row = first + i;
+      float mkind = M(row, 0);
+      vec2 mc = vec2(M(row, 1), M(row, 2));
+      vec2 mhv = vec2(M(row, 3), M(row, 4));
+      float mang = M(row, 5);
+      float mcorner = M(row, 6);
+      vec2 ta = vec2(M(row, 7), M(row, 8));
+      vec2 tb = vec2(M(row, 9), M(row, 10));
+      vec2 tc = vec2(M(row, 11), M(row, 12));
+      vec2 md0 = wq - mc;
+      float mcs = cos(mang);
+      float msn = sin(mang);
+      vec2 ml = vec2(mcs * md0.x + msn * md0.y, mcs * md0.y - msn * md0.x);
+      vec2 mh = max(mhv, vec2(0.000001));
+      float mr = min(mcorner, min(mh.x, mh.y));
+      vec2 mq = abs(ml) - mh + mr;
+      float dR = length(max(mq, 0.0)) + min(max(mq.x, mq.y), 0.0) - mr;
+      float mk0 = length(ml / mh);
+      float mk1 = max(length(ml / (mh * mh)), 0.000001);
+      float dE = (mk0 * (mk0 - 1.0)) / mk1;
+      vec2 te0 = tb - ta;
+      vec2 te1 = tc - tb;
+      vec2 te2 = ta - tc;
+      float ts = sign(te0.x * te2.y - te0.y * te2.x);
+      float s0t = ts * ((ml.x - ta.x) * te0.y - (ml.y - ta.y) * te0.x);
+      float s1t = ts * ((ml.x - tb.x) * te1.y - (ml.y - tb.y) * te1.x);
+      float s2t = ts * ((ml.x - tc.x) * te2.y - (ml.y - tc.y) * te2.x);
+      float dT = -min(s0t, min(s1t, s2t));
+      float isE = sel(mkind, 1.0);
+      float isT = sel(mkind, 3.0);
+      md = min(md, dR * (1.0 - isE - isT) + dE * isE + dT * isT);
+    }
+    if (md > 0.0) discard;
+  }
+
+`;
+const SHAPE = `  float k = g0.x;
+  vec2 A = g0.yz;
+  vec2 B = vec2(g0.w, g1.x);
+  // For a segment or a triangle, B is a point, not a size: abs keeps the box distances finite.
+  vec2 hb = abs(B) * 0.5;
+  vec2 ctr = A + hb;
+  float r1 = g1.y;
+  float r2 = g1.z;
+  vec2 dl = wp - ctr;
+`;
+const RECT = `  float rr = min(r1, min(hb.x, hb.y));
+  vec2 bq = abs(dl) - hb + rr;
+  float dRect = length(max(bq, 0.0)) + min(max(bq.x, bq.y), 0.0) - rr;
+`;
+const ELLIPSE = `  vec2 sab = max(hb, vec2(0.000001));
+  float k0 = length(dl / sab);
+  float k1 = max(length(dl / (sab * sab)), 0.000001);
+  float dEll = (k0 * (k0 - 1.0)) / k1;
+`;
+const INSET = `  // Outlines: the shape inset by half the width, as a band.
+  vec2 ihb = max(hb - r1 * 0.5, vec2(0.0));
+`;
+const RECT_LINE = `  float irr = min(r2, min(ihb.x, ihb.y));
+  vec2 iq = abs(dl) - ihb + irr;
+  float dRectLine = abs(length(max(iq, 0.0)) + min(max(iq.x, iq.y), 0.0) - irr) - r1 * 0.5;
+`;
+const ELLIPSE_LINE = `  vec2 isab = max(ihb, vec2(0.000001));
+  float ik0 = length(dl / isab);
+  float ik1 = max(length(dl / (isab * isab)), 0.000001);
+  float dEllLine = abs((ik0 * (ik0 - 1.0)) / ik1) - r1 * 0.5;
+`;
+const SEGMENT = `  // A segment with round ends.
+  vec2 pa = wp - A;
+  vec2 ba = B - A;
+  float hseg = clamp(dot(pa, ba) / max(dot(ba, ba), 0.000001), 0.0, 1.0);
+  float dSeg = length(pa - ba * hseg) - r1;
+`;
+const TRIANGLE = `  // A triangle.
+  vec2 C = g1.yz;
+  vec2 e0 = B - A;
+  vec2 e1 = C - B;
+  vec2 e2 = A - C;
+  vec2 w0 = wp - A;
+  vec2 w1 = wp - B;
+  vec2 w2 = wp - C;
+  vec2 q0 = w0 - e0 * clamp(dot(w0, e0) / max(dot(e0, e0), 0.000001), 0.0, 1.0);
+  vec2 q1 = w1 - e1 * clamp(dot(w1, e1) / max(dot(e1, e1), 0.000001), 0.0, 1.0);
+  vec2 q2 = w2 - e2 * clamp(dot(w2, e2) / max(dot(e2, e2), 0.000001), 0.0, 1.0);
+  float tsg = sign(e0.x * e2.y - e0.y * e2.x);
+  float m0 = min(dot(q0, q0), min(dot(q1, q1), dot(q2, q2)));
+  float sg0 = tsg * (w0.x * e0.y - w0.y * e0.x);
+  float sg1 = tsg * (w1.x * e1.y - w1.y * e1.x);
+  float sg2 = tsg * (w2.x * e2.y - w2.y * e2.x);
+  float inside = step(0.0, min(sg0, min(sg1, sg2)));
+  float dTri = sqrt(m0) * (1.0 - 2.0 * inside);
+`;
+const EDGE = `  // Hard edges, as on a master; hairlines under about 2 pixels keep their antialiasing.
+  float lineLike = sel(k, 2.0) + sel(k, 5.0) + sel(k, 6.0);
+  float thin = lineLike * (1.0 - step(2.0 * px, r1 * (1.0 + sel(k, 2.0))));
+  float hard = 1.0 - step(0.0, d - grow);
+  float soft = clamp(0.5 - (d - grow) / px, 0.0, 1.0);
+`;
+const TYPE = `  // Type: a distance field from the atlas.
+  vec2 uvA = g2.xy;
+  vec2 uvB = g2.zw;
+  vec2 guv = mix(uvA, uvB, clamp((wp - A) / max(B, vec2(0.000001)), 0.0, 1.0));
+  vec4 tx = texture(uAtlas, guv);
+  vec3 rgb = tx.rgb;
+  float med = max(min(rgb.r, rgb.g), min(max(rgb.r, rgb.g), rgb.b));
+  float band = g1.z;
+  float bold = max(-band, 0.0);
+  float moves = step(0.000001, abs(uSpread + grow) + abs(band));
+  float gl0 = mix(med, tx.a, moves);
+  float isMtsdf = 1.0 - step(0.0, g1.y);
+  float gfw = max(fwidth(gl0), 0.00001);
+  vec2 duv = abs(uvB - uvA) / max(B, vec2(0.000001));
+  float reachUV = max(abs(g1.y), 0.0000001);
+  float perPx = sqrt(duv.x * duv.y) / (2.0 * reachUV);
+  float shift = clamp((uSpread + grow + bold) * perPx, -0.49, 0.49);
+  float bandReach = clamp((band + uSpread + grow) * perPx, -0.49, 0.49);
+  float glv = mix(gl0 + shift, 0.5 + bandReach - abs(gl0 - 0.5), step(0.000001, band));
+  float glyphCov = clamp((glv - 0.5) / gfw + 0.5, 0.0, 1.0);
+  float glyphCut = mix(glyphCov, step(0.5, glv), max(step(gfw, 4.0 / 24.0), isMtsdf));
+`;
+const FILL = `
+  // Fill: 1 linear or 2 radial gradient (the amount changes), 3+ a cut pattern (the coverage).
+  float fs = s0.x;
+  vec2 sc = s2.xy;
+  vec2 sh = max(s2.zw, vec2(0.000001));
+`;
+const GRADIENT = `  vec2 lq = (wp - sc) / sh;
+  vec2 gdir = vec2(cos(s0.w), sin(s0.w));
+  float tLin = clamp((dot(lq, gdir) / (abs(gdir.x) + abs(gdir.y))) * 0.5 + 0.5, 0.0, 1.0);
+  float tRad = clamp(length(lq), 0.0, 1.0);
+`;
+const FILLS = `  float isRad = sel(fs, 2.0);
+  float isGrad = step(0.5, fs) * (1.0 - step(2.5, fs));
+`;
+const RAMP = "mix(1.0, mix(s0.y, s0.z, mix(tLin, tRad, isRad)), isGrad)";
+const END = `  if (fs > 2.5) {
+    float pat = cutPattern(fs, wp - sc, s0, s1, sh, d, grow, px);
+    m = m * mix(s0.z, s0.y, pat);
+  }
+  // The stencil: cut or screened as the object says, else type and hairlines cut.
+  float cutMark = mix(clamp(sel(k, 4.0) + thin, 0.0, 1.0), sm, step(-0.5, sm));
+  // A knockout fades with the object's gradient: it takes away as much as the object puts down.
+  float mk = m * mix(1.0, ramp, uAlphaRamp);
+`;
+/** A part one level deeper. */
+const deeper = (/** @type {string} */ part) => part.replace(/^(?=.)/gm, "  ");
 
 /**
  * Pass 2's fragment shader for `inks` ink plates: each gets (ink · m, cut · m, 0, m), and the
@@ -140,9 +316,15 @@ void main() {
  * ONE_MINUS_SRC_ALPHA), the channels chosen by the draw's colour mask and draw buffers. The pinned
  * mark is in both red and green so that every shape writes it: a cover draw writes red and green,
  * a cut-only draw green.
+ *
+ * `own`: each pixel works out only what its own shape needs: the distance of its kind, type's
+ * lookup for type, a gradient's ramp where there is one, the clip where the shape has one (its cos
+ * and sin from shapeVertex(true)). The same lines under branches; what they leave out is
+ * multiplied by 0 or never cuts in the other form, so the plates are the same.
  * @param {number} inks
+ * @param {{own?: boolean}} [o]
  */
-export function shapeFragment(inks) {
+export function shapeFragment(inks, { own = false } = {}) {
   const plates = inks;
   let outs = "";
   let writes = "";
@@ -152,7 +334,7 @@ export function shapeFragment(inks) {
   }
   outs += `layout(location = ${plates}) out vec4 oMarks;\n`;
   writes += `  oMarks = vec4(vPinned * mk, vPinned * mk, 0.0, mk) * uOn[${plates}];\n`;
-  return `${HEAD}
+  const top = `${HEAD}
 uniform float uAmount[${Math.max(plates, 1)}];
 uniform float uOn[${plates + 1}];
 uniform float uGrow;
@@ -171,7 +353,7 @@ flat in vec4 s1;
 flat in vec4 s2;
 flat in vec4 c0;
 flat in vec4 c1;
-flat in float sm;
+${own ? "flat in vec2 ct;\n" : ""}flat in float sm;
 flat in float vPinned;
 ${outs}
 float M(int row, int j) {
@@ -284,159 +466,48 @@ float cutPattern(float code, vec2 qq, vec4 f0, vec4 f1, vec2 half_, float dist, 
   return mix(avg, outv, smoothstep(3.0, 5.0, pxsp));
 }
 float sel(float k, float i) { return 1.0 - step(0.5, abs(k - i)); }
-void main() {
+`;
+  if (!own)
+    return `${top}void main() {
   float grow = uGrow;
   float px = uPx;
-  // The clip: a frame's box, turned with it, with round corners.
-  vec2 cd = wq - c0.xy;
-  float ccs = cos(c1.x);
-  float csn = sin(c1.x);
-  vec2 cl = vec2(ccs * cd.x + csn * cd.y, ccs * cd.y - csn * cd.x);
-  vec2 chb = c0.zw;
-  float ccr = min(c1.y, min(chb.x, chb.y));
-  vec2 cqq = abs(cl) - chb + ccr;
-  float clipD = length(max(cqq, 0.0)) + min(max(cqq.x, cqq.y), 0.0) - ccr;
-  if (clipD > 0.0) discard;
-  // A group's mask shapes: what's inside any of them shows.
-  if (c1.w > 0.5) {
-    float md = 1e9;
-    int first = int(c1.z + 0.5);
-    int count = int(c1.w + 0.5);
-    for (int i = 0; i < 64; i++) {
-      if (i >= count) break;
-      int row = first + i;
-      float mkind = M(row, 0);
-      vec2 mc = vec2(M(row, 1), M(row, 2));
-      vec2 mhv = vec2(M(row, 3), M(row, 4));
-      float mang = M(row, 5);
-      float mcorner = M(row, 6);
-      vec2 ta = vec2(M(row, 7), M(row, 8));
-      vec2 tb = vec2(M(row, 9), M(row, 10));
-      vec2 tc = vec2(M(row, 11), M(row, 12));
-      vec2 md0 = wq - mc;
-      float mcs = cos(mang);
-      float msn = sin(mang);
-      vec2 ml = vec2(mcs * md0.x + msn * md0.y, mcs * md0.y - msn * md0.x);
-      vec2 mh = max(mhv, vec2(0.000001));
-      float mr = min(mcorner, min(mh.x, mh.y));
-      vec2 mq = abs(ml) - mh + mr;
-      float dR = length(max(mq, 0.0)) + min(max(mq.x, mq.y), 0.0) - mr;
-      float mk0 = length(ml / mh);
-      float mk1 = max(length(ml / (mh * mh)), 0.000001);
-      float dE = (mk0 * (mk0 - 1.0)) / mk1;
-      vec2 te0 = tb - ta;
-      vec2 te1 = tc - tb;
-      vec2 te2 = ta - tc;
-      float ts = sign(te0.x * te2.y - te0.y * te2.x);
-      float s0t = ts * ((ml.x - ta.x) * te0.y - (ml.y - ta.y) * te0.x);
-      float s1t = ts * ((ml.x - tb.x) * te1.y - (ml.y - tb.y) * te1.x);
-      float s2t = ts * ((ml.x - tc.x) * te2.y - (ml.y - tc.y) * te2.x);
-      float dT = -min(s0t, min(s1t, s2t));
-      float isE = sel(mkind, 1.0);
-      float isT = sel(mkind, 3.0);
-      md = min(md, dR * (1.0 - isE - isT) + dE * isE + dT * isT);
-    }
-    if (md > 0.0) discard;
-  }
-
-  float k = g0.x;
-  vec2 A = g0.yz;
-  vec2 B = vec2(g0.w, g1.x);
-  // For a segment or a triangle, B is a point, not a size: abs keeps the box distances finite.
-  vec2 hb = abs(B) * 0.5;
-  vec2 ctr = A + hb;
-  float r1 = g1.y;
-  float r2 = g1.z;
-  vec2 dl = wp - ctr;
-  float rr = min(r1, min(hb.x, hb.y));
-  vec2 bq = abs(dl) - hb + rr;
-  float dRect = length(max(bq, 0.0)) + min(max(bq.x, bq.y), 0.0) - rr;
-  vec2 sab = max(hb, vec2(0.000001));
-  float k0 = length(dl / sab);
-  float k1 = max(length(dl / (sab * sab)), 0.000001);
-  float dEll = (k0 * (k0 - 1.0)) / k1;
-  // Outlines: the shape inset by half the width, as a band.
-  vec2 ihb = max(hb - r1 * 0.5, vec2(0.0));
-  float irr = min(r2, min(ihb.x, ihb.y));
-  vec2 iq = abs(dl) - ihb + irr;
-  float dRectLine = abs(length(max(iq, 0.0)) + min(max(iq.x, iq.y), 0.0) - irr) - r1 * 0.5;
-  vec2 isab = max(ihb, vec2(0.000001));
-  float ik0 = length(dl / isab);
-  float ik1 = max(length(dl / (isab * isab)), 0.000001);
-  float dEllLine = abs((ik0 * (ik0 - 1.0)) / ik1) - r1 * 0.5;
-  // A segment with round ends.
-  vec2 pa = wp - A;
-  vec2 ba = B - A;
-  float hseg = clamp(dot(pa, ba) / max(dot(ba, ba), 0.000001), 0.0, 1.0);
-  float dSeg = length(pa - ba * hseg) - r1;
-  // A triangle.
-  vec2 C = g1.yz;
-  vec2 e0 = B - A;
-  vec2 e1 = C - B;
-  vec2 e2 = A - C;
-  vec2 w0 = wp - A;
-  vec2 w1 = wp - B;
-  vec2 w2 = wp - C;
-  vec2 q0 = w0 - e0 * clamp(dot(w0, e0) / max(dot(e0, e0), 0.000001), 0.0, 1.0);
-  vec2 q1 = w1 - e1 * clamp(dot(w1, e1) / max(dot(e1, e1), 0.000001), 0.0, 1.0);
-  vec2 q2 = w2 - e2 * clamp(dot(w2, e2) / max(dot(e2, e2), 0.000001), 0.0, 1.0);
-  float tsg = sign(e0.x * e2.y - e0.y * e2.x);
-  float m0 = min(dot(q0, q0), min(dot(q1, q1), dot(q2, q2)));
-  float sg0 = tsg * (w0.x * e0.y - w0.y * e0.x);
-  float sg1 = tsg * (w1.x * e1.y - w1.y * e1.x);
-  float sg2 = tsg * (w2.x * e2.y - w2.y * e2.x);
-  float inside = step(0.0, min(sg0, min(sg1, sg2)));
-  float dTri = sqrt(m0) * (1.0 - 2.0 * inside);
-  float d = dRect * sel(k, 0.0) + dEll * sel(k, 1.0) + dSeg * sel(k, 2.0) + dTri * sel(k, 3.0)
+${clipPart("cos(c1.x)", "sin(c1.x)")}${MASKS}${SHAPE}${RECT}${ELLIPSE}${INSET}${RECT_LINE}${ELLIPSE_LINE}${SEGMENT}${TRIANGLE}  float d = dRect * sel(k, 0.0) + dEll * sel(k, 1.0) + dSeg * sel(k, 2.0) + dTri * sel(k, 3.0)
     + dRectLine * sel(k, 5.0) + dEllLine * sel(k, 6.0);
-  // Hard edges, as on a master; hairlines under about 2 pixels keep their antialiasing.
-  float lineLike = sel(k, 2.0) + sel(k, 5.0) + sel(k, 6.0);
-  float thin = lineLike * (1.0 - step(2.0 * px, r1 * (1.0 + sel(k, 2.0))));
-  float hard = 1.0 - step(0.0, d - grow);
-  float soft = clamp(0.5 - (d - grow) / px, 0.0, 1.0);
-  // Type: a distance field from the atlas.
-  vec2 uvA = g2.xy;
-  vec2 uvB = g2.zw;
-  vec2 guv = mix(uvA, uvB, clamp((wp - A) / max(B, vec2(0.000001)), 0.0, 1.0));
-  vec4 tx = texture(uAtlas, guv);
-  vec3 rgb = tx.rgb;
-  float med = max(min(rgb.r, rgb.g), min(max(rgb.r, rgb.g), rgb.b));
-  float band = g1.z;
-  float bold = max(-band, 0.0);
-  float moves = step(0.000001, abs(uSpread + grow) + abs(band));
-  float gl0 = mix(med, tx.a, moves);
-  float isMtsdf = 1.0 - step(0.0, g1.y);
-  float gfw = max(fwidth(gl0), 0.00001);
-  vec2 duv = abs(uvB - uvA) / max(B, vec2(0.000001));
-  float reachUV = max(abs(g1.y), 0.0000001);
-  float perPx = sqrt(duv.x * duv.y) / (2.0 * reachUV);
-  float shift = clamp((uSpread + grow + bold) * perPx, -0.49, 0.49);
-  float bandReach = clamp((band + uSpread + grow) * perPx, -0.49, 0.49);
-  float glv = mix(gl0 + shift, 0.5 + bandReach - abs(gl0 - 0.5), step(0.000001, band));
-  float glyphCov = clamp((glv - 0.5) / gfw + 0.5, 0.0, 1.0);
-  float glyphCut = mix(glyphCov, step(0.5, glv), max(step(gfw, 4.0 / 24.0), isMtsdf));
-  float m = mix(hard, soft, thin);
+${EDGE}${TYPE}  float m = mix(hard, soft, thin);
   m = mix(m, glyphCut, sel(k, 4.0)) * g1.w;
-
-  // Fill: 1 linear or 2 radial gradient (the amount changes), 3+ a cut pattern (the coverage).
-  float fs = s0.x;
-  vec2 sc = s2.xy;
-  vec2 sh = max(s2.zw, vec2(0.000001));
-  vec2 lq = (wp - sc) / sh;
-  vec2 gdir = vec2(cos(s0.w), sin(s0.w));
-  float tLin = clamp((dot(lq, gdir) / (abs(gdir.x) + abs(gdir.y))) * 0.5 + 0.5, 0.0, 1.0);
-  float tRad = clamp(length(lq), 0.0, 1.0);
-  float isRad = sel(fs, 2.0);
-  float isGrad = step(0.5, fs) * (1.0 - step(2.5, fs));
-  float ramp = mix(1.0, mix(s0.y, s0.z, mix(tLin, tRad, isRad)), isGrad);
-  if (fs > 2.5) {
-    float pat = cutPattern(fs, wp - sc, s0, s1, sh, d, grow, px);
-    m = m * mix(s0.z, s0.y, pat);
+${FILL}${GRADIENT}${FILLS}  float ramp = ${RAMP};
+${END}${writes}}
+`;
+  return `${top}void main() {
+  float grow = uGrow;
+  float px = uPx;
+  // A shape without a clip has half-sizes of 1e9, and its clip never cuts.
+  if (c0.z < 1.0e8) {
+${deeper(clipPart("ct.x", "ct.y"))}  }
+${MASKS}${SHAPE}  float d = 0.0;
+  if (k < 0.5) {
+${deeper(RECT)}    d = dRect;
+  } else if (k < 1.5) {
+${deeper(ELLIPSE)}    d = dEll;
+  } else if (k < 2.5) {
+${deeper(SEGMENT)}    d = dSeg;
+  } else if (k < 3.5) {
+${deeper(TRIANGLE)}    d = dTri;
+  } else if (k < 4.5) {
+  } else if (k < 5.5) {
+${deeper(INSET + RECT_LINE)}    d = dRectLine;
+  } else {
+${deeper(INSET + ELLIPSE_LINE)}    d = dEllLine;
   }
-  // The stencil: cut or screened as the object says, else type and hairlines cut.
-  float cutMark = mix(clamp(sel(k, 4.0) + thin, 0.0, 1.0), sm, step(-0.5, sm));
-  // A knockout fades with the object's gradient: it takes away as much as the object puts down.
-  float mk = m * mix(1.0, ramp, uAlphaRamp);
-${writes}}
+${EDGE}  float m = mix(hard, soft, thin);
+  if (k > 3.5 && k < 4.5) {
+${deeper(TYPE)}    m = mix(m, glyphCut, sel(k, 4.0));
+  }
+  m = m * g1.w;
+${FILL}${FILLS}  float ramp = 1.0;
+  if (isGrad > 0.5) {
+${deeper(GRADIENT)}    ramp = ${RAMP};
+  }
+${END}${writes}}
 `;
 }

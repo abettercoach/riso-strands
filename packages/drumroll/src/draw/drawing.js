@@ -17,7 +17,7 @@
 // drawn in turn: faster in 9; commit 1fb4dfd).
 
 import { preserving, program } from "../print/gl.js";
-import { LOC, PAPER_VERTEX, paperFragment, SHAPE_VERTEX, shapeFragment } from "./glsl.js";
+import { LOC, PAPER_VERTEX, paperFragment, shapeFragment, shapeVertex } from "./glsl.js";
 
 /** Floats per instance (packages/artwork/src/scene.js STRIDE). */
 export const ROW = 36;
@@ -57,15 +57,16 @@ export const MASK_ROW = 15;
 
 /** @param {WebGL2RenderingContext} gl */
 export function createDrawing(gl) {
-  /** @type {Map<number, ReturnType<typeof program>>} */
+  /** By ink count and form. @type {Map<string, ReturnType<typeof program>>} */
   const shapePrograms = new Map();
   /** @type {Map<number, ReturnType<typeof program>>} */
   const paperPrograms = new Map();
-  const shapeProgram = (/** @type {number} */ n) => {
-    let p = shapePrograms.get(n);
+  const shapeProgram = (/** @type {number} */ n, /** @type {boolean} */ own) => {
+    const key = `${n}|${own}`;
+    let p = shapePrograms.get(key);
     if (!p) {
-      p = program(gl, SHAPE_VERTEX, shapeFragment(n));
-      shapePrograms.set(n, p);
+      p = program(gl, shapeVertex(own), shapeFragment(n, { own }));
+      shapePrograms.set(key, p);
     }
     return p;
   };
@@ -167,7 +168,9 @@ export function createDrawing(gl) {
    * Draws a frame's artwork into `target` (from plates()), replacing what it held.
    * @param {ReturnType<typeof plates>} target
    * @param {Frame} f
-   * @param {{flipY?: boolean}} [o]
+   * @param {{flipY?: boolean, own?: boolean}} [o] `own`: pass 2 by the shaders' own form (each pixel
+   *   works out only what its own shape needs): the same plates. Each form's program is made the
+   *   first time it draws.
    */
   function draw(target, f, o = {}) {
     const n = target.inks;
@@ -273,7 +276,7 @@ export function createDrawing(gl) {
         gl.depthFunc(gl.LEQUAL);
         gl.depthMask(false);
         gl.enable(gl.BLEND);
-        const sp = shapeProgram(n);
+        const sp = shapeProgram(n, !!o.own);
         gl.useProgram(sp.program);
         gl.uniform2f(sp.loc("uCss"), f.css[0], f.css[1]);
         gl.uniform1f(sp.loc("uFlipY"), flip);
