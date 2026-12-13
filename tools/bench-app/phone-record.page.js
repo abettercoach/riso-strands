@@ -518,6 +518,7 @@
   // ?canvas=nokeep switch off one of the two. ?canvas=set does it p5's own way, as a sketch would:
   // setAttributes right after createCanvas (p5 then makes the canvas again).
   const CANVAS = new URLSearchParams(location.search).get("canvas");
+  const NODEPTH = !!new URLSearchParams(location.search).get("nodepth");
   if (CANVAS === "set") {
     const P = /** @type {any} */ (globalThis).p5?.prototype;
     const create = P?.createCanvas;
@@ -536,11 +537,113 @@
           a = { ...a };
           if (CANVAS !== "nokeep") a.antialias = false;
           if (CANVAS !== "noaa") a.preserveDrawingBuffer = false;
+          // &nodepth=1: nor a depth and a stencil buffer (p5 asks for both; the print uses neither).
+          if (NODEPTH) a.depth = a.stencil = false;
         }
         return get.call(this, type, a);
       }
     );
   }
+  // Switches for ?ab= that the recorder provides itself, to measure what a part of the frame costs
+  // in place (the engine's code is left as it is; none of them is a way to draw):
+  //   twice   every draw of the artwork is followed by a twin that makes the same calls (its
+  //           attributes pointed again, a uniform sent again, the draw) for one instance far off
+  //           the canvas: what the frame's draws cost apart from their pixels
+  //   asks    every question to the graphics process (getParameter, isEnabled) is asked twice
+  //   blank   the artwork's draws are left out: what the plates cost with nothing drawn on them
+  //   papers  only pass 1's draws (the papers) are made
+  const DIAGS = ["twice", "asks", "blank", "papers"];
+  const diagnose = (/** @type {any} */ art) => {
+    const which = new URLSearchParams(location.search).get("ab") ?? "";
+    if (!DIAGS.includes(which)) return;
+    art[`_${which}`] = false;
+    /** @type {any} */
+    const st = { gl: null, inArt: false, programs: 0, ptr: new Map(), u1: null, uv: null, twins: 0 };
+    R.diag = st;
+    const install = (/** @type {any} */ gl) => {
+      st.gl = gl;
+      const P = WebGL2RenderingContext.prototype;
+      const vap = P.vertexAttribPointer.bind(gl);
+      const bind = P.bindBuffer.bind(gl);
+      const drawI = P.drawArraysInstanced.bind(gl);
+      const u1f = P.uniform1f.bind(gl);
+      const u1fv = P.uniform1fv.bind(gl);
+      const use = P.useProgram.bind(gl);
+      const getP = P.getParameter.bind(gl);
+      const isE = P.isEnabled.bind(gl);
+      // One instance's row, far off the canvas (floats 1 and 2 are where it lies).
+      const row = new Float32Array(36);
+      row[1] = row[2] = 1e8;
+      const far = gl.createBuffer();
+      const was = getP(gl.ARRAY_BUFFER_BINDING);
+      bind(gl.ARRAY_BUFFER, far);
+      P.bufferData.call(gl, gl.ARRAY_BUFFER, row, gl.STATIC_DRAW);
+      bind(gl.ARRAY_BUFFER, was);
+      gl.vertexAttribPointer = (/** @type {number} */ i, /** @type {number} */ size, /** @type {number} */ type, /** @type {boolean} */ norm, /** @type {number} */ stride, /** @type {number} */ offset) => {
+        if (st.inArt) st.ptr.set(i, [size, type, norm, stride, stride ? offset % stride : 0]);
+        return vap(i, size, type, norm, stride, offset);
+      };
+      gl.uniform1f = (/** @type {any} */ loc, /** @type {number} */ v) => {
+        if (st.inArt) st.u1 = [loc, v];
+        return u1f(loc, v);
+      };
+      gl.uniform1fv = (/** @type {any} */ loc, /** @type {any} */ v) => {
+        if (st.inArt) st.uv = [loc, v];
+        return u1fv(loc, v);
+      };
+      gl.useProgram = (/** @type {any} */ program) => {
+        if (st.inArt) {
+          st.programs++;
+          st.u1 = st.uv = null;
+        }
+        return use(program);
+      };
+      gl.drawArraysInstanced = (/** @type {number} */ mode, /** @type {number} */ first, /** @type {number} */ count, /** @type {number} */ n) => {
+        if (!st.inArt) return drawI(mode, first, count, n);
+        if (art._blank || (art._papers && st.programs > 1)) return;
+        drawI(mode, first, count, n);
+        if (!art._twice) return;
+        // The twin: as the engine's own draw does it (two buffers bound in turn, every attribute
+        // pointed, the buffer let go), a uniform of each kind sent again, then the draw.
+        // Only what the engine points before each draw: the row (1 to 9) and the depth (10). The
+        // corner (0) is pointed once, when the passes are made.
+        bind(gl.ARRAY_BUFFER, far);
+        for (let i = 1; i <= 9; i++) {
+          const a = st.ptr.get(i);
+          if (a) vap(i, a[0], a[1], a[2], a[3], a[4]);
+        }
+        bind(gl.ARRAY_BUFFER, far);
+        const d = st.ptr.get(10);
+        if (d) vap(10, d[0], d[1], d[2], d[3], 0);
+        bind(gl.ARRAY_BUFFER, null);
+        if (st.u1) u1f(st.u1[0], st.u1[1]);
+        if (st.uv) u1fv(st.uv[0], st.uv[1]);
+        drawI(mode, first, count, 1);
+        st.twins++;
+      };
+      gl.getParameter = (/** @type {number} */ x) => {
+        if (art._asks && R.frame) getP(x);
+        return getP(x);
+      };
+      gl.isEnabled = (/** @type {number} */ x) => {
+        if (art._asks && R.frame) isE(x);
+        return isE(x);
+      };
+    };
+    const draw = art.draw;
+    art.draw = function (/** @type {any[]} */ ...args) {
+      const gl = art.p?.drawingContext;
+      if (gl && gl !== st.gl) install(gl);
+      st.inArt = true;
+      st.programs = 0;
+      try {
+        return draw.apply(this, args);
+      } finally {
+        st.inArt = false;
+      }
+    };
+  };
+
   const make = riso.artwork;
   riso.artwork = Object.assign((/** @type {any[]} */ ...args) => {
     const art = make(...args);
@@ -549,6 +652,7 @@
     load.created ||= Math.round(now());
     try {
       hook(art);
+      diagnose(art);
       if (PROFILE) profileAll(art);
     } catch (e) {
       R.hookError = String(e);
@@ -867,6 +971,14 @@
       const f = rec.staged.follows;
       const how = !f ? "nothing to compare with yet" : f.same === f.seconds ? "as in the script" : `as in the script at ${f.same} of ${f.seconds} checks`;
       const u = nextRun();
+      // Part of a plan (several series from one link): on to the plan's next series.
+      const plan = Q.get("plan");
+      if (!u && plan) {
+        const step = Number(Q.get("step")) || 0;
+        say(`${slow}Series ${step + 1} of ${Q.get("of") ?? "?"} saved (${how}) · the next starts by itself`);
+        setTimeout(() => location.replace(`http://${location.hostname}:${Q.get("planhome") || location.port}/__phone-plan/${plan}/${step + 1}`), 3000);
+        return;
+      }
       if (!u) return say(`${slow}Done: ${RUNS > 1 ? `${RUNS} runs saved` : "saved"} (${how})`);
       say(`${slow}Run ${RUN + 1} of ${RUNS} saved (${how}) · the next starts by itself`);
       setTimeout(() => location.replace(u), 3000);
@@ -962,7 +1074,7 @@
   const abReport = (/** @type {any} */ rec) => {
     const F = rec.frames;
     if (!AB || !F.some((/** @type {number[]} */ f) => f[16] >= 0)) return;
-    if (R.art) R.art[`_${AB}`] = true;
+    if (R.art) R.art[`_${AB}`] = !DIAGS.includes(AB);
     const mean = (/** @type {number[]} */ v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : Number.NaN);
     const med = (/** @type {number[]} */ v) => [...v].sort((x, y) => x - y)[v.length >> 1];
     /** Per block: the intervals after frames that moved cards and weren't waited for. @type {{on: number, ms: number[]}[]} */

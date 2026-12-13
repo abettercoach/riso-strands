@@ -166,6 +166,33 @@ const server = http.createServer((req, res) => {
     res.end(fs.readFileSync(scriptFile(script[1])));
     return;
   }
+  // A plan: several series from one link, each starting when the one before is saved. The plan
+  // (.devdata/phone/plans/<name>.json) is a list of addresses on this server; /__phone-plan/<name>/<i>
+  // sends the page on to the i-th, which comes back here for the next.
+  const plan = req.method === "GET" ? /^\/__phone-plan\/([a-z0-9-]{1,40})\/(\d+)$/.exec(url.split("?")[0]) : null;
+  if (plan) {
+    const file = path.join(outDir, "plans", `${plan[1]}.json`);
+    if (!fs.existsSync(file)) {
+      res.writeHead(404).end("no such plan");
+      return;
+    }
+    /** @type {string[]} */
+    const steps = JSON.parse(fs.readFileSync(file, "utf8"));
+    const i = Number(plan[2]);
+    if (i >= steps.length) {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      res.end(`<!doctype html><meta name=viewport content="width=device-width"><body style="font: 20px system-ui; padding: 2em">All ${steps.length} series are saved. You can close this page.</body>`);
+      return;
+    }
+    const u = new URL(steps[i], `http://${(req.headers.host ?? "localhost").replace(/:\d+$/, "")}:${PORT}`);
+    u.searchParams.set("plan", plan[1]);
+    u.searchParams.set("step", String(i));
+    u.searchParams.set("of", String(steps.length));
+    u.searchParams.set("planhome", String(PORT));
+    res.writeHead(302, { location: u.href, "cache-control": "no-store" });
+    res.end();
+    return;
+  }
   // Another release's scripts in place of the app's side-release copy, or of its own engine.
   /** @type {[string, RegExp][]} */
   const places = [
