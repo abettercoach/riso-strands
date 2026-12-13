@@ -45,8 +45,12 @@ export const LIMITS = {
   images: 32,
   /** Pixels of one picture: as the artwork says (`width` × `height`), and decoded on loading. */
   imagePixels: 16777216,
-  /** Pixels of all the artwork's pictures, as it says. */
+  /** Pixels of all the artwork's pictures, as it says (and loading holds a picture to it). */
   imagePixelsTotal: 33554432,
+  /** Distinct separations: a picture with one set of settings, however often it's placed. */
+  separations: 16,
+  /** Pixels of all the separations, each at its picture's size once shrunk to `imageSide`. */
+  separationPixels: 16777216,
   /** Bytes of a picture: a `data:` URL's characters, or what loading fetches. */
   imageBytes: 8388608,
   /** The long side a picture is shrunk to on loading, pixels. */
@@ -211,6 +215,11 @@ export function parse(input, options = {}) {
     swatchIds: new Set(["paper"]),
     /** @type {Set<string>} */
     imageIds: new Set(),
+    /** Each image id's src and declared size. @type {Map<string, {src: string, w: number, h: number}>} */
+    imageSizes: new Map(),
+    /** Distinct separations (settings and src): their pixels. @type {Map<string, number>} */
+    separations: new Map(),
+    separationPixels: 0,
     span: limits.extent,
   };
   const out = untrusted ? {} : { ...src };
@@ -441,9 +450,15 @@ function images(ctx, v) {
   /** @type {Record<string, any>} */
   const out = {};
   let total = 0;
+  let count = 0;
   for (const [id, im] of Object.entries(v)) {
     const path = `images.${id}`;
-    if (Object.keys(out).length >= ctx.limits.images) {
+    // (Set on an object, it would be its prototype, not an entry: refused, like any id it can't be.)
+    if (id === "__proto__") {
+      err(ctx, path, '"__proto__" can\'t be an image id');
+      continue;
+    }
+    if (count++ >= ctx.limits.images) {
       err(ctx, "images", `at most ${ctx.limits.images} images`);
       break;
     }
@@ -466,29 +481,82 @@ function images(ctx, v) {
       err(ctx, path, `more than ${ctx.limits.imagePixelsTotal} pixels of images in all`);
     out[id] = keep;
     ctx.imageIds.add(id);
+    ctx.imageSizes.set(id, { src: im.src, w: Number(im.width) || 0, h: Number(im.height) || 0 });
   }
   return out;
+}
+
+/**
+ * The settings a separation depends on, as a key (the ink is the draw's, not the separation's): a
+ * picture with equal keys is one separation.
+ * @param {any} s
+ */
+export function separationKey(s) {
+  const d = DEFAULTS.separation;
+  return `${s.style}|${s.density ?? d.density}|${s.brightness ?? d.brightness}|${s.contrast ?? d.contrast}|${!!(s.invert ?? d.invert)}`;
+}
+
+/**
+ * A picture's size once loading has shrunk it so its long side is at most `side`.
+ * @param {number} w @param {number} h @param {number} side
+ */
+export function shrunk(w, h, side) {
+  const long = Math.max(w, h);
+  if (long <= side) return [w, h];
+  const k = side / long;
+  return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+}
+
+/**
+ * Counts an image object's separation against the limits, once per picture and settings.
+ * @param {any} ctx @param {string} path @param {string} id @param {any} sep
+ */
+function countSeparation(ctx, path, id, sep) {
+  const im = ctx.imageSizes.get(id);
+  if (!im) return;
+  const key = `${separationKey(sep)}|${im.src}`;
+  if (ctx.separations.has(key)) return;
+  const [w, h] = shrunk(im.w, im.h, ctx.limits.imageSide);
+  ctx.separations.set(key, w * h);
+  ctx.separationPixels += w * h;
+  if (ctx.separations.size === ctx.limits.separations + 1)
+    err(ctx, path, `at most ${ctx.limits.separations} separations (a picture with one set of settings)`);
+  if (
+    ctx.separationPixels > ctx.limits.separationPixels &&
+    ctx.separationPixels - w * h <= ctx.limits.separationPixels
+  )
+    err(ctx, path, `more than ${ctx.limits.separationPixels} pixels of separations in all`);
 }
 
 const DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]*={0,2}$/;
 
 /**
  * What's wrong with a picture's `src`, or null: a `data:` URL of a PNG, JPEG or WebP in base64, or
- * (unless `limits.imageUrls` is false) an http(s) or relative URL.
+ * (unless `limits.imageUrls` is false) an http(s) or relative URL. Judged by the scheme the URL
+ * resolves to, as fetch would resolve it; and since fetch drops spaces around a URL and tabs and
+ * newlines inside it, a src with any whitespace or control character is refused outright.
  * @param {string} src
  * @param {{imageBytes: number, imageUrls: boolean}} limits
  * @returns {string | null}
  */
 export function srcProblem(src, limits) {
-  if (src.startsWith("data:")) {
+  if (!src) return "must not be empty";
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what's refused
+  if (/[\s\u0000-\u001f\u007f-\u009f]/u.test(src)) return "must not hold spaces or control characters";
+  /** @type {URL} */
+  let url;
+  try {
+    url = new URL(src, globalThis.location?.href ?? "https://relative.invalid/");
+  } catch {
+    return "must be a data:, http(s) or relative URL";
+  }
+  if (url.protocol === "data:") {
     if (src.length > limits.imageBytes) return `a data: URL longer than ${limits.imageBytes} bytes`;
     return DATA_URL.test(src) ? null : "a data: URL must be a PNG, JPEG or WebP in base64";
   }
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(src)?.[1]?.toLowerCase();
-  if (scheme !== undefined && scheme !== "http" && scheme !== "https")
+  if (url.protocol !== "http:" && url.protocol !== "https:")
     return "must be a data:, http(s) or relative URL";
   if (!limits.imageUrls) return "only data: URLs are allowed here";
-  if (!src.trim()) return "must not be empty";
   if (src.length > 2000) return "a URL longer than 2000 characters";
   return null;
 }
@@ -534,6 +602,7 @@ function image(ctx, path, o, out) {
   if (s.contrast !== undefined) sep.contrast = within(ctx, sp("contrast"), s.contrast, -1, 1);
   if (s.invert !== undefined) sep.invert = bool(ctx, sp("invert"), s.invert);
   out.separation = sep;
+  if (typeof o.image === "string") countSeparation(ctx, P("separation"), o.image, sep);
   return out;
 }
 

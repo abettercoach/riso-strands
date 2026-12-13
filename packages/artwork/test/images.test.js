@@ -185,3 +185,83 @@ test("images in untrusted artwork: unknown fields dropped, the rest kept", () =>
       p,
     );
 });
+
+test("a src is judged by the scheme fetch would use: no whitespace or control characters", () => {
+  const one = (/** @type {any} */ src, /** @type {any} */ limits = {}) =>
+    parse(card([], { images: { p: { src, width: 10, height: 10 } } }), { limits });
+  for (const src of [
+    " blob:https://example.test/1",
+    "\tjavascript:alert(1)",
+    "da\tta:image/svg+xml,<svg/>",
+    "ja\nvascript:alert(1)",
+    "data:image/png;base64,iVBO\nRw0KGgo=",
+    "https://example.test/a b.png",
+    "a.png\u0000",
+    " blob:https://example.test/1",
+    " https://example.test/a.png",
+    "//example.test/a.png\r",
+  ])
+    assert.deepEqual(paths(one(src)), ["images.p.src"], JSON.stringify(src));
+  // Scheme-relative and relative URLs resolve to http(s): allowed with URLs, refused without.
+  for (const src of ["//example.test/a.png", "./a.png", "?x=1"]) {
+    assert.deepEqual(one(src).errors, [], src);
+    assert.match(one(src, { imageUrls: false }).errors[0].message, /only data:/, src);
+  }
+});
+
+test('"__proto__" as an image id is refused, and the count holds', () => {
+  const p1 = JSON.stringify({ src: PNG, width: 1, height: 1 });
+  const json = `{"schema":"riso-artwork","version":1,"units":"px","items":[],"images":{"__proto__":${p1},"a":${p1},"b":${p1}}}`;
+  const r = parse(json, { limits: { images: 2 } });
+  assert.deepEqual(paths(r), ["images.__proto__"]);
+  assert.equal(parse(json, { limits: { images: 5 } }).artwork, null);
+  // Three other ids are counted as three.
+  const r3 = parse(json.replace('"__proto__"', '"c"'), { limits: { images: 2 } });
+  assert.match(r3.errors[0].message, /at most 2 images/);
+});
+
+test("separations are limited: how many distinct ones, and their pixels in all", () => {
+  const tiny = { src: PNG, width: 1, height: 1 };
+  const big = { src: PNG, width: 2048, height: 2048 };
+  const withSeps = (
+    /** @type {number} */ n,
+    /** @type {any} */ images = { cat: big },
+    /** @type {any} */ options = {},
+  ) =>
+    parse(
+      card(
+        Array.from({ length: n }, (_, i) =>
+          img({ separation: { style: "ink", inks: ["a"], density: i / 512 } }),
+        ),
+        { images },
+      ),
+      options,
+    );
+  // One picture placed 512 times with 512 densities is 512 separations: refused, once.
+  const r = withSeps(512, { cat: tiny });
+  assert.equal(r.errors.filter((e) => /at most 16 separations/.test(e.message)).length, 1);
+  assert.equal(withSeps(16, { cat: tiny }).errors.length, 0);
+  assert.match(withSeps(16, { cat: tiny }, { limits: { separations: 15 } }).errors[0].message, /at most 15/);
+  // The same picture and settings placed many times is one separation.
+  assert.deepEqual(
+    parse(
+      card(
+        Array.from({ length: 100 }, () => img()),
+        { images: { cat: big } },
+      ),
+    ).errors,
+    [],
+  );
+  // Two ids for one src, the same settings: one separation.
+  const twice = parse(card([img(), img({ image: "dog" })], { images: { cat: big, dog: big } }), {
+    limits: { separations: 1 },
+  });
+  assert.deepEqual(twice.errors, []);
+  // Pixels: 2048² a separation; four fit in the 16 M default, five don't.
+  assert.equal(withSeps(4).errors.length, 0);
+  assert.equal(withSeps(5).errors.filter((e) => /pixels of separations in all/.test(e.message)).length, 1);
+  // A picture declared past the long-side cap counts at its size once shrunk: 4096 × 2048 → 2048 × 1024.
+  assert.equal(withSeps(8, { cat: { src: PNG, width: 4096, height: 2048 } }).errors.length, 0);
+  assert.deepEqual(LIMITS.separations, 16);
+  assert.deepEqual(LIMITS.separationPixels, 16777216);
+});
