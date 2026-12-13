@@ -481,26 +481,28 @@ ${END}${writes}}
   return `${top}void main() {
   float grow = uGrow;
   float px = uPx;
-  // A shape without a clip has half-sizes of 1e9, and its clip never cuts.
-  if (c0.z < 1.0e8) {
+  // A shape without a clip has both half-sizes at 1e9 or more: a box that never cuts. Any other
+  // clip is worked out, as the plain form does.
+  if (c0.z < 1.0e9 || c0.w < 1.0e9) {
 ${deeper(clipPart("ct.x", "ct.y"))}  }
-${MASKS}${SHAPE}  float d = 0.0;
-  if (k < 0.5) {
+${MASKS}${SHAPE}  // The kinds are picked as the plain form picks them, by sel(): type, and a kind this shader
+  // doesn't know, have no distance in either form.
+  float d = 0.0;
+  if (sel(k, 0.0) > 0.5) {
 ${deeper(RECT)}    d = dRect;
-  } else if (k < 1.5) {
+  } else if (sel(k, 1.0) > 0.5) {
 ${deeper(ELLIPSE)}    d = dEll;
-  } else if (k < 2.5) {
+  } else if (sel(k, 2.0) > 0.5) {
 ${deeper(SEGMENT)}    d = dSeg;
-  } else if (k < 3.5) {
+  } else if (sel(k, 3.0) > 0.5) {
 ${deeper(TRIANGLE)}    d = dTri;
-  } else if (k < 4.5) {
-  } else if (k < 5.5) {
+  } else if (sel(k, 5.0) > 0.5) {
 ${deeper(INSET + RECT_LINE)}    d = dRectLine;
-  } else {
+  } else if (sel(k, 6.0) > 0.5) {
 ${deeper(INSET + ELLIPSE_LINE)}    d = dEllLine;
   }
 ${EDGE}  float m = mix(hard, soft, thin);
-  if (k > 3.5 && k < 4.5) {
+  if (sel(k, 4.0) > 0.5) {
 ${deeper(TYPE)}    m = mix(m, glyphCut, sel(k, 4.0));
   }
   m = m * g1.w;
