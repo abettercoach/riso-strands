@@ -1243,12 +1243,263 @@ void main() { o = texture(t, v); }`,
   };
 
   const make = riso.artwork;
+
+  // ?pictures=<n> (or all), for an engine that places pictures (art.pictures): every card the app
+  // places carries a picture on its face, one of n made here in turn (all: each card its own).
+  // A picture is 512 × 384, a PNG data URL drawn on a canvas from a seed: a gradient, a light,
+  // shapes and grain, in greys. A card is known by its artwork's outline: one frame holding its
+  // paper and one frame, the face (the same face is the same card, whatever its ink amounts). The
+  // picture goes on the face last, 45% of its width, in the corner where it covers the least of
+  // the card's type, fit cover, in the card's first swatch. The app's own artwork isn't touched:
+  // place() and set() are handed a copy with the picture, parsed again.
+  // The pictures are made as the app parses its cards and held by the artwork from then on, so
+  // each is loaded and separated before a card with it is placed, and before the clock starts.
+  // With all, four more are made and held than there are cards: a card the app first makes while
+  // the clock runs (an instruction card, when it comes up) takes one of those, and nothing is made
+  // or loaded then (past the four it is, and the recording counts it: late).
+  // The recording says what there was (pictures: at the clock's start and at its end).
+  //   &ab=pictures   flips art._pictures each second (with art.changed()): the same session with
+  //                  the pictures drawn and not.
+  const PICTURES = new URLSearchParams(location.search).get("pictures");
+  /** The engine's parse, as it is (the app's calls go through the one that watches for cards, below). */
+  const picParse = make.parse;
+  const PIC = { w: 512, h: 384, share: 0.45, spare: 4 };
+  /**
+   * (from, parse and set are for checks from outside the page: the app's own artwork behind one
+   * with a picture, the engine's parse as it is, and a placement's set() as it is.)
+   * @type {{srcs: string[], cards: Map<string, number>, sig: WeakMap<object, number>, of: WeakMap<object, any>, from: WeakMap<object, any>, held: WeakMap<object, Map<number, any>>, failed: string[], late: number, parse: any, set: any}}
+   */
+  const pics = { srcs: [], cards: new Map(), sig: new WeakMap(), of: new WeakMap(), from: new WeakMap(), held: new WeakMap(), failed: [], late: 0, parse: picParse, set: null };
+  R.pictures = pics;
+  const picNote = (/** @type {string} */ text) => {
+    if (pics.failed.length < 8 && !pics.failed.includes(text)) pics.failed.push(text);
+  };
+  /** Picture i, as a PNG data URL. */
+  const picMake = (/** @type {number} */ i) => {
+    const c = document.createElement("canvas");
+    c.width = PIC.w;
+    c.height = PIC.h;
+    const g = /** @type {CanvasRenderingContext2D} */ (c.getContext("2d", { willReadFrequently: true }));
+    const rnd = mulberry(7001 + 131 * i);
+    const grey = (/** @type {number} */ v) => `rgb(${Math.round(v)},${Math.round(v)},${Math.round(v)})`;
+    const a = rnd() * Math.PI * 2;
+    const [dx, dy] = [Math.cos(a) * 320, Math.sin(a) * 320];
+    const lin = g.createLinearGradient(PIC.w / 2 - dx, PIC.h / 2 - dy, PIC.w / 2 + dx, PIC.h / 2 + dy);
+    lin.addColorStop(0, grey(15 + rnd() * 50));
+    lin.addColorStop(1, grey(175 + rnd() * 70));
+    g.fillStyle = lin;
+    g.fillRect(0, 0, PIC.w, PIC.h);
+    const [lx, ly] = [rnd() * PIC.w, rnd() * PIC.h];
+    const light = g.createRadialGradient(lx, ly, 8, lx, ly, 180 + rnd() * 120);
+    light.addColorStop(0, "rgba(255,255,255,0.85)");
+    light.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = light;
+    g.fillRect(0, 0, PIC.w, PIC.h);
+    for (let k = 0; k < 7; k++) {
+      g.fillStyle = grey(rnd() * 255);
+      g.globalAlpha = 0.55 + rnd() * 0.45;
+      const [x, y, r] = [rnd() * PIC.w, rnd() * PIC.h, 18 + rnd() * 70];
+      g.beginPath();
+      if (k % 3 === 0) g.arc(x, y, r, 0, Math.PI * 2);
+      else if (k % 3 === 1) g.rect(x - r, y - r * 0.35, r * 2.4, r * 0.7);
+      else {
+        g.moveTo(x, y - r);
+        g.lineTo(x + r, y + r * 0.8);
+        g.lineTo(x - r, y + r * 0.6);
+      }
+      g.fill();
+    }
+    g.globalAlpha = 1;
+    const d = g.getImageData(0, 0, PIC.w, PIC.h);
+    for (let p = 0; p < d.data.length; p += 4) {
+      const n = (rnd() - 0.5) * 44;
+      d.data[p] += n;
+      d.data[p + 1] += n;
+      d.data[p + 2] += n;
+    }
+    g.putImageData(d, 0, 0);
+    return c.toDataURL("image/png");
+  };
+  /** A card's face in its artwork: the one frame beside its paper (under a group, if it's masked). */
+  const picFace = (/** @type {any} */ a) => {
+    const top = a?.items?.length === 1 ? a.items[0] : null;
+    if (top?.type !== "frame" || !Array.isArray(top.items)) return null;
+    const inner = top.items.length === 1 && top.items[0]?.type === "group" ? top.items[0].items : top.items;
+    if (!Array.isArray(inner) || !inner.some((/** @type {any} */ o) => o?.type === "rect" && o.swatch === "paper")) return null;
+    const faces = inner.filter((/** @type {any} */ o) => o?.type === "frame" && Array.isArray(o.items));
+    return faces.length === 1 ? faces[0] : null;
+  };
+  /** Holds picture p on an artwork, so it's loaded and separated whether a card carries it yet or not. */
+  const picHold = (/** @type {any} */ art, /** @type {number} */ p) => {
+    if (!art?.pictures) return;
+    let held = pics.held.get(art);
+    if (!held) pics.held.set(art, (held = new Map()));
+    if (held.has(p)) return;
+    const of = { items: [{ type: "image", image: "picture", separation: { style: "ink" } }], images: { picture: { src: pics.srcs[p], width: PIC.w, height: PIC.h } } };
+    held.set(p, art.pictures.hold(of));
+  };
+  /** Which picture an artwork carries (made, and held, when its card is first seen); -1: not a card. */
+  const picOf = (/** @type {any} */ a) => {
+    if (!a || typeof a !== "object") return -1;
+    let p = pics.sig.get(a);
+    if (p !== undefined) return p;
+    const face = picFace(a);
+    p = -1;
+    if (face) {
+      const sig = JSON.stringify(face, (k, v) => (k === "inks" ? undefined : v));
+      let card = pics.cards.get(sig);
+      if (card === undefined) pics.cards.set(sig, (card = pics.cards.size));
+      const n = Math.max(1, Math.floor(Number(PICTURES)) || 1);
+      p = PICTURES === "all" ? card : card % n;
+      // As many as asked for; with all, one a card and, until the clock starts, the spare ones.
+      const want = PICTURES === "all" ? p + 1 + (R.rec ? 0 : PIC.spare) : n;
+      while (pics.srcs.length < want) {
+        if (R.rec) pics.late++;
+        pics.srcs.push(picMake(pics.srcs.length));
+        picHold(R.art, pics.srcs.length - 1);
+      }
+    }
+    pics.sig.set(a, p);
+    return p;
+  };
+  /** A card's artwork with its picture on its face; anything else as it is. */
+  const picWith = (/** @type {any} */ a) => {
+    if (!a || typeof a !== "object") return a;
+    let out = pics.of.get(a);
+    if (out !== undefined) return out;
+    out = a;
+    try {
+      const p = picOf(a);
+      if (p >= 0) {
+        const doc = JSON.parse(JSON.stringify(a));
+        const face = picFace(doc);
+        // The card's first swatch with ink; a card without one gets a swatch of its first ink.
+        let swatch = Object.keys(doc.swatches ?? {}).find((id) => id !== "paper" && Object.keys(doc.swatches[id]?.inks ?? {}).length);
+        if (!swatch) {
+          const first = (/** @type {any[]} */ items) => {
+            for (const o of items ?? []) {
+              const inks = o?.inks && Object.keys(o.inks).length ? o.inks : first(o?.items);
+              if (inks) return inks;
+            }
+            return null;
+          };
+          const inks = first(face.items);
+          if (inks) {
+            swatch = "picture";
+            doc.swatches = { ...doc.swatches, picture: { inks } };
+          }
+        }
+        // Where the card's type is: each text's box turned about its middle, as a box upright.
+        /** @type {number[][]} */
+        const type = [];
+        const walk = (/** @type {any[]} */ items, /** @type {number} */ ox, /** @type {number} */ oy) => {
+          for (const o of items ?? []) {
+            if (o?.type === "text") {
+              const t = ((o.rotate ?? 0) * Math.PI) / 180;
+              const [hw, hh] = [(Math.abs(Math.cos(t)) * o.w + Math.abs(Math.sin(t)) * o.h) / 2, (Math.abs(Math.sin(t)) * o.w + Math.abs(Math.cos(t)) * o.h) / 2];
+              const [cx, cy] = [ox + o.x + o.w / 2, oy + o.y + o.h / 2];
+              type.push([cx - hw, cy - hh, cx + hw, cy + hh]);
+            } else if (o?.items) walk(o.items, ox + (o.x ?? 0), oy + (o.y ?? 0));
+          }
+        };
+        walk(face.items, 0, 0);
+        const w = face.w * PIC.share;
+        const h = (w * PIC.h) / PIC.w;
+        const m = face.w * 0.05;
+        const [x1, y1] = [face.w - m - w, face.h - m - h];
+        let best = [x1, y1];
+        let least = Infinity;
+        for (const [x, y] of [[x1, y1], [m, y1], [x1, m], [m, m], [(face.w - w) / 2, y1], [(face.w - w) / 2, m]]) {
+          let over = 0;
+          for (const b of type) over += Math.max(0, Math.min(x + w, b[2]) - Math.max(x, b[0])) * Math.max(0, Math.min(y + h, b[3]) - Math.max(y, b[1]));
+          if (over < least) [least, best] = [over, [x, y]];
+        }
+        if (swatch && face.w > 0) {
+          const r2 = (/** @type {number} */ v) => Math.round(v * 100) / 100;
+          face.items.push({ type: "image", image: "picture", x: r2(best[0]), y: r2(best[1]), w: r2(w), h: r2(h), fit: "cover", corner: r2(face.w * 0.015), separation: { style: "ink", inks: [swatch] } });
+          doc.images = { picture: { src: pics.srcs[p], width: PIC.w, height: PIC.h } };
+          const r = picParse(doc);
+          if (r.artwork) {
+            out = r.artwork;
+            pics.from.set(out, a);
+          } else picNote(`a card with its picture doesn't parse: ${r.errors?.[0]?.path}: ${r.errors?.[0]?.message}`);
+        } else picNote("a card without an ink for its picture");
+      }
+    } catch (e) {
+      picNote(`a card's picture: ${e}`);
+    }
+    pics.of.set(a, out);
+    return out;
+  };
+  /** An artwork made by the app: its cards placed with their pictures, the pictures known so far held. */
+  const picturesOn = (/** @type {any} */ art) => {
+    if (!art.pictures) return picNote("pictures=: this engine places no pictures");
+    const place = art.place;
+    art.place = function (/** @type {any} */ a, /** @type {any[]} */ ...rest) {
+      const pl = place.call(this, picWith(a), ...rest);
+      const proto = Object.getPrototypeOf(pl);
+      if (!Object.hasOwn(proto, "__pictures")) {
+        const set = proto.set;
+        pics.set = set;
+        Object.defineProperty(proto, "__pictures", { value: true });
+        proto.set = function (/** @type {any} */ b, /** @type {any[]} */ ...more) {
+          return set.call(this, picWith(b), ...more);
+        };
+      }
+      return pl;
+    };
+    pics.srcs.forEach((_, p) => picHold(art, p));
+  };
+  /** What there is now, for the recording; with `draws`, the artwork drawn once with and once without. */
+  const picturesNow = (/** @type {boolean} */ draws) => {
+    const art = R.art;
+    if (!PICTURES || !art) return null;
+    const made = pics.srcs;
+    /** @type {any} */
+    const o = { asked: PICTURES, cards: pics.cards.size, pictures: made.length, late: pics.late, size: [PIC.w, PIC.h], chars: [Math.min(...made.map((u) => u.length)), Math.max(...made.map((u) => u.length))], notes: [...pics.failed] };
+    if (!art.pictures) return o;
+    o.held = art.pictures.count();
+    o.loading = art.pictures.pending;
+    o.errors = Object.values(art.pictures.errors()).slice(0, 4);
+    o.placed = art.placed.filter((/** @type {any} */ pl) => pl.held?.length).length;
+    if (draws) {
+      const was = art._pictures;
+      const drawn = (/** @type {boolean} */ on) => {
+        art._pictures = on;
+        art.changed();
+        art.lastKey = "";
+        art.draw();
+        return [art.stats.batches, art.stats.instances];
+      };
+      try {
+        o.drawsWith = drawn(true);
+        o.drawsWithout = drawn(false);
+      } finally {
+        art._pictures = was;
+        art.changed();
+      }
+    }
+    return o;
+  };
+  if (PICTURES) {
+    make.parse = (/** @type {any[]} */ ...args) => {
+      const r = picParse(...args);
+      try {
+        if (r?.artwork) picOf(r.artwork);
+      } catch (e) {
+        picNote(`a card seen: ${e}`);
+      }
+      return r;
+    };
+  }
+
   riso.artwork = Object.assign((/** @type {any[]} */ ...args) => {
     const art = make(...args);
     R.art = art;
     if (QUALITY && art.press?.display) art.press.display.quality = QUALITY;
     load.created ||= Math.round(now());
     try {
+      if (PICTURES) picturesOn(art);
       hook(art);
       diagnose(art);
       if (MARKS) marks(art);
@@ -1667,7 +1918,10 @@ void main() { o = texture(t, v); }`,
     const art = R.art;
     if (!AB || !art || !(`_${AB}` in art)) return -1;
     const on = (1 + AB_FLIP + Math.floor((now() - rec.t0) / AB_BLOCK)) % 2;
+    const was = art[`_${AB}`];
     art[`_${AB}`] = !!on;
+    // Pictures drawn or not: what the artwork emitted before the flip no longer holds.
+    if (AB === "pictures" && was !== !!on) art.changed();
     return on;
   };
   // After a recording that flipped the press's own copy: on this device, the canvas as p5's
@@ -1911,6 +2165,7 @@ void main() { o = texture(t, v); }`,
     const F = rec.frames;
     if (!AB || !F.some((/** @type {number[]} */ f) => f[16] >= 0)) return;
     if (R.art) R.art[`_${AB}`] = !DIAGS.includes(AB) && !OFF_AFTER.includes(AB);
+    if (AB === "pictures") R.art?.changed();
     const mean = (/** @type {number[]} */ v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : Number.NaN);
     const med = (/** @type {number[]} */ v) => [...v].sort((x, y) => x - y)[v.length >> 1];
     /** Per block: the intervals after frames that moved cards and weren't waited for. @type {{on: number, ms: number[]}[]} */
@@ -2071,6 +2326,17 @@ void main() { o = texture(t, v); }`,
         if (best) R.art.press._bare = false;
       }
     }
+    // Pictures: what there is when the clock starts, the artwork drawn once with them and once
+    // without (so nothing is compiled in the first second of either).
+    if (AB === "pictures" && R.art && !("_pictures" in R.art)) rec.errors.push("ab=pictures: not a switch of this engine");
+    if (PICTURES) {
+      try {
+        rec.pictures = picturesNow(true);
+        if (rec.pictures?.loading) rec.errors.push("pictures: some were still loading when the clock started");
+      } catch (e) {
+        rec.errors.push(`pictures: ${e}`);
+      }
+    }
     rec.t0 = now();
     prof.n = {};
     prof.self = {};
@@ -2099,6 +2365,13 @@ void main() { o = texture(t, v); }`,
     // What a script of this session needs (a played session isn't made a script again).
     if (!SCRIPT) rec.session = sessionOf(rec);
     abReport(rec);
+    if (rec.pictures) {
+      try {
+        rec.pictures.end = picturesNow(true);
+      } catch (e) {
+        rec.errors.push(`pictures: ${e}`);
+      }
+    }
     copyCheck(rec);
     leanCheck(rec);
     printCheck(rec);
