@@ -265,3 +265,100 @@ test("separations are limited: how many distinct ones, and their pixels in all",
   assert.deepEqual(LIMITS.separations, 16);
   assert.deepEqual(LIMITS.separationPixels, 16777216);
 });
+
+// Five drums' swatches, for styles of several inks.
+const five = {
+  k: { inks: { 0: 1 } },
+  b: { inks: { 1: 1 } },
+  r: { inks: { 2: 1 } },
+  y: { inks: { 3: 1 } },
+  g: { inks: { 4: 1 } },
+  named: { inks: { teal: 1 } },
+};
+const multi = (
+  /** @type {any} */ separation,
+  /** @type {any} */ options = {},
+  images = { cat: { src: PNG, width: 40, height: 30 } },
+) => parse(card([img({ separation })], { swatches: five, images }), options);
+const sepPaths = (/** @type {any} */ r) =>
+  paths(r).map((p) => p.replace("items[0].items[0].separation", "s"));
+
+test("posterize: bands of a swatch or nothing, sorted, the first at 0, at most 8", () => {
+  const bands = [
+    { from: 0, ink: "k" },
+    { from: 0.3, ink: null },
+    { from: 0.6, ink: "r" },
+  ];
+  const ok = multi({ style: "posterize", bands, density: { k: 1.5 }, contrast: 0.2 });
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(ok.artwork.items[0].items[0].separation.bands, bands);
+  const bad = (/** @type {any} */ s) => sepPaths(multi({ style: "posterize", ...s }));
+  assert.deepEqual(bad({ bands: [bands[1], bands[0]] }), ["s.bands[0].from", "s.bands[1].from"]);
+  assert.deepEqual(
+    bad({
+      bands: [
+        { from: 0, ink: "k" },
+        { from: 0, ink: "r" },
+      ],
+    }),
+    ["s.bands[1].from"],
+  );
+  assert.deepEqual(bad({ bands: [{ from: 0.1, ink: "k" }] }), ["s.bands[0].from"]);
+  assert.deepEqual(bad({ bands: Array.from({ length: 9 }, (_, i) => ({ from: i / 9, ink: "k" })) }), [
+    "s.bands",
+  ]);
+  assert.deepEqual(bad({ bands: Array.from({ length: 8 }, (_, i) => ({ from: i / 8, ink: "k" })) }), []);
+  assert.deepEqual(bad({ bands: [] }), ["s.bands"]);
+  assert.deepEqual(bad({ bands: [{ from: 0, ink: "nope" }] }), ["s.bands[0].ink"]);
+  assert.deepEqual(bad({ bands: [{ from: 0, ink: "paper" }] }), ["s.bands[0].ink"]);
+  assert.deepEqual(
+    bad({
+      bands: [
+        { from: 0, ink: "k" },
+        { from: 1.2, ink: "r" },
+      ],
+    }),
+    ["s.bands[1].from"],
+  );
+  assert.deepEqual(bad({ bands, inks: ["k"] }), ["s.inks"]);
+  assert.deepEqual(bad({ bands, channels: { c: "k" } }), ["s.channels"]);
+  assert.deepEqual(bad({ bands, density: { nope: 1 } }), ["s.density.nope"]);
+  assert.deepEqual(bad({ bands, density: { k: 2.5 } }), ["s.density.k"]);
+});
+
+test("channels: c, m, y, k each to a swatch, with a strength; two channels may share an ink", () => {
+  const ok = multi({ style: "channels", channels: { c: "b", m: "r", y: "y", k: "k" }, strength: { k: 0.8 } });
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(multi({ style: "channels", channels: { c: "b", m: "b" } }).errors, []);
+  const bad = (/** @type {any} */ s) => sepPaths(multi({ style: "channels", ...s }));
+  assert.deepEqual(bad({ channels: {} }), ["s.channels"]);
+  assert.deepEqual(bad({ channels: { r: "k" } }), ["s.channels.r"]);
+  assert.deepEqual(bad({ channels: { c: "nope" } }), ["s.channels.c"]);
+  assert.deepEqual(bad({ channels: { c: "paper" } }), ["s.channels.c"]);
+  assert.deepEqual(bad({ channels: { c: "b" }, strength: { c: 3 } }), ["s.strength.c"]);
+  assert.deepEqual(bad({ channels: { c: "b" }, strength: { r: 1 } }), ["s.strength.r"]);
+  assert.deepEqual(bad({ channels: { c: "b" }, bands: [] }), ["s.bands"]);
+  // "ink" takes neither.
+  assert.deepEqual(sepPaths(multi({ style: "ink", inks: ["k"], strength: { c: 1 } })), ["s.strength"]);
+  // Density by swatch on "ink" too.
+  assert.deepEqual(multi({ style: "ink", inks: ["k"], density: { k: 0.5 } }).errors, []);
+});
+
+test("a separation of several inks counts its textures against the pixels in all", () => {
+  const big = { cat: { src: PNG, width: 2048, height: 2048 } };
+  const bands = (/** @type {string[]} */ ids) => ids.map((ink, i) => ({ from: i / ids.length, ink }));
+  // Up to four drums: one texture, 4 M pixels; four such fit in the 16 M default.
+  const at = (/** @type {any} */ sep) =>
+    parse(
+      card(
+        Array.from({ length: 4 }, (_, i) => img({ separation: { ...sep, contrast: i / 10 } })),
+        { swatches: five, images: big },
+      ),
+    ).errors.map((e) => e.message);
+  assert.deepEqual(at({ style: "posterize", bands: bands(["k", "b", "y"]) }), []);
+  // Drum 4 takes a second texture: 8 M each, the third is past.
+  assert.match(at({ style: "posterize", bands: bands(["k", "g"]) })[0], /pixels of separations in all/);
+  assert.match(at({ style: "channels", channels: { c: "g" } })[0], /pixels of separations in all/);
+  // An ink named rather than numbered counts as two.
+  assert.match(at({ style: "channels", channels: { c: "named" } })[0], /pixels of separations in all/);
+});

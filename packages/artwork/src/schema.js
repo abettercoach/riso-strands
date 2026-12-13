@@ -25,8 +25,12 @@ export const PATTERNS = /** @type {const} */ ([
 ]);
 /** How a picture fills its box (proposed, images draft). */
 export const FITS = /** @type {const} */ (["cover", "contain", "stretch"]);
-/** Separation styles this version reads (proposed; "posterize", "channels", "match" to come). */
-export const STYLES = /** @type {const} */ (["ink"]);
+/** Separation styles this version reads (proposed; "match" and dithers to come). */
+export const STYLES = /** @type {const} */ (["ink", "posterize", "channels"]);
+/** Bands a posterized picture may have. */
+export const MAX_BANDS = 8;
+/** The process channels a picture splits into (style "channels"). */
+export const CHANNELS = ["c", "m", "y", "k"];
 /** Patterns that grow from a point (`origin`). */
 export const FROM_POINT = new Set(["rings", "rays", "ripple", "spiral", "fingerprint"]);
 
@@ -157,7 +161,17 @@ const KNOWN = {
     "corner",
     "separation",
   ],
-  separation: ["style", "inks", "density", "brightness", "contrast", "invert"],
+  separation: [
+    "style",
+    "inks",
+    "bands",
+    "channels",
+    "strength",
+    "density",
+    "brightness",
+    "contrast",
+    "invert",
+  ],
 };
 
 /**
@@ -213,6 +227,8 @@ export function parse(input, options = {}) {
     textTotal: 0,
     /** @type {Set<string>} */
     swatchIds: new Set(["paper"]),
+    /** Each swatch's ink keys. @type {Map<string, string[]>} */
+    swatchInks: new Map(),
     /** @type {Set<string>} */
     imageIds: new Set(),
     /** Each image id's src and declared size. @type {Map<string, {src: string, w: number, h: number}>} */
@@ -253,6 +269,7 @@ export function parse(input, options = {}) {
         keep.inks = inks(ctx, `swatches.${id}.inks`, s.inks ?? {});
         sw[id] = keep;
         ctx.swatchIds.add(id);
+        ctx.swatchInks.set(id, Object.keys(keep.inks ?? {}));
       }
       out.swatches = sw;
     }
@@ -493,7 +510,32 @@ function images(ctx, v) {
  */
 export function separationKey(s) {
   const d = DEFAULTS.separation;
-  return `${s.style}|${s.density ?? d.density}|${s.brightness ?? d.brightness}|${s.contrast ?? d.contrast}|${!!(s.invert ?? d.invert)}`;
+  const density = isObject(s.density) ? JSON.stringify(s.density) : (s.density ?? d.density);
+  const key = `${s.style}|${density}|${s.brightness ?? d.brightness}|${s.contrast ?? d.contrast}|${!!(s.invert ?? d.invert)}`;
+  return s.style === "ink"
+    ? key
+    : `${key}|${JSON.stringify([s.bands ?? null, s.channels ?? null, s.strength ?? null])}`;
+}
+
+/**
+ * The textures a separation holds: one for style "ink"; for styles of several inks, one per four
+ * drums up to the highest its swatches name (an ink named rather than numbered may be any drum:
+ * counted as two).
+ * @param {any} sep @param {(id: string) => string[]} inksOf A swatch's ink keys.
+ */
+export function separationTextures(sep, inksOf) {
+  if (sep.style === "ink") return 1;
+  const ids = [
+    ...(sep.bands ?? []).map((/** @type {any} */ b) => b?.ink),
+    ...Object.values(sep.channels ?? {}),
+  ].filter((id) => typeof id === "string");
+  let top = 0;
+  for (const id of ids)
+    for (const k of inksOf(id)) {
+      if (!/^\d+$/.test(k)) return 2;
+      top = Math.max(top, Number(k) + 1);
+    }
+  return Math.max(1, Math.ceil(top / 4));
 }
 
 /**
@@ -517,13 +559,15 @@ function countSeparation(ctx, path, id, sep) {
   const key = `${separationKey(sep)}|${im.src}`;
   if (ctx.separations.has(key)) return;
   const [w, h] = shrunk(im.w, im.h, ctx.limits.imageSide);
-  ctx.separations.set(key, w * h);
-  ctx.separationPixels += w * h;
+  // Pixels × the textures it holds (two for five or six inks).
+  const px = w * h * separationTextures(sep, (s) => ctx.swatchInks.get(s) ?? []);
+  ctx.separations.set(key, px);
+  ctx.separationPixels += px;
   if (ctx.separations.size === ctx.limits.separations + 1)
     err(ctx, path, `at most ${ctx.limits.separations} separations (a picture with one set of settings)`);
   if (
     ctx.separationPixels > ctx.limits.separationPixels &&
-    ctx.separationPixels - w * h <= ctx.limits.separationPixels
+    ctx.separationPixels - px <= ctx.limits.separationPixels
   )
     err(ctx, path, `more than ${ctx.limits.separationPixels} pixels of separations in all`);
 }
@@ -589,15 +633,82 @@ function image(ctx, path, o, out) {
   /** @type {Record<string, any>} */
   const sep = ctx.untrusted ? {} : { ...s };
   sep.style = oneOf(ctx, sp("style"), s.style, STYLES);
-  // "ink": one swatch, which carries the ink.
-  if (!Array.isArray(s.inks) || s.inks.length !== 1) err(ctx, sp("inks"), "must be a list of one swatch id");
-  else
-    sep.inks = s.inks.map((/** @type {any} */ id, /** @type {number} */ i) => {
-      const at = `${sp("inks")}[${i}]`;
-      if (id === "paper") err(ctx, at, '"paper" has no ink');
-      return swatchRef(ctx, at, id);
-    });
-  if (s.density !== undefined) sep.density = within(ctx, sp("density"), s.density, 0, 2);
+  /** An ink: a swatch id, not "paper". @param {string} at @param {any} id */
+  const inkRef = (at, id) => {
+    if (id === "paper") err(ctx, at, '"paper" has no ink');
+    return swatchRef(ctx, at, id);
+  };
+  if (s.style === "ink") {
+    // One swatch, which carries the ink.
+    if (!Array.isArray(s.inks) || s.inks.length !== 1)
+      err(ctx, sp("inks"), "must be a list of one swatch id");
+    else
+      sep.inks = s.inks.map((/** @type {any} */ id, /** @type {number} */ i) =>
+        inkRef(`${sp("inks")}[${i}]`, id),
+      );
+  } else if (s.inks !== undefined && STYLES.includes(s.style))
+    err(
+      ctx,
+      sp("inks"),
+      `"${s.style}" takes its inks from its ${s.style === "posterize" ? "bands" : "channels"}`,
+    );
+  if (s.style === "posterize") {
+    const b = s.bands;
+    if (!Array.isArray(b) || b.length < 1 || b.length > MAX_BANDS)
+      err(ctx, sp("bands"), `must be a list of 1 to ${MAX_BANDS} bands`);
+    else
+      sep.bands = b.map((/** @type {any} */ band, /** @type {number} */ i) => {
+        const at = `${sp("bands")}[${i}]`;
+        if (!isObject(band)) return err(ctx, at, "must be { from, ink }");
+        const from = within(ctx, `${at}.from`, band.from, 0, 1);
+        if (i === 0 && band.from !== 0) err(ctx, `${at}.from`, "the first band starts at 0");
+        if (i > 0 && !(band.from > b[i - 1]?.from))
+          err(ctx, `${at}.from`, "bands are sorted by from, each above the one before");
+        return { from, ink: band.ink === null ? null : inkRef(`${at}.ink`, band.ink) };
+      });
+  } else if (s.bands !== undefined) err(ctx, sp("bands"), 'only "posterize" has bands');
+  if (s.style === "channels") {
+    const c = s.channels;
+    if (!isObject(c) || !Object.keys(c).length)
+      err(ctx, sp("channels"), "must map c, m, y or k to swatch ids");
+    else {
+      /** @type {Record<string, any>} */
+      const m = {};
+      for (const [k, id] of Object.entries(c)) {
+        if (!CHANNELS.includes(k)) err(ctx, `${sp("channels")}.${k}`, "a channel is c, m, y or k");
+        else m[k] = inkRef(`${sp("channels")}.${k}`, id);
+      }
+      sep.channels = m;
+    }
+    if (s.strength !== undefined) {
+      if (!isObject(s.strength)) err(ctx, sp("strength"), "must map c, m, y or k to 0–2");
+      else {
+        /** @type {Record<string, any>} */
+        const m = {};
+        for (const [k, v] of Object.entries(s.strength)) {
+          if (!CHANNELS.includes(k)) err(ctx, `${sp("strength")}.${k}`, "a channel is c, m, y or k");
+          else m[k] = within(ctx, `${sp("strength")}.${k}`, v, 0, 2);
+        }
+        sep.strength = m;
+      }
+    }
+  } else {
+    if (s.channels !== undefined) err(ctx, sp("channels"), 'only "channels" has channels');
+    if (s.strength !== undefined) err(ctx, sp("strength"), 'only "channels" has strength');
+  }
+  if (isObject(s.density)) {
+    /** @type {Record<string, any>} */
+    const m = {};
+    for (const [id, v] of Object.entries(s.density)) {
+      if (id === "__proto__") {
+        err(ctx, `${sp("density")}.${id}`, "must be a swatch id");
+        continue;
+      }
+      inkRef(`${sp("density")}.${id}`, id);
+      m[id] = within(ctx, `${sp("density")}.${id}`, v, 0, 2);
+    }
+    sep.density = m;
+  } else if (s.density !== undefined) sep.density = within(ctx, sp("density"), s.density, 0, 2);
   if (s.brightness !== undefined) sep.brightness = within(ctx, sp("brightness"), s.brightness, -1, 1);
   if (s.contrast !== undefined) sep.contrast = within(ctx, sp("contrast"), s.contrast, -1, 1);
   if (s.invert !== undefined) sep.invert = bool(ctx, sp("invert"), s.invert);
