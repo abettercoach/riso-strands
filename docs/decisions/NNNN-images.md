@@ -59,8 +59,9 @@ objects share pictures and limits can be enforced. The object:
 that still make sense (`rotate`, `name`, `locked`, `stencil`, `mode`, `knockout`, `overlap`).
 `fit` is `"cover"`, `"contain"` or `"stretch"`. Trapping for posterized images is the existing
 `overlap`. `separation` holds `style`, then common settings (`inks`, `density`, `brightness`,
-`contrast`, `invert`), then the style's own: posterize bands (an ink and a lower bound each, in any
-order), the channels map, the dither method.
+`contrast`, `invert`), then the style's own: posterize bands (an ink and a lower bound each, sorted
+by their bounds, the first at 0: the list reads as the tone scale does), the channels map with a
+strength per channel, the dither method. `density` may be a map by swatch.
 
 ## Names, and where they come from
 | Name | Meaning | Source |

@@ -162,9 +162,12 @@ neither loaded nor drawn and an image object prints nothing.
 | `x y w h` | | the box, as for shapes |
 | `fit` | `"cover"` | how the picture fills its box: `cover` (fills it, cropped), `contain` (all of it, inside), `stretch` |
 | `corner` | 0 | corner radius of the box |
-| `separation.style` | | how the picture becomes ink; only `"ink"` so far: a greyscale picture printed in one ink (`posterize`, `channels`, `match` to come) |
-| `separation.inks` | | swatch ids; `"ink"` takes exactly one, not `"paper"` |
-| `separation.density` | 1 | 0–2: the ink amount's multiplier, applied last |
+| `separation.style` | | how the picture becomes ink: `"ink"`, a greyscale picture printed in one ink; `"posterize"`, its tone cut into bands, each one ink solid or nothing; `"channels"`, split into C, M, Y and K, each to an ink (`match` to come) |
+| `separation.inks` | | `"ink"` only: a list of one swatch id, not `"paper"` |
+| `separation.bands` | | `"posterize"` only: 1 to 8 `{ from, ink }`, sorted by `from` (0–1, each above the one before), the first at 0; `ink` a swatch id, not `"paper"`, or `null` for none. A pixel whose tone (0 black to 1 white, after brightness, contrast and invert) is at or above a band's `from` and below the next one's gets that band's swatch |
+| `separation.channels` | | `"channels"` only: `{ c, m, y, k }`, each a swatch id (not `"paper"`) or absent; two channels may share a swatch (their amounts add, then clamp) |
+| `separation.strength` | 1 | `"channels"` only: `{ c, m, y, k }`, each 0–2, a channel's multiplier |
+| `separation.density` | 1 | 0–2, or a map of swatch id to 0–2 (1 for a swatch it leaves out): the ink amount's multiplier, applied last; the amount is then clamped to 0–1 |
 | `separation.brightness`, `contrast` | 0 | −1 to 1: tone before separating (provisional formulas in drumroll's `separate/`) |
 | `separation.invert` | false | the negative |
 
@@ -175,6 +178,14 @@ error, in untrusted artwork too (not clamped). `riso.artwork.loadImage(src, limi
 picture for drawing: it refuses what parsing refuses, decodes off the frame, and shrinks the long
 side to `imageSide`. A picture whose header gives another size than `width` × `height` is refused
 when it loads, and nothing is drawn for it; `"__proto__"` can't be an image id.
+
+Styles of several inks (proposed): a swatch gives its drum amounts (a gradient's highest), times its
+density. `"channels"` is the simplest conversion, provisional: the picture over white (straight
+alpha), brightness, contrast and invert on each of r, g, b, then c = 1 − r, m = 1 − g, y = 1 − b;
+with `k` mapped, k = min(c, m, y) is taken out of all three (full black generation, no undercolour
+limit), and without it k is 0. A separation is packed as the print packs plates: drum i in texture
+i >> 2, channel i & 3, so five or six drums take two textures, and it counts twice against
+`separationPixels` (an ink named rather than numbered counts as two when the artwork is parsed).
 
 ## Limits for untrusted artwork
 Parsing with `{ untrusted: true }` rejects artwork that breaks these, or clamps where noted:
@@ -190,8 +201,8 @@ Parsing with `{ untrusted: true }` rejects artwork that breaks these, or clamps 
   33,554,432 pixels in all, declared and as loaded (`imagePixelsTotal`); 8 MiB per picture, a
   `data:` URL's characters or the bytes fetched (`imageBytes`); shrunk on loading to 2,048 pixels
   on the long side (`imageSide`); 16 separations, a picture with one set of settings
-  (`separations`), and 16,777,216 pixels of them in all, each at its picture's size once shrunk
-  (`separationPixels`); http(s) and relative URLs allowed unless `imageUrls: false`, judged by the
+  (`separations`), and 16,777,216 pixels of them in all, each at its picture's size once shrunk,
+  times the textures it holds (`separationPixels`); http(s) and relative URLs allowed unless `imageUrls: false`, judged by the
   scheme they resolve to, with no spaces or control characters. Like the object and text limits,
   these apply whenever artwork is parsed.
 
