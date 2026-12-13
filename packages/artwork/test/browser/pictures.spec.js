@@ -889,26 +889,10 @@ test("posterize and channels print each drum's plate as the JS reference, to wit
   for (const [i, c] of r.out.entries()) {
     const want = CASES[i];
     let worst = 0;
-    let edge = 0;
     let inked = 0;
     for (let p = 0; p < 40 * 30; p++) {
       const px = r.pixels.slice(p * 4, p * 4 + 4).map((/** @type {number} */ v) => v / 255);
       const ref = separatePixel(px, want.ref, want.inks);
-      // A tone within a hair of a band's from may land either side in float32: not compared.
-      const bands = /** @type {any} */ (want.ref).bands;
-      if (bands) {
-        const s = /** @type {any} */ (want.ref);
-        const luma = 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
-        let t = Math.min(1, Math.max(0, luma + (s.brightness ?? 0)));
-        t = Math.min(1, Math.max(0, (t - 0.5) * (1 + (s.contrast ?? 0)) + 0.5));
-        if (s.invert) t = 1 - t;
-        if (
-          bands.some((/** @type {any} */ b, /** @type {number} */ k) => k > 0 && Math.abs(t - b.from) < 1e-4)
-        ) {
-          edge++;
-          continue;
-        }
-      }
       for (let d = 0; d < 5; d++) {
         const got = c.box[d][p];
         const exp = d < want.inks ? Math.round(ref[d] * 255) : 0;
@@ -917,7 +901,6 @@ test("posterize and channels print each drum's plate as the JS reference, to wit
       }
     }
     expect(worst, c.name).toBeLessThanOrEqual(1);
-    expect(edge, c.name).toBeLessThan(20);
     expect(inked, c.name).toBeGreaterThan(600);
     expect(c.outside, c.name).toBe(0);
     expect(c.control, c.name).toBe(0);

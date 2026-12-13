@@ -71,7 +71,8 @@ uniform vec4 uDensity[${plates}];
   s +=
     style === "posterize"
       ? `uniform int uBands;
-uniform float uFrom[8];
+// Each band's edge on the exact luma's scale (settings.js edge()).
+uniform int uEdge[8];
 uniform vec4 uBand[${8 * plates}];
 `
       : `uniform int uBlack;
@@ -92,10 +93,12 @@ void main() {
   vec4 c = texelFetch(uSource, p, 0);
 `;
   if (style === "posterize") {
-    s += `  float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-  float t = tone(c.a * luma + (1.0 - c.a));
+    s += `  // The exact luma, in whole numbers (settings.js exactLuma()), against each band's edge.
+  ivec4 q = ivec4(floor(c * 255.0 + 0.5));
+  int l = q.a * (2126 * q.r + 7152 * q.g + 722 * q.b) + (255 - q.a) * 2550000;
+  bool inverted = uTone.z > 0.5;
   int b = 0;
-  for (int i = 1; i < 8; i++) if (i < uBands && t >= uFrom[i]) b = i;
+  for (int i = 1; i < 8; i++) if (i < uBands && (inverted ? l <= uEdge[i] : l >= uEdge[i])) b = i;
 `;
     for (let k = 0; k < plates; k++)
       s += `  plate${k} = clamp(uBand[b * ${plates} + ${k}] * uDensity[${k}], 0.0, 1.0);\n`;

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { separatePixel } from "../src/index.js";
+import { edge, exactLuma, LUMA_WHITE, tone } from "../src/separate/settings.js";
 
 const ink = (/** @type {object} */ more = {}) => ({
   style: /** @type {const} */ ("ink"),
@@ -88,6 +89,40 @@ test("bad settings throw: unknown style, an ink not in the press, values out of 
 // A grey pixel of tone t (0 black to 1 white).
 const grey = (/** @type {number} */ t) => [t, t, t, 1];
 
+test("posterize: a band's edge is a whole number on the exact luma's scale, the tone compared in doubles", () => {
+  const hair = 1e-9;
+  const tones = [
+    { brightness: 0, contrast: 0, invert: false },
+    { brightness: 0, contrast: 0.2, invert: false },
+    { brightness: 0.1, contrast: 0.2, invert: false },
+    { brightness: -0.15, contrast: -0.3, invert: true },
+    { brightness: 0, contrast: -1, invert: false },
+  ];
+  for (const t of tones)
+    for (const from of [0.2, 0.25, 1 / 3, 0.5, 51 / 255, 51 / 255 + hair, 51 / 255 - hair, 1])
+      for (let g = 0; g < 256; g++)
+        for (const a of [255, 128, 0]) {
+          const l = exactLuma(g, g, g, a);
+          const inBand = tone(l / LUMA_WHITE, t) >= from;
+          const e = edge(from, t);
+          assert.equal(
+            t.invert ? l <= e : l >= e,
+            inBand,
+            `${JSON.stringify(t)} from ${from} grey ${g} alpha ${a}`,
+          );
+        }
+  // Grey 51 is 0.2 exactly in doubles: in a band from 0.2 (in float32 it would be just below).
+  const P = {
+    style: /** @type {const} */ ("posterize"),
+    bands: [
+      { from: 0, ink: 0 },
+      { from: 0.2, ink: 1 },
+    ],
+  };
+  assert.deepEqual(separatePixel(grey(51 / 255), P, 2), [0, 1]);
+  assert.deepEqual(separatePixel(grey(50 / 255), P, 2), [1, 0]);
+});
+
 test("posterize: each band one ink solid or nothing, edges exactly at from", () => {
   const bands = [
     { from: 0, ink: 0 },
@@ -101,12 +136,14 @@ test("posterize: each band one ink solid or nothing, edges exactly at from", () 
     ...more,
   });
   assert.deepEqual(separatePixel(grey(0), P(), 3), [1, 0, 0]);
-  assert.deepEqual(separatePixel(grey(0.2499), P(), 3), [1, 0, 0]);
-  assert.deepEqual(separatePixel(grey(0.25), P(), 3), [0, 1, 0]);
-  assert.deepEqual(separatePixel(grey(0.4999), P(), 3), [0, 1, 0]);
+  // (Channels are taken as 8-bit: 63/255 is below 0.25, 64/255 above it.)
+  assert.deepEqual(separatePixel(grey(63 / 255), P(), 3), [1, 0, 0]);
+  assert.deepEqual(separatePixel(grey(64 / 255), P(), 3), [0, 1, 0]);
+  assert.deepEqual(separatePixel(grey(127 / 255), P(), 3), [0, 1, 0]);
   // A band with no ink prints nothing.
   assert.deepEqual(separatePixel(grey(0.5), P(), 3), [0, 0, 0]);
-  assert.deepEqual(separatePixel(grey(0.75), P(), 3), [1, 0, 0.5]);
+  assert.deepEqual(separatePixel(grey(191 / 255), P(), 3), [0, 0, 0]);
+  assert.deepEqual(separatePixel(grey(192 / 255), P(), 3), [1, 0, 0.5]);
   assert.deepEqual(separatePixel(grey(1), P(), 3), [1, 0, 0.5]);
   // Transparent is white; tone settings come first (invert: black falls in the last band).
   assert.deepEqual(separatePixel([0, 0, 0, 0], P(), 3), [1, 0, 0.5]);

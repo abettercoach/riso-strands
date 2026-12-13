@@ -183,13 +183,13 @@ function manyUniforms(gl, p, s, plates, inkCount) {
   const zero = new Array(inkCount).fill(0);
   if (s.style === "posterize") {
     gl.uniform1i(p.loc("uBands"), s.bands.length);
-    const from = new Float32Array(8);
+    const edges = new Int32Array(8);
     const band = new Float32Array(8 * plates * 4);
     s.bands.forEach((/** @type {any} */ b, /** @type {number} */ i) => {
-      from[i] = b.from;
+      edges[i] = s.edges[i];
       band.set(packed(b.amounts), i * plates * 4);
     });
-    gl.uniform1fv(p.loc("uFrom[0]"), from);
+    gl.uniform1iv(p.loc("uEdge[0]"), edges);
     gl.uniform4fv(p.loc("uBand[0]"), band);
   } else {
     gl.uniform1i(p.loc("uBlack"), s.channels.k ? 1 : 0);

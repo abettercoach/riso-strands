@@ -100,20 +100,10 @@ test("posterize and channels on the GPU are the JS reference to within 1/255, wi
        const sep = d.createSeparation(gl);
        sep.update(src, c.settings, { inks: c.inks });
        const plates = sep.textures.map((t) => read(t, 48, 40));
-       let worst = 0, edge = 0, inked = 0;
+       let worst = 0, inked = 0;
        for (let p = 0; p < 48 * 40; p++) {
          const px = Array.from(img.data.subarray(p * 4, p * 4 + 4), (v) => v / 255);
          const ref = d.separatePixel(px, c.settings, c.inks);
-         // (A tone within a hair of a band's from may land either side in float32: not compared.)
-         if (c.settings.bands) {
-           const s = c.settings;
-           const luma = 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
-           const v = px[3] * luma + (1 - px[3]);
-           let t = Math.min(1, Math.max(0, v + (s.brightness ?? 0)));
-           t = Math.min(1, Math.max(0, (t - 0.5) * (1 + (s.contrast ?? 0)) + 0.5));
-           if (s.invert) t = 1 - t;
-           if (s.bands.some((b, i) => i > 0 && Math.abs(t - b.from) < 1e-5)) { edge++; continue; }
-         }
          for (let i = 0; i < c.inks; i++) {
            const plate = i >> 2, comp = i & 3;
            const got = plates[plate][p * 4 + comp];
@@ -121,7 +111,7 @@ test("posterize and channels on the GPU are the JS reference to within 1/255, wi
            if (got) inked++;
          }
        }
-       out.push({ style: c.settings.style, inks: c.inks, textures: sep.textures.length, layout: sep.inks.map((x) => x && x.plate + x.comp), worst, edge, inked, error: gl.getError() });
+       out.push({ style: c.settings.style, inks: c.inks, textures: sep.textures.length, layout: sep.inks.map((x) => x && x.plate + x.comp), worst, inked, error: gl.getError() });
        sep.dispose();
      }
      return out;`,
@@ -130,13 +120,66 @@ test("posterize and channels on the GPU are the JS reference to within 1/255, wi
   for (const c of r) {
     const at = `${c.style}, ${c.inks} inks`;
     expect(c.worst, at).toBeLessThanOrEqual(1);
-    expect(c.edge, at).toBeLessThan(20);
     expect(c.inked, at).toBeGreaterThan(300);
     expect(c.textures, at).toBe(c.inks > 4 ? 2 : 1);
     expect(c.error, at).toBe(0);
   }
   expect(r[2].layout).toEqual(["0r", "0g", "0b", "0a", "1r"]);
   expect(r[4].layout).toEqual(["0r", "0g", "0b"]);
+});
+
+test("posterize picks the same band on the GPU as the reference for every grey, at awkward edges, with and without tone settings: 0 differ", async ({
+  page,
+}) => {
+  const r = await inPage(
+    page,
+    `${PICTURE}
+     // Rows: each grey 0–255 opaque; a colour per grey; the grey at alpha 0–255.
+     const W = 256, H = 3;
+     const data = new Uint8ClampedArray(W * H * 4);
+     for (let x = 0; x < W; x++) {
+       data.set([x, x, x, 255], x * 4);
+       data.set([x, 255 - x, (x * 7) & 255, 255], (W + x) * 4);
+       data.set([x, x, x, (x * 3) & 255], (2 * W + x) * 4);
+     }
+     const img = new ImageData(data, W, H);
+     const src = await bitmap(img);
+     const hair = 1e-7;
+     const edges = [
+       [0.2, 0.25, 1 / 3, 0.6],
+       [51 / 255, 102 / 255 + hair, 153 / 255 - hair, 204 / 255],
+       [1 / 255, 128 / 255, 128 / 255 + hair, 254 / 255],
+       [0.1, 0.5, 0.5 + hair, 0.9],
+     ];
+     const tones = [{}, { contrast: 0.2 }, { brightness: 0.1, contrast: 0.2 }, { brightness: -0.15, contrast: -0.3, invert: true }, { contrast: 1 }];
+     const out = [];
+     for (const e of edges)
+       for (const t of tones) {
+         // Five bands, each its own drum at 1: a byte says which band a pixel took.
+         const settings = { style: "posterize", bands: [0, ...e].map((from, i) => ({ from, ink: i })), ...t };
+         const sep = d.createSeparation(gl);
+         sep.update(src, settings, { inks: 5 });
+         const plates = sep.textures.map((tx) => read(tx, W, H));
+         let differ = 0;
+         const used = new Set();
+         for (let p = 0; p < W * H; p++) {
+           const ref = d.separatePixel(Array.from(img.data.subarray(p * 4, p * 4 + 4), (v) => v / 255), settings, 5);
+           for (let i = 0; i < 5; i++) {
+             const got = plates[i >> 2][p * 4 + (i & 3)];
+             if (got !== Math.round(ref[i] * 255)) differ++;
+             if (got) used.add(i);
+           }
+         }
+         out.push({ e: e.map((x) => x.toFixed(9)).join(), t: JSON.stringify(t), differ, used: used.size });
+         sep.dispose();
+       }
+     return out;`,
+  );
+  expect(r).toHaveLength(20);
+  for (const c of r) {
+    expect(c.differ, `${c.e} ${c.t}`).toBe(0);
+    expect(c.used, `${c.e} ${c.t}: bands used`).toBeGreaterThanOrEqual(2);
+  }
 });
 
 test("the picture's top is the separation's first row, from a canvas and from a texture", async ({

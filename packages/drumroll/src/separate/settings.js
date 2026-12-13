@@ -103,7 +103,14 @@ export function settled(s, inkCount) {
         throw new RangeError("drumroll: separation bands: sorted by from, each above the last");
       return { from, amounts: target(`bands[${i}]`, band.ink, inkCount) ?? new Array(inkCount).fill(0) };
     });
-    return { style: s.style, bands, density, ...tones, inks: touched(bands.map((x) => x.amounts)) };
+    return {
+      style: s.style,
+      bands,
+      edges: bands.map((x) => edge(x.from, tones)),
+      density,
+      ...tones,
+      inks: touched(bands.map((x) => x.amounts)),
+    };
   }
   const ch = s.channels ?? {};
   for (const k of Object.keys(ch))
@@ -153,6 +160,37 @@ export function tone(v, s) {
 }
 
 /**
+ * A posterized pixel's luma as a whole number, exactly: 2126 r + 7152 g + 722 b over its 8-bit
+ * channels, put over white by its 8-bit alpha (a · luma + (255 − a) · 2550000). 0 is black,
+ * LUMA_WHITE white. Whole numbers below 2^31, so the shader works it out exactly in ints.
+ * @param {number} r @param {number} g @param {number} b @param {number} a 0–255 each.
+ */
+export const exactLuma = (r, g, b, a) => a * (2126 * r + 7152 * g + 722 * b) + (255 - a) * 2550000;
+export const LUMA_WHITE = 255 * 2550000;
+
+/**
+ * Where a band starts, on exactLuma's scale (provisional rule, so a posterized picture's layers
+ * are the same on every device): a pixel is in the band when tone(luma / LUMA_WHITE) ≥ `from`, in
+ * double precision. tone() never falls as luma rises (or never rises, inverted), so that holds
+ * from one whole number on: the edge, found once here; the reference and the shader then compare
+ * whole numbers. Not inverted: luma ≥ edge is in the band (LUMA_WHITE + 1: never); inverted:
+ * luma ≤ edge (−1: never).
+ * @param {number} from @param {{brightness: number, contrast: number, invert: boolean}} t
+ */
+export function edge(from, t) {
+  const inBand = (/** @type {number} */ l) => tone(l / LUMA_WHITE, t) >= from;
+  // The first whole number in the band (not inverted) or the first past it (inverted).
+  let lo = 0;
+  let hi = LUMA_WHITE + 1;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (inBand(mid) !== t.invert) hi = mid;
+    else lo = mid + 1;
+  }
+  return t.invert ? lo - 1 : lo;
+}
+
+/**
  * One pixel's ink amounts: the reference for the GPU pass. Each style first puts the pixel over
  * white by its straight alpha.
  *
@@ -160,7 +198,8 @@ export function tone(v, s) {
  * (1 − tone) × density, clamped to 0–1, goes to `inks[0]`.
  *
  * "posterize": the same tone, then the band it falls in (at or above its `from`, below the next
- * band's): that band's amounts × each ink's density, clamped.
+ * band's): that band's amounts × each ink's density, clamped. The tone is compared at the pixel's
+ * exact luma with each band's edge(), as whole numbers: the channels are taken as 8-bit.
  *
  * "channels" (provisional; the simplest conversion that holds up): tone() on each of r, g and b
  * (encoded values), then c = 1 − r, m = 1 − g, y = 1 − b; when `k` goes somewhere, k = min(c, m, y)
@@ -194,8 +233,10 @@ export function separatePixel(rgba, settings, inkCount) {
     out[s.inks[0]] = clamp01((1 - t) * s.density);
     return out;
   }
+  const [R, G, B, A] = Array.from(rgba, (v) => Math.round(clamp01(v) * 255));
+  const l = exactLuma(R, G, B, A);
   let b = 0;
-  for (let i = 1; i < s.bands.length; i++) if (t >= s.bands[i].from) b = i;
+  for (let i = 1; i < s.bands.length; i++) if (s.invert ? l <= s.edges[i] : l >= s.edges[i]) b = i;
   return s.bands[b].amounts.map((/** @type {number} */ x, /** @type {number} */ d) =>
     clamp01(x * s.density[d]),
   );

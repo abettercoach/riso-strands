@@ -187,6 +187,12 @@ limit), and without it k is 0. A separation is packed as the print packs plates:
 i >> 2, channel i & 3, so five or six drums take two textures, and it counts twice against
 `separationPixels` (an ink named rather than numbered counts as two when the artwork is parsed).
 
+A posterized picture's band edges are the same on every device (provisional rule): its luma is
+taken exactly, as a whole number, from its 8-bit channels (2126 r + 7152 g + 722 b, put over white
+by its 8-bit alpha); each band's `from` becomes the first such number whose tone, worked out in
+double precision, reaches it; pixels are compared with it as whole numbers, in the reference and
+on the GPU alike.
+
 ## Limits for untrusted artwork
 Parsing with `{ untrusted: true }` rejects artwork that breaks these, or clamps where noted:
 - 512 objects in all; 64 mask shapes per group; depth 8.
