@@ -218,3 +218,17 @@ test("fromPrototype converts a card, and the result parses", () => {
   assert.ok(notes.some((n) => /darkest drum/.test(n.message)));
   assert.deepEqual(artwork.swatches.dark, { inks: { 0: 1 } });
 });
+
+test('"__proto__" as a swatch id is refused, and the count of 64 holds', () => {
+  const sw = Object.fromEntries(Array.from({ length: 64 }, (_, i) => [`s${i}`, { inks: { 0: 1 } }]));
+  const json = JSON.stringify({ schema: "riso-artwork", version: 1, units: "px", swatches: sw, items: [] });
+  const r = parse(json.replace('{"s0"', '{"__proto__":{"inks":{"0":1}},"s0"'));
+  assert.deepEqual(
+    r.errors.map((e) => e.path),
+    ["swatches.__proto__"],
+  );
+  assert.equal(r.artwork, null);
+  // A 65th swatch under another id is past the limit.
+  const r65 = parse(json.replace('{"s0"', '{"extra":{"inks":{"0":1}},"s0"'));
+  assert.match(r65.errors[0].message, /at most 64 swatches/);
+});

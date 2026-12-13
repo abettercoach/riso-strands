@@ -184,8 +184,14 @@ export function parse(input, options = {}) {
     else {
       /** @type {Record<string, any>} */
       const sw = {};
+      let count = 0;
       for (const [id, s] of Object.entries(src.swatches)) {
-        if (Object.keys(sw).length >= 64) {
+        // (Set on an object, it would be its prototype, not an entry: refused.)
+        if (id === "__proto__") {
+          err(ctx, `swatches.${id}`, '"__proto__" can\'t be a swatch id');
+          continue;
+        }
+        if (count++ >= 64) {
           err(ctx, "swatches", "at most 64 swatches");
           break;
         }
