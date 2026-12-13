@@ -170,7 +170,7 @@ test("channels: c = 1 − r, m = 1 − g, y = 1 − b over white; black takes ou
   assert.deepEqual(separatePixel(grey(0.25), C(noK), 4), [0.75, 0.75, 0.75, 0]);
   // A colour with grey in it: the grey to black.
   const mixed = separatePixel([0.2, 0.6, 0.6, 1], C(), 4);
-  [0.4, 0, 0, 0.4].forEach((v, i) => near(mixed[i], v, 1e-12));
+  for (const [i, v] of [0.4, 0, 0, 0.4].entries()) near(mixed[i], v, 1e-12);
   // Transparent is white: no ink; half transparent black is half grey.
   assert.deepEqual(separatePixel([0, 0, 0, 0], C(), 4), [0, 0, 0, 0]);
   assert.deepEqual(separatePixel([0, 0, 0, 0.5], C(), 4), [0, 0, 0, 0.5]);

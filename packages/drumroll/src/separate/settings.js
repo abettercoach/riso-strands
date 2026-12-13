@@ -133,7 +133,7 @@ export function settled(s, inkCount) {
 function touched(vs) {
   /** @type {number[]} */
   const out = [];
-  for (const v of vs) v?.forEach((a, d) => a > 0 && !out.includes(d) && out.push(d));
+  for (const v of vs) for (const [d, a] of (v ?? []).entries()) if (a > 0 && !out.includes(d)) out.push(d);
   return out.sort((a, b) => a - b);
 }
 
