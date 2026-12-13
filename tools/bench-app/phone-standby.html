@@ -20,11 +20,15 @@
     let alt = 0;
     const reach = async () => {
       if (!OTHER) return;
+      // Given up after 3 s: a name that doesn't resolve must not hold up the asking.
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), 3000);
       try {
-        alt = (await (await fetch(`${OTHER}/__phone-ping`, { cache: "no-store" })).text()) === "ok" ? 1 : 0;
+        alt = (await (await fetch(`${OTHER}/__phone-ping`, { cache: "no-store", signal: stop.signal })).text()) === "ok" ? 1 : 0;
       } catch {
         alt = 0;
       }
+      clearTimeout(timer);
     };
     const t0 = performance.now();
     const speed = () => {
