@@ -147,9 +147,10 @@ export class Art {
     this._reuse = true;
     /**
      * Pass 2 is drawn by the shaders' own form (drumroll's `own`: each pixel works out only what
-     * its own shape needs): the same plates, byte for byte. Off: an internal switch, for tests and A/Bs.
+     * its own shape needs): the same plates, byte for byte. An internal switch: false for tests and
+     * A/Bs.
      */
-    this._own = false;
+    this._own = true;
     /** Bumped by changed(): nothing emitted before is kept. */
     this.epoch = 0;
     /** @type {ReturnType<typeof createDrawing> | null} */
