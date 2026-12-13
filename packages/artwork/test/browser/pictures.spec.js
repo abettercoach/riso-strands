@@ -352,3 +352,106 @@ test("a picture's life: loading draws nothing, ready draws it next frame, shared
   expect(r.liar.ink).toBe(0);
   expect(r.liar.error).toMatch(/more than 100 pixels/);
 });
+
+test("pictures switched off draw what the artwork draws without them; switched back, what they drew; nothing made at a flip", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(300, 200)}
+     return (async () => {
+       const src = png(48, 32, (x, y) => ((x * 13) ^ (y * 7)) & 255);
+       const images = { p: { src, width: 48, height: 32 } };
+       const im = (o) => ({ type: "image", image: "p", w: 60, h: 40, separation: ink, ...o });
+       // Cards with pictures among other things, and the same cards without the pictures.
+       const card = (withPictures) => doc([
+         { type: "rect", x: 0, y: 0, w: 140, h: 100, corner: 8, swatch: "paper", knockout: true },
+         ...(withPictures ? [im({ x: 10, y: 10, corner: 6 })] : []),
+         { type: "ellipse", x: 60, y: 30, w: 50, h: 50, inks: { 0: 0.6 } },
+         { type: "group", mask: [{ type: "ellipse", x: 70, y: 50, w: 50, h: 40 }], items: [
+           ...(withPictures ? [im({ x: 60, y: 45, fit: "contain" })] : []),
+           { type: "rect", x: 100, y: 60, w: 30, h: 30, inks: { 0: 1 } },
+         ] },
+         ...(withPictures ? [im({ x: 80, y: 5, w: 50, h: 30, rotate: 20, fit: "stretch" })] : []),
+       ], images);
+       const put = (a, withPictures) => {
+         a.place(doc([{ type: "rect", x: -200, y: -200, w: 800, h: 700, inks: { 0: 0.2 } }]));
+         for (let i = 0; i < 4; i++) a.place(card(withPictures), { x: 10 + 60 * i, y: 10 + 25 * i, rotate: i * 11 });
+         a.place(card(withPictures), { x: 150, y: 90, pinned: true, scale: 0.7 });
+       };
+       const snap = (a) => JSON.stringify(a.buildFrame().frame, (k, v) =>
+         k === "atlas" ? null : ArrayBuffer.isView(v) ? Array.from(v) : v instanceof WebGLTexture ? "picture" : v);
+       const platesOf = (a) => a.plates.textures.map((t) => Array.from(read(t, a.plates.width, a.plates.height)).join());
+       put(art, true);
+       await settle();
+       for (let i = 0; i < 3; i++) art.draw();
+       const on0 = { frame: snap(art), plates: platesOf(art) };
+       const pictureDraws = JSON.parse(on0.frame).draws.filter((d) => d.image).length;
+
+       // What may not happen at a flip: count it from here.
+       const made = {};
+       for (const f of ["createShader", "compileShader", "linkProgram", "createProgram", "createTexture", "texImage2D", "texStorage2D", "generateMipmap", "createFramebuffer"]) {
+         const g = gl[f].bind(gl);
+         gl[f] = (...a) => { made[f] = (made[f] ?? 0) + 1; return g(...a); };
+       }
+       const fetch0 = window.fetch;
+       window.fetch = (...a) => { made.fetch = (made.fetch ?? 0) + 1; return fetch0(...a); };
+       const bitmap0 = window.createImageBitmap;
+       window.createImageBitmap = (...a) => { made.createImageBitmap = (made.createImageBitmap ?? 0) + 1; return bitmap0(...a); };
+       let bound = 0;
+       const bind = gl.bindTexture.bind(gl);
+       // (All the image objects share one picture and settings, so one texture.)
+       const textures = new Set([art.pictures.lookup(art.placed[1].artwork.items[1], art.placed[1].artwork).texture]);
+       gl.bindTexture = (t, x) => { if (textures.has(x)) bound++; return bind(t, x); };
+
+       art._pictures = false;
+       art.changed();
+       art.draw();
+       const off = { frame: snap(art), plates: platesOf(art), pending: art.stats.pending, bound };
+       // Again from kept rows.
+       art.lastKey = "";
+       art.draw();
+       off.kept = art.stats.kept;
+       off.frameKept = snap(art);
+
+       // 19 flips more, a frame each: 20 in a row from the first, ending on.
+       for (let i = 0; i < 19; i++) { art._pictures = !art._pictures; art.changed(); art.draw(); }
+       // Two frames: rows noted, then kept. (buildFrame() is a frame too.)
+       for (let i = 0; i < 2; i++) { art.lastKey = ""; art.draw(); }
+       const on1 = { frame: snap(art), plates: platesOf(art), kept: art.stats.kept };
+       const madeAtFlips = { ...made };
+       gl.bindTexture = bind;
+       window.fetch = fetch0;
+       window.createImageBitmap = bitmap0;
+
+       // The same artwork without its image objects, on an artwork of its own.
+       const bare = riso.artwork(press);
+       put(bare, false);
+       for (let i = 0; i < 3; i++) { bare.lastKey = ""; bare.draw(); }
+       const none = { frame: snap(bare), plates: platesOf(bare) };
+       const differ = (a, b) => { let n = 0; a.forEach((x, j) => { if (x !== b[j]) { const p = x.split(","), q = b[j].split(","); for (let i = 0; i < p.length; i++) if (p[i] !== q[i]) n++; } }); return n; };
+       return {
+         pictureDraws,
+         offAsNone: off.frame === none.frame, offKeptAsNone: off.frameKept === none.frame, offPlates: differ(off.plates, none.plates),
+         offPictureDraws: JSON.parse(off.frame).draws.filter((d) => d.image).length, offPending: off.pending, offBound: off.bound, offKept: off.kept,
+         onAgain: on1.frame === on0.frame, onPlates: differ(on1.plates, on0.plates), onKept: on1.kept,
+         onDiffersFromNone: on0.frame !== none.frame,
+         instances: [JSON.parse(on0.frame).instances.length / 36, JSON.parse(none.frame).instances.length / 36],
+         made: madeAtFlips,
+       };
+     })();`,
+  );
+  expect(r.pictureDraws).toBeGreaterThan(0);
+  expect(r.onDiffersFromNone).toBe(true); // a control: pictures on draw something
+  expect(r.offAsNone).toBe(true);
+  expect(r.offKeptAsNone).toBe(true);
+  expect(r.offPlates).toBe(0);
+  expect(r.offPictureDraws).toBe(0);
+  expect(r.offPending).toBe(false);
+  expect(r.offBound).toBe(0);
+  expect(r.offKept).toBeGreaterThan(0);
+  expect(r.onAgain).toBe(true);
+  expect(r.onPlates).toBe(0);
+  expect(r.onKept).toBeGreaterThan(0);
+  expect(r.made).toEqual({});
+});

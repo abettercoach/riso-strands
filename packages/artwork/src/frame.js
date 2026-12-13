@@ -35,7 +35,8 @@ export function frameBuilder(art) {
       drumDensity: press.drumDensity(),
       text: (/** @type {any} */ o, /** @type {any} */ t, /** @type {any} */ emit, /** @type {any} */ env) =>
         art.type.emitText(o, t, emit, env),
-      picture: (/** @type {any} */ o, /** @type {any} */ artwork) => art.pictures.lookup(o, artwork),
+      picture: (/** @type {any} */ o, /** @type {any} */ artwork) =>
+        art._pictures ? art.pictures.lookup(o, artwork) : null,
     };
     art.type.frame();
     const C = art.placed.length;

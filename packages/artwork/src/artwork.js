@@ -158,6 +158,12 @@ export class Art {
      * A/Bs.
      */
     this._own = true;
+    /**
+     * Placed pictures are drawn. False: each draws nothing, as a picture not ready yet, while its
+     * separation and the programs stay as they are. An internal switch, for tests and A/Bs: call
+     * changed() after flipping it.
+     */
+    this._pictures = true;
     /** Bumped by changed(): nothing emitted before is kept. */
     this.epoch = 0;
     /** @type {ReturnType<typeof createDrawing> | null} */
