@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>riso.strands: separating a picture</title>
+  <style>
+    body { margin: 0; background: #ddd; font: 14px system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; }
+    main { display: grid; gap: 12px; justify-items: center; }
+    form { display: grid; grid-template-columns: auto 200px auto; gap: 4px 10px; align-items: center; }
+    canvas { background: #fff; max-width: 95vw; }
+    output { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+<main>
+  <canvas id="view"></canvas>
+  <form id="controls">
+    <label for="ink">Ink</label>
+    <select id="ink">
+      <option value="0">drum 1: black</option>
+      <option value="1">drum 2: blue</option>
+      <option value="2">drum 3: fluorescent pink</option>
+      <option value="3">drum 4: yellow</option>
+    </select><span></span>
+    <label for="density">Density</label><input id="density" type="range" min="0" max="2" step="0.01" value="1"><output for="density"></output>
+    <label for="brightness">Brightness</label><input id="brightness" type="range" min="-1" max="1" step="0.01" value="0"><output for="brightness"></output>
+    <label for="contrast">Contrast</label><input id="contrast" type="range" min="-1" max="1" step="0.01" value="0"><output for="contrast"></output>
+    <label for="invert">Invert</label><input id="invert" type="checkbox"><span></span>
+    <label for="file">Picture</label><input id="file" type="file" accept="image/png,image/jpeg,image/webp"><output id="status"></output>
+  </form>
+</main>
+<script type="module">
+  // Separating (images draft, style "ink"): a greyscale picture printed in one ink. The canvas shows
+  // the separation as the printer receives it for the chosen drum: black where that drum prints
+  // fully, white where it prints nothing. Only the controls changing re-run the separation.
+  import { loadImage } from "../../packages/artwork/dist/riso-strands-artwork.esm.js";
+  import { createSeparation } from "../../packages/drumroll/src/index.js";
+
+  const INKS = 4;
+  const canvas = document.getElementById("view");
+  const gl = canvas.getContext("webgl2");
+  const sep = createSeparation(gl);
+  const $ = (id) => document.getElementById(id);
+
+  // The ink amounts of one drum, as grey.
+  const compile = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    return s;
+  };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, `#version 300 es
+    out vec2 uv;
+    void main() {
+      vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+      uv = vec2(p.x, 1.0 - p.y); // the separation's first row is the picture's top
+      gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    }`));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, `#version 300 es
+    precision highp float;
+    uniform sampler2D uSep;
+    uniform vec4 uChannel;
+    in vec2 uv;
+    out vec4 color;
+    void main() { color = vec4(vec3(1.0 - dot(texture(uSep, uv), uChannel)), 1.0); }`));
+  gl.linkProgram(prog);
+
+  // A test picture: a tone ramp, colours, soft shapes and a transparent corner.
+  function testPicture() {
+    const c = document.createElement("canvas");
+    c.width = 480;
+    c.height = 320;
+    const g = c.getContext("2d");
+    const ramp = g.createLinearGradient(0, 0, 480, 0);
+    ramp.addColorStop(0, "#000");
+    ramp.addColorStop(1, "#fff");
+    g.fillStyle = ramp;
+    g.fillRect(0, 0, 480, 80);
+    ["#e33", "#3a3", "#36e", "#fd0", "#0cc", "#c3c"].forEach((col, i) => {
+      g.fillStyle = col;
+      g.fillRect(i * 80, 80, 80, 60);
+    });
+    const glow = g.createRadialGradient(140, 230, 5, 140, 230, 80);
+    glow.addColorStop(0, "#222");
+    glow.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = glow;
+    g.fillRect(40, 140, 200, 180);
+    g.fillStyle = "#334";
+    g.font = "bold 64px Georgia, serif";
+    g.fillText("riso", 270, 260);
+    g.clearRect(400, 260, 80, 60);
+    return c.toDataURL("image/png");
+  }
+
+  let picture = null;
+  async function use(src) {
+    try {
+      picture = await loadImage(src);
+      $("status").value = `${picture.width} × ${picture.height}`;
+      const k = Math.min(1, 640 / picture.width, 480 / picture.height);
+      canvas.width = Math.round(picture.width * k);
+      canvas.height = Math.round(picture.height * k);
+      draw();
+    } catch (e) {
+      $("status").value = e.message;
+    }
+  }
+
+  function draw() {
+    if (!picture) return;
+    const ink = Number($("ink").value);
+    for (const k of ["density", "brightness", "contrast"]) $("controls").querySelector(`output[for=${k}]`).value = Number($(k).value).toFixed(2);
+    sep.update(picture.bitmap, {
+      style: "ink",
+      inks: [ink],
+      density: Number($("density").value),
+      brightness: Number($("brightness").value),
+      contrast: Number($("contrast").value),
+      invert: $("invert").checked,
+    }, { inks: INKS });
+    const at = sep.inks[ink];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.useProgram(prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sep.textures[at.plate]);
+    gl.uniform1i(gl.getUniformLocation(prog, "uSep"), 0);
+    gl.uniform4fv(gl.getUniformLocation(prog, "uChannel"), [0, 1, 2, 3].map((i) => +("rgba"[i] === at.comp)));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  $("controls").addEventListener("input", draw);
+  $("file").addEventListener("change", () => {
+    const file = $("file").files[0];
+    if (!file) return;
+    // As an app would store it: a data: URL.
+    const reader = new FileReader();
+    reader.onload = () => use(reader.result);
+    reader.readAsDataURL(file);
+  });
+  use(testPicture());
+</script>
+</body>
+</html>
