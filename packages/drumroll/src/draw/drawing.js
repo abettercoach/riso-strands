@@ -39,6 +39,10 @@ export const MASK_ROW = 15;
  * @property {WebGLTexture | null} [image] A placed picture's separation (one channel, mipmapped):
  *   the draw's instances are rects whose tone is read from it at their texture coordinates (8–11).
  *   Drawn by the shaders' image variant; draws without one by the shaders as they were.
+ * @property {1 | 2} [packed] The picture separated into several inks: an amount for each, packed
+ *   four to an RGBA8 texture as the print packs plates, in this many textures (`image`, and
+ *   `image1` for inks 4 and 5).
+ * @property {WebGLTexture | null} [image1]
  */
 
 /**
@@ -64,7 +68,11 @@ export function createDrawing(gl) {
   const shapePrograms = new Map();
   /** @type {Map<number, ReturnType<typeof program>>} */
   const paperPrograms = new Map();
-  const shapeProgram = (/** @type {number} */ n, /** @type {boolean} */ own, image = false) => {
+  const shapeProgram = (
+    /** @type {number} */ n,
+    /** @type {boolean} */ own,
+    /** @type {boolean | 1 | 2} */ image = false,
+  ) => {
     const key = `${n}|${own}|${image}`;
     let p = shapePrograms.get(key);
     if (!p) {
@@ -205,7 +213,7 @@ export function createDrawing(gl) {
         }
       },
       // Unit 2 holds a picture, when a draw has one.
-      f.draws.some((d) => d.image) ? 3 : 2,
+      f.draws.some((d) => d.image1) ? 4 : f.draws.some((d) => d.image) ? 3 : 2,
     );
 
     function passes() {
@@ -301,13 +309,15 @@ export function createDrawing(gl) {
         let amountsNow = "";
         /** @type {WebGLTexture | null} */
         let imageNow = null;
+        /** @type {WebGLTexture | null} */
+        let image1Now = null;
         const on = new Float32Array(n + 1).fill(1);
         gl.uniform1fv(sp.loc("uOn[0]"), on);
         for (const d of f.draws) {
           if (d.count === 0) continue;
           // A picture's draw takes the image variant; each program holds its own uniforms, so
           // they're all set again on a change of program.
-          const want = d.image ? shapeProgram(n, !!o.own, true) : plain;
+          const want = d.image ? shapeProgram(n, !!o.own, d.packed ?? true) : plain;
           if (want !== sp) {
             sp = want;
             gl.useProgram(sp.program);
@@ -318,6 +328,7 @@ export function createDrawing(gl) {
             gl.uniform1i(sp.loc("uAtlas"), 0);
             gl.uniform1i(sp.loc("uMasks"), 1);
             if (d.image) gl.uniform1i(sp.loc("uImage"), 2);
+            if (d.packed === 2) gl.uniform1i(sp.loc("uImage1"), 3);
             grow = pxNow = Number.NaN;
             ramp = -1;
             inksNow = amountsNow = "";
@@ -326,6 +337,11 @@ export function createDrawing(gl) {
             imageNow = d.image;
             gl.activeTexture(gl.TEXTURE2);
             gl.bindTexture(gl.TEXTURE_2D, imageNow);
+          }
+          if (d.image1 && d.image1 !== image1Now) {
+            image1Now = d.image1;
+            gl.activeTexture(gl.TEXTURE3);
+            gl.bindTexture(gl.TEXTURE_2D, image1Now);
           }
           if (d.blend !== blendNow) {
             blendNow = d.blend;
@@ -401,10 +417,10 @@ export function createDrawing(gl) {
    * Compiles pass 2's program for plates of `inks` inks in a form ahead of the first draw that
    * uses it (a program's first use otherwise compiles it inside that draw). Changes no GL state
    * but the programs it makes.
-   * @param {number} inks @param {{own?: boolean, image?: boolean}} [o]
+   * @param {number} inks @param {{own?: boolean, image?: boolean | 1 | 2}} [o]
    */
   function prepare(inks, o = {}) {
-    shapeProgram(inks, !!o.own, !!o.image);
+    shapeProgram(inks, !!o.own, o.image ?? false);
   }
 
   return { plates, draw, prepare, remove };

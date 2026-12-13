@@ -183,3 +183,36 @@ test("image: either form with one read at the top of main() and the tone multipl
       assert.equal(img.split("texture(uImage").length, 2);
     }
 });
+
+test("image of several inks: one read per texture at the top of main(), each ink its own channel", () => {
+  for (const inks of [1, 3, 5, 6])
+    for (const own of [false, true])
+      for (const textures of /** @type {const} */ ([1, 2])) {
+        const plain = shapeFragment(inks, { own });
+        const img = shapeFragment(inks, { own, image: textures });
+        // The reads are main()'s first statements, one a texture.
+        const main = img.slice(img.indexOf("void main() {\n"));
+        const first = main.split("\n").slice(1, 6).join("\n");
+        assert.ok(first.includes("vec4 picture = texture(uImage, puv);"));
+        assert.equal(first.includes("vec4 picture1 = texture(uImage1, puv);"), textures === 2);
+        assert.equal(img.split("texture(uImage").length - 1, textures);
+        assert.ok(!img.includes("ramp = ramp * picture"));
+        // Each ink's write takes its own channel (ink j: texture j >> 2, channel j & 3), and an ink
+        // past the textures takes none.
+        for (let j = 0; j < inks; j++) {
+          const want = j < 4 * textures ? `picture${j >> 2 || ""}.${"rgba"[j & 3]}` : "0.0";
+          assert.ok(
+            img.includes(`  o${j} = vec4(uAmount[${j}] * ramp * ${want} * mk,`),
+            `${inks} inks, ink ${j}`,
+          );
+        }
+        // Taking the additions out gives the source without a picture, character for character.
+        const reads = main.slice("void main() {\n".length, main.indexOf("  float grow = uGrow;"));
+        let back = img
+          .replace("uniform sampler2D uImage;\n", "")
+          .replace("uniform sampler2D uImage1;\n", "")
+          .replace(reads, "");
+        back = back.replace(/ \* (picture1?\.[rgba]|0\.0) \* mk,/g, " * mk,");
+        assert.equal(back, plain);
+      }
+});
