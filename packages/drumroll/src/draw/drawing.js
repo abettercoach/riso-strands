@@ -397,5 +397,15 @@ export function createDrawing(gl) {
     gl.deleteTexture(blank);
   }
 
-  return { plates, draw, remove };
+  /**
+   * Compiles pass 2's program for plates of `inks` inks in a form ahead of the first draw that
+   * uses it (a program's first use otherwise compiles it inside that draw). Changes no GL state
+   * but the programs it makes.
+   * @param {number} inks @param {{own?: boolean, image?: boolean}} [o]
+   */
+  function prepare(inks, o = {}) {
+    shapeProgram(inks, !!o.own, !!o.image);
+  }
+
+  return { plates, draw, prepare, remove };
 }

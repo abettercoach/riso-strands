@@ -310,8 +310,9 @@ const END = `  if (fs > 2.5) {
 // A placed picture (images draft): a rect whose tone comes from its separation (one channel of
 // ink amounts), at the instance's texture coordinates (8–11, which only glyphs use otherwise).
 // Read once, first thing in main(), so the read's derivatives come from uniform control flow.
-const PICTURE_READ = `  // The picture's tone: its separation at this point of its box.
-  float picture = texture(uImage, mix(g2.xy, g2.zw, (wp - g0.yz) / max(vec2(g0.w, g1.x), vec2(0.000001)))).r;
+const PICTURE_READ = `  // The picture's tone: its separation at this point of its box (past the box, a grow band
+  // repeats the edge of what shows).
+  float picture = texture(uImage, mix(g2.xy, g2.zw, clamp((wp - g0.yz) / max(vec2(g0.w, g1.x), vec2(0.000001)), 0.0, 1.0))).r;
 `;
 const PICTURE_TONE = `  ramp = ramp * picture;
 `;

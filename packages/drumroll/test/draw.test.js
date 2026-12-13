@@ -150,8 +150,9 @@ test("own: the vertex shader works out the clip's cos and sin and passes them on
 
 // The image variant (placed pictures): only draws of a picture take it; others' source is unchanged.
 const READ = [
-  "  // The picture's tone: its separation at this point of its box.",
-  "  float picture = texture(uImage, mix(g2.xy, g2.zw, (wp - g0.yz) / max(vec2(g0.w, g1.x), vec2(0.000001)))).r;",
+  "  // The picture's tone: its separation at this point of its box (past the box, a grow band",
+  "  // repeats the edge of what shows).",
+  "  float picture = texture(uImage, mix(g2.xy, g2.zw, clamp((wp - g0.yz) / max(vec2(g0.w, g1.x), vec2(0.000001)), 0.0, 1.0))).r;",
 ].join("\n");
 const TONE = "  ramp = ramp * picture;\n";
 
