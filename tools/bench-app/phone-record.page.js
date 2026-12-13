@@ -911,7 +911,8 @@ void main() { o = texture(t, v); }`,
   };
   // Switches of the engine's own that ?ab= reaches through the artwork: `bare` is the press's
   // (its own copy of the print onto the canvas), `all` that and the kept rows together, `lean`
-  // the press's (the print reads the edges' noise at one point where the edges don't show).
+  // the press's (the print reads the edges' noise at one point where the edges don't show), `best`
+  // is `all` and pass 2's own form together (in an engine that has that form).
   const together = (/** @type {any} */ art) => {
     /** @type {Record<string, (on: boolean) => void>} */
     const sets = {
@@ -926,6 +927,13 @@ void main() { o = texture(t, v); }`,
         art.press._lean = on;
       },
     };
+    if ("_own" in art) {
+      sets.best = (on) => {
+        art.press._bare = on;
+        art._reuse = on;
+        art._own = on;
+      };
+    }
     for (const [name, set] of Object.entries(sets)) {
       let now = false;
       Object.defineProperty(art, `_${name}`, {
@@ -939,7 +947,7 @@ void main() { o = texture(t, v); }`,
     }
   };
   /** Switches that are off in the engine as released: a recording leaves them off. */
-  const OFF_AFTER = ["reuse", "bare", "all", "own"];
+  const OFF_AFTER = ["reuse", "bare", "all", "own", "best"];
   const diagnose = (/** @type {any} */ art) => {
     const which = new URLSearchParams(location.search).get("ab") ?? "";
     if ("_reuse" in art && art.press && "_bare" in art.press) together(art);
@@ -1559,7 +1567,7 @@ void main() { o = texture(t, v); }`,
   // in millions of bytes by itself.
   const copyCheck = (/** @type {any} */ rec) => {
     const press = R.art?.press;
-    if (!press || !("_bare" in press) || !["bare", "all"].includes(AB ?? "")) return;
+    if (!press || !("_bare" in press) || !["bare", "all", "best"].includes(AB ?? "")) return;
     const time = press.time;
     try {
       press.time = press.now();
@@ -1656,12 +1664,13 @@ void main() { o = texture(t, v); }`,
     }
   };
   // After a recording that flipped a switch meant to draw the same picture (PIX_SAME, or the
-  // engine's own form of pass 2, ab=own): on this device, the plates of the board as it stands, at
-  // four zooms, drawn with the shader as it is, with the switch, and as it is again, and how many
-  // of the plates' bytes differ. Once, outside the frames that were timed.
+  // engine's own form of pass 2, ab=own or ab=best): on this device, the plates of the board as it
+  // stands, at four zooms, drawn with the shader as it is, with the switch, and as it is again, and
+  // how many of the plates' bytes differ. Once, outside the frames that were timed. (One frame's
+  // rows drawn by both forms: after ab=best the kept rows aren't part of it, the copy is copyCheck's.)
   const platesCheck = (/** @type {any} */ rec) => {
     const art = R.art;
-    const own = AB === "own" && !!art && "_own" in art;
+    const own = (AB === "own" || AB === "best") && !!art && "_own" in art;
     if (!AB || !art?.drawing || !(own || (PIX_SAME.includes(AB) && patched.programs.size))) return;
     const zoom = art.press.view.zoom;
     /** @type {any} */
@@ -1871,16 +1880,24 @@ void main() { o = texture(t, v); }`,
         R.art.press._lean = true;
       }
     }
-    // So is pass 2's own form: the artwork drawn once by it.
-    if (AB === "own" && R.art && "_own" in R.art) {
+    // So is pass 2's own form: the artwork drawn once by it; and for ab=best the press's own
+    // copy, by one print with it.
+    const best = AB === "best" && !!R.art?.press && "_bare" in R.art.press;
+    if ((AB === "own" || AB === "best") && R.art && !(`_${AB}` in R.art)) rec.errors.push(`ab=${AB}: not a switch of this engine`);
+    if ((AB === "own" || AB === "best") && R.art && "_own" in R.art) {
       try {
         R.art._own = true;
         R.art.lastKey = "";
         R.art.draw();
+        if (best) {
+          R.art.press._bare = true;
+          R.art.press.print();
+        }
       } catch (e) {
-        rec.errors.push(`own: ${e}`);
+        rec.errors.push(`${AB}: ${e}`);
       } finally {
         R.art._own = false;
+        if (best) R.art.press._bare = false;
       }
     }
     rec.t0 = now();
