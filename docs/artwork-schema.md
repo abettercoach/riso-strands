@@ -140,6 +140,40 @@ gaps at its amounts times `gaps`, so a pattern can also sit over a tint.
 - A frame's `rotate` turns its clip, border and items together.
 - Nesting depth is at most 8.
 
+**Images (proposed)**: the draft decision `docs/decisions/NNNN-images.md`; every name here is
+proposed and waits for the owner. Parsed and checked today; not drawn yet (an image object prints
+nothing until the image kind lands in the artwork's pass).
+```jsonc
+// On the artwork, beside "swatches": the pictures, so objects can share one.
+"images": {
+  "cat": { "src": "data:image/jpeg;base64,/9j/…", "width": 1200, "height": 800 }
+}
+// An object that places one.
+{ "type": "image", "image": "cat", "x": 20, "y": 20, "w": 320, "h": 200,
+  "fit": "cover", "corner": 8,
+  "separation": { "style": "ink", "inks": ["a"], "density": 1, "brightness": 0, "contrast": 0, "invert": false } }
+```
+| Field | Default | Meaning |
+|---|---|---|
+| `images.<id>.src` | | a `data:` URL of a PNG, JPEG or WebP in base64, or an http(s) or relative URL (an app can allow `data:` only) |
+| `images.<id>.width`, `height` | | the picture's size in pixels, whole numbers |
+| `image` | | an id in the artwork's `images` |
+| `x y w h` | | the box, as for shapes |
+| `fit` | `"cover"` | how the picture fills its box: `cover` (fills it, cropped), `contain` (all of it, inside), `stretch` |
+| `corner` | 0 | corner radius of the box |
+| `separation.style` | | how the picture becomes ink; only `"ink"` so far: a greyscale picture printed in one ink (`posterize`, `channels`, `match` to come) |
+| `separation.inks` | | swatch ids; `"ink"` takes exactly one, not `"paper"` |
+| `separation.density` | 1 | 0–2: the ink amount's multiplier, applied last |
+| `separation.brightness`, `contrast` | 0 | −1 to 1: tone before separating (provisional formulas in drumroll's `separate/`) |
+| `separation.invert` | false | the negative |
+
+An image also takes `rotate`, `name`, `locked`, `stencil` (default `"screened"`), `mode`,
+`knockout` and `overlap`; not `swatch`, `inks`, `holdback` or `pattern`. An image naming a picture
+that isn't in `images`, an unknown style, an ink that isn't a swatch, or a value out of range is an
+error, in untrusted artwork too (not clamped). `riso.artwork.loadImage(src, limits)` loads a
+picture for drawing: it refuses what parsing refuses, decodes off the frame, and shrinks the long
+side to `imageSide`.
+
 ## Limits for untrusted artwork
 Parsing with `{ untrusted: true }` rejects artwork that breaks these, or clamps where noted:
 - 512 objects in all; 64 mask shapes per group; depth 8.
@@ -149,6 +183,12 @@ Parsing with `{ untrusted: true }` rejects artwork that breaks these, or clamps 
   pixel when printed.
 - Fonts not supplied by the app fall back to the app's default font.
 - Unknown fields and unknown `type`s dropped.
+- Images (proposed, provisional numbers; `LIMITS` keys in brackets): 32 pictures (`images`);
+  16,777,216 pixels per picture, as declared and as decoded on loading (`imagePixels`);
+  33,554,432 declared pixels in all (`imagePixelsTotal`); 8 MiB per picture, a `data:` URL's
+  characters or the bytes fetched (`imageBytes`); shrunk on loading to 2,048 pixels on the long
+  side (`imageSide`); http(s) and relative URLs allowed unless `imageUrls: false`. Like the object
+  and text limits, these apply whenever artwork is parsed.
 
 The limits are options; an app can lower them.
 

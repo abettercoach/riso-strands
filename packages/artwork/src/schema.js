@@ -5,7 +5,7 @@ export const SCHEMA = "riso-artwork";
 export const VERSION = 1;
 
 export const SHAPES = /** @type {const} */ (["rect", "ellipse", "triangle", "line"]);
-export const TYPES = /** @type {const} */ ([...SHAPES, "text", "group", "frame"]);
+export const TYPES = /** @type {const} */ ([...SHAPES, "text", "group", "frame", "image"]);
 export const MODES = /** @type {const} */ (["cover", "add", "invert"]);
 export const PATTERNS = /** @type {const} */ ([
   "lines",
@@ -23,6 +23,10 @@ export const PATTERNS = /** @type {const} */ ([
   "spiral",
   "waves",
 ]);
+/** How a picture fills its box (proposed, images draft). */
+export const FITS = /** @type {const} */ (["cover", "contain", "stretch"]);
+/** Separation styles this version reads (proposed; "posterize", "channels", "match" to come). */
+export const STYLES = /** @type {const} */ (["ink"]);
 /** Patterns that grow from a point (`origin`). */
 export const FROM_POINT = new Set(["rings", "rays", "ripple", "spiral", "fingerprint"]);
 
@@ -36,6 +40,19 @@ export const LIMITS = {
   /** Positions and sizes within ± this many root-frame sizes (or `extent` units without a frame). */
   span: 16,
   extent: 100000,
+  // Pictures (proposed, images draft; the numbers are provisional).
+  /** Pictures in the artwork's `images`. */
+  images: 32,
+  /** Pixels of one picture: as the artwork says (`width` × `height`), and decoded on loading. */
+  imagePixels: 16777216,
+  /** Pixels of all the artwork's pictures, as it says. */
+  imagePixelsTotal: 33554432,
+  /** Bytes of a picture: a `data:` URL's characters, or what loading fetches. */
+  imageBytes: 8388608,
+  /** The long side a picture is shrunk to on loading, pixels. */
+  imageSide: 2048,
+  /** Pictures from http(s) or relative URLs; false allows only `data:` URLs. */
+  imageUrls: true,
 };
 
 /** Defaults for fields left out (the renderer applies them; parsing doesn't write them). */
@@ -56,10 +73,12 @@ export const DEFAULTS = {
   wrap: true,
   pattern: { angle: 45, spacing: 8, weight: 0.4, origin: [0.5, 0.5], strands: 1, gaps: 0 },
   clip: true,
+  fit: "cover",
+  separation: { density: 1, brightness: 0, contrast: 0, invert: false },
 };
 
 const KNOWN = {
-  artwork: ["schema", "version", "units", "name", "swatches", "items"],
+  artwork: ["schema", "version", "units", "name", "swatches", "images", "items"],
   common: [
     "type",
     "swatch",
@@ -115,6 +134,26 @@ const KNOWN = {
     "stencil",
   ],
   mask: ["type", "x", "y", "w", "h", "corner", "rotate", "points"],
+  // Not all the common fields: an image's ink comes from its separation.
+  image: [
+    "type",
+    "name",
+    "rotate",
+    "locked",
+    "stencil",
+    "mode",
+    "knockout",
+    "overlap",
+    "image",
+    "x",
+    "y",
+    "w",
+    "h",
+    "fit",
+    "corner",
+    "separation",
+  ],
+  separation: ["style", "inks", "density", "brightness", "contrast", "invert"],
 };
 
 /**
@@ -170,6 +209,8 @@ export function parse(input, options = {}) {
     textTotal: 0,
     /** @type {Set<string>} */
     swatchIds: new Set(["paper"]),
+    /** @type {Set<string>} */
+    imageIds: new Set(),
     span: limits.extent,
   };
   const out = untrusted ? {} : { ...src };
@@ -207,6 +248,7 @@ export function parse(input, options = {}) {
       out.swatches = sw;
     }
   }
+  if (src.images !== undefined) out.images = images(ctx, src.images);
   if (!Array.isArray(src.items)) err(ctx, "items", "must be a list of objects");
   else {
     // Untrusted positions stay within a span of the root frame's size, or a fixed extent.
@@ -266,7 +308,7 @@ function object(ctx, path, o, depth) {
   /** @type {Record<string, any>} */
   const out = ctx.untrusted ? { type: t } : { ...o };
   const K = /** @type {Record<string, string[]>} */ (KNOWN);
-  const known = t === "group" || t === "frame" ? K[t] : [...K.common, ...K[t]];
+  const known = t === "group" || t === "frame" || t === "image" ? K[t] : [...K.common, ...K[t]];
   if (ctx.untrusted) {
     for (const k of Object.keys(o))
       if (!known.includes(k)) warn(ctx, `${path}.${k}`, "unknown field dropped");
@@ -313,6 +355,8 @@ function object(ctx, path, o, depth) {
       : err(ctx, P("items"), "must be a list") || [];
     return out;
   }
+
+  if (t === "image") return image(ctx, path, o, out);
 
   // Printed objects: ink fields.
   if (o.swatch !== undefined) out.swatch = swatchRef(ctx, P("swatch"), o.swatch);
@@ -386,6 +430,111 @@ function text(ctx, path, o, out) {
       out.outline = ol;
     }
   }
+}
+
+/**
+ * The artwork's pictures: id → { src, width, height }.
+ * @param {any} ctx @param {any} v
+ */
+function images(ctx, v) {
+  if (!isObject(v)) return err(ctx, "images", "must be an object of image ids");
+  /** @type {Record<string, any>} */
+  const out = {};
+  let total = 0;
+  for (const [id, im] of Object.entries(v)) {
+    const path = `images.${id}`;
+    if (Object.keys(out).length >= ctx.limits.images) {
+      err(ctx, "images", `at most ${ctx.limits.images} images`);
+      break;
+    }
+    if (!isObject(im)) {
+      err(ctx, path, "must be { src, width, height }");
+      continue;
+    }
+    const keep = ctx.untrusted ? {} : { ...im };
+    const problem = typeof im.src === "string" ? srcProblem(im.src, ctx.limits) : "must be a string";
+    if (problem) err(ctx, `${path}.src`, problem);
+    keep.src = im.src;
+    for (const k of ["width", "height"]) {
+      if (!Number.isInteger(im[k]) || im[k] < 1) err(ctx, `${path}.${k}`, "must be a whole number of pixels");
+      keep[k] = im[k];
+    }
+    const px = (Number(im.width) || 0) * (Number(im.height) || 0);
+    if (px > ctx.limits.imagePixels) err(ctx, path, `more than ${ctx.limits.imagePixels} pixels`);
+    total += px;
+    if (total > ctx.limits.imagePixelsTotal && total - px <= ctx.limits.imagePixelsTotal)
+      err(ctx, path, `more than ${ctx.limits.imagePixelsTotal} pixels of images in all`);
+    out[id] = keep;
+    ctx.imageIds.add(id);
+  }
+  return out;
+}
+
+const DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]*={0,2}$/;
+
+/**
+ * What's wrong with a picture's `src`, or null: a `data:` URL of a PNG, JPEG or WebP in base64, or
+ * (unless `limits.imageUrls` is false) an http(s) or relative URL.
+ * @param {string} src
+ * @param {{imageBytes: number, imageUrls: boolean}} limits
+ * @returns {string | null}
+ */
+export function srcProblem(src, limits) {
+  if (src.startsWith("data:")) {
+    if (src.length > limits.imageBytes) return `a data: URL longer than ${limits.imageBytes} bytes`;
+    return DATA_URL.test(src) ? null : "a data: URL must be a PNG, JPEG or WebP in base64";
+  }
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(src)?.[1]?.toLowerCase();
+  if (scheme !== undefined && scheme !== "http" && scheme !== "https")
+    return "must be a data:, http(s) or relative URL";
+  if (!limits.imageUrls) return "only data: URLs are allowed here";
+  if (!src.trim()) return "must not be empty";
+  if (src.length > 2000) return "a URL longer than 2000 characters";
+  return null;
+}
+
+/**
+ * A placed picture.
+ * @param {any} ctx @param {string} path @param {any} o @param {Record<string, any>} out
+ */
+function image(ctx, path, o, out) {
+  const P = (/** @type {string} */ k) => `${path}.${k}`;
+  if (o.mode !== undefined) out.mode = oneOf(ctx, P("mode"), o.mode, MODES);
+  if (o.knockout !== undefined) out.knockout = bool(ctx, P("knockout"), o.knockout);
+  if (o.overlap !== undefined) out.overlap = coord(ctx, P("overlap"), o.overlap);
+  if (typeof o.image !== "string") err(ctx, P("image"), "must be an image id");
+  else if (!ctx.imageIds.has(o.image)) err(ctx, P("image"), `no image "${o.image}" in the artwork's images`);
+  out.image = o.image;
+  for (const k of ["x", "y"]) out[k] = coord(ctx, P(k), o[k]);
+  for (const k of ["w", "h"]) out[k] = size(ctx, P(k), o[k]);
+  if (o.fit !== undefined) out.fit = oneOf(ctx, P("fit"), o.fit, FITS);
+  if (o.corner !== undefined) out.corner = nonneg(ctx, P("corner"), o.corner);
+  const s = o.separation;
+  if (!isObject(s)) {
+    err(ctx, P("separation"), "must be { style, inks, ... }");
+    return out;
+  }
+  const sp = (/** @type {string} */ k) => `${P("separation")}.${k}`;
+  if (ctx.untrusted)
+    for (const k of Object.keys(s))
+      if (!KNOWN.separation.includes(k)) warn(ctx, sp(k), "unknown field dropped");
+  /** @type {Record<string, any>} */
+  const sep = ctx.untrusted ? {} : { ...s };
+  sep.style = oneOf(ctx, sp("style"), s.style, STYLES);
+  // "ink": one swatch, which carries the ink.
+  if (!Array.isArray(s.inks) || s.inks.length !== 1) err(ctx, sp("inks"), "must be a list of one swatch id");
+  else
+    sep.inks = s.inks.map((/** @type {any} */ id, /** @type {number} */ i) => {
+      const at = `${sp("inks")}[${i}]`;
+      if (id === "paper") err(ctx, at, '"paper" has no ink');
+      return swatchRef(ctx, at, id);
+    });
+  if (s.density !== undefined) sep.density = within(ctx, sp("density"), s.density, 0, 2);
+  if (s.brightness !== undefined) sep.brightness = within(ctx, sp("brightness"), s.brightness, -1, 1);
+  if (s.contrast !== undefined) sep.contrast = within(ctx, sp("contrast"), s.contrast, -1, 1);
+  if (s.invert !== undefined) sep.invert = bool(ctx, sp("invert"), s.invert);
+  out.separation = sep;
+  return out;
 }
 
 /** @param {any} ctx @param {string} path @param {any} m */
@@ -510,6 +659,12 @@ function amount(ctx, path, v) {
   if (a >= 0 && a <= 1) return a;
   warn(ctx, path, "clamped to 0–1");
   return Math.min(1, Math.max(0, a));
+}
+/** A number within lo–hi, else an error. @param {any} ctx @param {string} path @param {any} v @param {number} lo @param {number} hi */
+function within(ctx, path, v, lo, hi) {
+  const n = num(ctx, path, v);
+  if (n < lo || n > hi) err(ctx, path, `must be within ${lo}–${hi}`);
+  return n;
 }
 /** @param {any} ctx @param {string} path @param {any} v */
 function bool(ctx, path, v) {
