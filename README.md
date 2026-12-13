@@ -118,6 +118,21 @@ separations at 1×, a quarter of the pixels, for apps that move a lot of artwork
 iPhone 15 every preset held 60 fps on the artwork example. The examples show a perf meter
 (`?perf=0` hides it).
 
+p5 makes a WEBGL canvas multisampled, and keeps its picture after showing it. The print needs
+neither (each pull fills the canvas with one image), and a GPU pays for both on every frame at the
+canvas's full size. A sketch that draws nothing else straight onto the canvas can switch them off
+right after `createCanvas`, before the press is made (p5 makes the canvas again):
+
+```js
+p.createCanvas(600, 400, p.WEBGL);
+p.setAttributes({ antialias: false, preserveDrawingBuffer: false });
+```
+
+The print comes out the same. In an app on an iPhone 15 it took 1.8 to 2.0 ms off a 22 ms frame.
+What changes is p5's own reading of the canvas: `loadPixels()` refuses without the kept picture,
+and a canvas copied or saved later than the turn that drew it can come out empty. Shapes a sketch
+draws itself straight onto the canvas lose p5's smoothing.
+
 ## Using it from another repo (while private)
 `just pack` builds `release/riso-strands-<version>.zip`: `riso-strands.js` (one file, global
 `riso`) and `riso-strands-artwork.js` (adds `riso.artwork`), their `.min.js` and `.esm.js`

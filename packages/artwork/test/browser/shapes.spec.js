@@ -627,3 +627,47 @@ test("a paper that clears less than its rect hides nothing it doesn't clear", as
   expect(r.ink).toBeLessThanOrEqual(8); // a pixel or two on an edge falls the other way
   expect(r.papers).toBe(0); // none of these is drawn into depth
 });
+
+test("on a plain canvas (p5's setAttributes: not multisampled, its picture not kept) the print comes out the same", async ({
+  page,
+}) => {
+  const pull = (/** @type {string} */ first) => `${first}
+     const press = riso.createPress(p, { inks: ["black", "red"], units: "px", seed: 7 });
+     const art = riso.artwork(press);
+     const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", swatches: { paper: { paper: true } }, items });
+     art.place(doc([{ type: "rect", x: 0, y: 0, w: 128, h: 64, inks: { 1: 0.4 } }]));
+     art.place(doc([
+       { type: "rect", x: 0, y: 0, w: 60, h: 40, corner: 8, swatch: "paper", knockout: true },
+       { type: "ellipse", x: 8, y: 6, w: 30, h: 24, inks: { 0: 1 } },
+       { type: "line", points: [6, 34, 54, 12], weight: 3, inks: { 1: 1 } },
+     ]), { x: 40, y: 12, rotate: 17 });
+     press.time = 0;
+     art.draw();
+     press.print();
+     // Read in the same turn that drew it: after that, a canvas that isn't kept has nothing to read.
+     const gl = p.drawingContext;
+     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+     const px = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
+     gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, px);
+     const at = gl.getContextAttributes();
+     return { px: Array.from(px), antialias: at.antialias, kept: at.preserveDrawingBuffer, size: [gl.drawingBufferWidth, gl.drawingBufferHeight], canvases: document.querySelectorAll("canvas").length };`;
+  const usual = await sketch(page, pull(""));
+  const again = await sketch(page, pull(""));
+  const plain = await sketch(
+    page,
+    pull("p.setAttributes({ antialias: false, preserveDrawingBuffer: false });"),
+  );
+  // The same press prints the same twice (its seed is set), so a difference is the canvas's.
+  expect(
+    again.px.filter((/** @type {number} */ v, /** @type {number} */ i) => v !== usual.px[i]).length,
+  ).toBe(0);
+  expect([usual.kept, plain.antialias, plain.kept]).toEqual([true, false, false]);
+  expect(plain.size).toEqual(usual.size);
+  expect(plain.canvases).toBe(usual.canvases);
+  // Something was printed: ink and paper both.
+  const levels = new Set(usual.px.filter((/** @type {number} */ _v, /** @type {number} */ i) => i % 4 === 0));
+  expect(levels.size).toBeGreaterThan(8);
+  expect(
+    plain.px.filter((/** @type {number} */ v, /** @type {number} */ i) => v !== usual.px[i]).length,
+  ).toBe(0);
+});

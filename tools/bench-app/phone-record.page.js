@@ -515,9 +515,19 @@
   // its picture after it's shown. p5 asks for both, and a GPU pays for both every frame at the
   // canvas's full size (the multisampled picture is resolved, the kept one copied); the print is
   // drawn into the canvas as one quad that fills it, so neither should show. ?canvas=noaa and
-  // ?canvas=nokeep switch off one of the two.
+  // ?canvas=nokeep switch off one of the two. ?canvas=set does it p5's own way, as a sketch would:
+  // setAttributes right after createCanvas (p5 then makes the canvas again).
   const CANVAS = new URLSearchParams(location.search).get("canvas");
-  if (CANVAS) {
+  if (CANVAS === "set") {
+    const P = /** @type {any} */ (globalThis).p5?.prototype;
+    const create = P?.createCanvas;
+    if (create)
+      P.createCanvas = function (/** @type {any[]} */ ...args) {
+        const made = create.apply(this, args);
+        if (args[2] === this.WEBGL) this.setAttributes({ antialias: false, preserveDrawingBuffer: false });
+        return made;
+      };
+  } else if (CANVAS) {
     const get = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = /** @type {any} */ (
       function (/** @type {string} */ type, /** @type {any} */ attrs) {
