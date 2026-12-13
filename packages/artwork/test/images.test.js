@@ -187,6 +187,16 @@ test("images in untrusted artwork: unknown fields dropped, the rest kept", () =>
     );
 });
 
+test("a band's unknown fields are dropped in untrusted artwork, as every object's are, and kept otherwise", () => {
+  const sep = { style: "posterize", bands: [{ from: 0, ink: "a", note: "x" }] };
+  const r = parse(pictured([img({ separation: sep })], {}), { untrusted: true });
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.artwork.items[0].items[0].separation.bands, [{ from: 0, ink: "a" }]);
+  assert.ok(r.warnings.some((w) => w.path === "items[0].items[0].separation.bands[0].note"));
+  const t = parse(pictured([img({ separation: sep })], {}));
+  assert.deepEqual(t.artwork.items[0].items[0].separation.bands, [{ from: 0, ink: "a", note: "x" }]);
+});
+
 test("a src is judged by the scheme fetch would use: no whitespace or control characters", () => {
   const one = (/** @type {any} */ src, /** @type {any} */ limits = {}) =>
     parse(card([], { images: { p: { src, width: 10, height: 10 } } }), { limits });

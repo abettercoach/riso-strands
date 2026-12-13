@@ -666,7 +666,13 @@ function image(ctx, path, o, out) {
         if (i === 0 && band.from !== 0) err(ctx, `${at}.from`, "the first band starts at 0");
         if (i > 0 && !(band.from > b[i - 1]?.from))
           err(ctx, `${at}.from`, "bands are sorted by from, each above the one before");
-        return { from, ink: band.ink === null ? null : inkRef(`${at}.ink`, band.ink) };
+        const ink = band.ink === null ? null : inkRef(`${at}.ink`, band.ink);
+        if (ctx.untrusted) {
+          for (const k of Object.keys(band))
+            if (k !== "from" && k !== "ink") warn(ctx, `${at}.${k}`, "unknown field dropped");
+          return { from, ink };
+        }
+        return { ...band, from, ink };
       });
   } else if (s.bands !== undefined) err(ctx, sp("bands"), 'only "posterize" has bands');
   if (s.style === "channels") {

@@ -1091,3 +1091,42 @@ test("a separation holds no texture nothing reads: drums past the press's aren't
   expect(r.count).toBe(1);
   expect(r.far).toEqual({ draws: 0, count: 0, pending: false });
 });
+
+test("a picture's draws never fade a knockout with a gradient (alphaRamp): its rows are solid and its batch is its own; a shape's do", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(90, 40)}
+     ${FIVE}
+     return (async () => {
+       const { src } = colour(20, 20);
+       const images = { p: { src, width: 20, height: 20 } };
+       Object.assign(swatches5, { fade: { inks: { 1: { from: 1, to: 0 } } } });
+       const at = (x, more) => ({ type: "image", image: "p", x, y: 10, w: 20, h: 20, knockout: true, ...more });
+       art5.place(doc5([
+         { type: "rect", x: 0, y: 0, w: 90, h: 40, inks: { 0: 0.5, 2: 0.5, 3: 0.5 } },
+         at(5, { separation: { style: "ink", inks: ["fade"] } }),
+         at(30, { separation: { style: "posterize", bands: [{ from: 0, ink: "fade" }, { from: 0.5, ink: "g" }] } }),
+         at(55, { separation: { style: "channels", channels: { c: "b", k: "fade" } } }),
+         { type: "rect", x: 80, y: 10, w: 8, h: 8, swatch: "fade", knockout: true },
+       ], images));
+       await settle5();
+       const draws = art5.buildFrame().frame.draws;
+       const pics = draws.filter((d) => d.image);
+       return {
+         pictures: pics.length,
+         packed: pics.filter((d) => d.packed).length,
+         knockouts: pics.filter((d) => d.amounts.some((a, j) => a === 0 && d.inks.includes(j))).length,
+         ramped: pics.filter((d) => d.alphaRamp).length,
+         shapeRamped: draws.filter((d) => !d.image && d.alphaRamp).length,
+       };
+     })();`,
+  );
+  expect(r.pictures).toBeGreaterThanOrEqual(3);
+  expect(r.packed).toBeGreaterThanOrEqual(2);
+  expect(r.knockouts).toBeGreaterThanOrEqual(3);
+  expect(r.ramped).toBe(0);
+  // The control: a knockout shape in the same gradient swatch fades.
+  expect(r.shapeRamped).toBeGreaterThan(0);
+});
