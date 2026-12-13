@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULTS, LIMITS, parse } from "../src/index.js";
+import { MAX_DRUMS as SCHEMA_MAX_DRUMS, separationTextures } from "../src/schema.js";
 
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
 const card = (/** @type {any[]} */ items, extra = {}) => ({
@@ -361,4 +362,23 @@ test("a separation of several inks counts its textures against the pixels in all
   assert.match(at({ style: "channels", channels: { c: "g" } })[0], /pixels of separations in all/);
   // An ink named rather than numbered counts as two.
   assert.match(at({ style: "channels", channels: { c: "named" } })[0], /pixels of separations in all/);
+});
+
+test("the textures counted are those the separation can make: drums 0 to 5, a named ink as the last", async () => {
+  const { MAX_DRUMS } = await import("drumroll");
+  assert.equal(SCHEMA_MAX_DRUMS, MAX_DRUMS);
+  const of = (/** @type {string[]} */ keys) =>
+    separationTextures({ style: "posterize", bands: [{ from: 0, ink: "s" }] }, () => keys);
+  assert.equal(of(["3"]), 1);
+  assert.equal(of(["4"]), 2);
+  assert.equal(of(["teal"]), 2);
+  assert.equal(of(["teal", "0"]), 2);
+  // Whatever order: a named ink doesn't stop the count.
+  assert.equal(of(["0", "teal", "5"]), 2);
+  // Past the last drum nothing draws it: nothing is made for it.
+  assert.equal(of(["9"]), 1);
+  assert.equal(
+    separationTextures({ style: "ink" }, () => ["5"]),
+    1,
+  );
 });

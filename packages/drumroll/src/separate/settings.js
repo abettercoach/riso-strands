@@ -6,6 +6,8 @@
 // of STYLES, separatePixel() and the shader (glsl.js). Every formula here is provisional, to be
 // settled with the owner.
 
+import { MAX_DRUMS } from "../color/model.js";
+
 /** Styles this version separates. */
 export const STYLES = /** @type {const} */ (["ink", "posterize", "channels"]);
 /** Bands a posterized picture may have. */
@@ -73,6 +75,11 @@ function target(k, t, inkCount) {
 export function settled(s, inkCount) {
   if (!STYLES.includes(s?.style))
     throw new Error(`drumroll: unknown separation style "${s?.style}" (${STYLES.join(", ")})`);
+  // Pass 2 reads a picture's inks for at most MAX_DRUMS drums: a texture past them nothing reads.
+  if (s.style !== "ink" && !(Number.isInteger(inkCount) && inkCount >= 1 && inkCount <= MAX_DRUMS))
+    throw new RangeError(
+      `drumroll: a separation of several inks holds 1 to ${MAX_DRUMS} inks, got ${inkCount}`,
+    );
   const tones = {
     brightness: range("brightness", s.brightness ?? 0, -1, 1),
     contrast: range("contrast", s.contrast ?? 0, -1, 1),
@@ -80,7 +87,8 @@ export function settled(s, inkCount) {
   };
   const dens = s.density ?? 1;
   /** @param {number} d */
-  const densityOf = (d) => range("density", typeof dens === "number" ? dens : (dens[d] ?? 1), 0, 2);
+  const densityOf = (d) =>
+    range("density", typeof dens === "number" ? dens : Object.hasOwn(dens, d) ? dens[d] : 1, 0, 2);
   if (typeof dens === "object")
     for (const d of Object.keys(dens))
       if (!(Number(d) >= 0 && Number(d) < inkCount))

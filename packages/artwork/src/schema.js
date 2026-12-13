@@ -29,6 +29,8 @@ export const FITS = /** @type {const} */ (["cover", "contain", "stretch"]);
 export const STYLES = /** @type {const} */ (["ink", "posterize", "channels"]);
 /** Bands a posterized picture may have. */
 export const MAX_BANDS = 8;
+/** The most drums a press has (drumroll's MAX_DRUMS; the schema imports nothing). */
+export const MAX_DRUMS = 6;
 /** The process channels a picture splits into (style "channels"). */
 export const CHANNELS = ["c", "m", "y", "k"];
 /** Patterns that grow from a point (`origin`). */
@@ -519,8 +521,8 @@ export function separationKey(s) {
 
 /**
  * The textures a separation holds: one for style "ink"; for styles of several inks, one per four
- * drums up to the highest its swatches name (an ink named rather than numbered may be any drum:
- * counted as two).
+ * drums up to the highest its swatches name. An ink named rather than numbered may be on any drum:
+ * counted as the last (MAX_DRUMS); a drum past it is drawn by nothing, and isn't separated.
  * @param {any} sep @param {(id: string) => string[]} inksOf A swatch's ink keys.
  */
 export function separationTextures(sep, inksOf) {
@@ -532,8 +534,8 @@ export function separationTextures(sep, inksOf) {
   let top = 0;
   for (const id of ids)
     for (const k of inksOf(id)) {
-      if (!/^\d+$/.test(k)) return 2;
-      top = Math.max(top, Number(k) + 1);
+      const drum = /^\d+$/.test(k) ? Number(k) : MAX_DRUMS - 1;
+      if (drum < MAX_DRUMS) top = Math.max(top, drum + 1);
     }
   return Math.max(1, Math.ceil(top / 4));
 }

@@ -223,3 +223,10 @@ test("channels: c = 1 − r, m = 1 − g, y = 1 − b over white; black takes ou
   assert.throws(() => separatePixel(grey(0), C({ channels: { r: 0 } }), 4), /channel "r"/);
   assert.throws(() => separatePixel(grey(0), C({ strength: { c: 3 } }), 4), /strength\.c/);
 });
+
+test("a separation of several inks holds 1 to 6: nothing reads a seventh", () => {
+  const P = { style: /** @type {const} */ ("posterize"), bands: [{ from: 0, ink: 0 }] };
+  assert.equal(separatePixel(grey(0), P, 6).length, 6);
+  for (const n of [7, 9, 0])
+    assert.throws(() => separatePixel(grey(0), P, n), /holds 1 to 6 inks/, String(n));
+});
