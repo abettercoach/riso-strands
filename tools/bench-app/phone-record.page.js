@@ -1316,11 +1316,15 @@ void main() { o = texture(t, v); }`,
   };
   // After a recording that flipped the press's own copy: on this device, the canvas as p5's
   // image() leaves it, as the copy leaves it, and as p5's leaves it again (the check on the check),
-  // and how many bytes differ. Once, outside the frames that were timed.
+  // and how many bytes differ. Once, outside the frames that were timed. The press's clock is held
+  // meanwhile: the print's grain moves on several times a second, and a read after that differs
+  // in millions of bytes by itself.
   const copyCheck = (/** @type {any} */ rec) => {
     const press = R.art?.press;
     if (!press || !("_bare" in press) || !["bare", "all"].includes(AB ?? "")) return;
+    const time = press.time;
     try {
+      press.time = press.now();
       const gl = /** @type {WebGL2RenderingContext} */ (R.art.p.drawingContext);
       const w = gl.drawingBufferWidth;
       const h = gl.drawingBufferHeight;
@@ -1358,6 +1362,7 @@ void main() { o = texture(t, v); }`,
       rec.copySame = { error: String(e) };
     } finally {
       press._bare = false;
+      press.time = time;
     }
   };
   const abReport = (/** @type {any} */ rec) => {
