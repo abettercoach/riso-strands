@@ -634,7 +634,11 @@
   //           drawing an image costs on a canvas this size
   //   build   the artwork builds its frame (every placement's shapes and type, as rows for the
   //           GPU) twice and uses the second: what building the frame costs in the script
-  const DIAGS = ["twice", "asks", "blank", "papers", "copy", "build"];
+  //   onepx   the artwork's draws are all made, but after the plates are cleared only one pixel
+  //           may be filled (a scissor): what the artwork costs apart from filling pixels
+  //   onedraw pass 2's instances all go in one draw, with the first draw's settings (the wrong
+  //           picture): what the number of draws costs, the pixels filled staying about the same
+  const DIAGS = ["twice", "asks", "blank", "papers", "copy", "build", "onepx", "onedraw"];
   const bareCopy = (/** @type {any} */ art) => {
     const p = art.p;
     const image = p.image;
@@ -813,7 +817,7 @@ void main() { o = texture(t, v); }`,
       return;
     }
     /** @type {any} */
-    const st = { gl: null, inArt: false, programs: 0, ptr: new Map(), u1: null, uv: null, twins: 0 };
+    const st = { gl: null, inArt: false, inPasses: false, scissored: false, programs: 0, ptr: new Map(), u1: null, uv: null, twins: 0 };
     R.diag = st;
     const install = (/** @type {any} */ gl) => {
       st.gl = gl;
@@ -826,6 +830,16 @@ void main() { o = texture(t, v); }`,
       const use = P.useProgram.bind(gl);
       const getP = P.getParameter.bind(gl);
       const isE = P.isEnabled.bind(gl);
+      const clear = P.clearBufferfv.bind(gl);
+      // onepx: once the passes have cleared the plates and the depth, only one pixel may be filled.
+      gl.clearBufferfv = (/** @type {number} */ buffer, /** @type {number} */ i, /** @type {any} */ v) => {
+        clear(buffer, i, v);
+        if (st.inPasses && art._onepx && buffer === gl.DEPTH) {
+          gl.enable(gl.SCISSOR_TEST);
+          gl.scissor(0, 0, 1, 1);
+          st.scissored = true;
+        }
+      };
       // One instance's row, far off the canvas (floats 1 and 2 are where it lies).
       const row = new Float32Array(36);
       row[1] = row[2] = 1e8;
@@ -885,10 +899,32 @@ void main() { o = texture(t, v); }`,
         return isE(x);
       };
     };
+    // The passes themselves (drumroll's drawing), wrapped once they exist.
+    const passes = () => {
+      const dr = art.drawing;
+      if (!dr || dr.__diag) return;
+      dr.__diag = true;
+      const inner = dr.draw;
+      dr.draw = (/** @type {any} */ target, /** @type {any} */ frame, /** @type {any} */ o) => {
+        if (art._onedraw && frame.draws.length > 1)
+          frame = { ...frame, draws: [{ ...frame.draws[0], start: 0, count: frame.instances.length / 36 }] };
+        st.inPasses = true;
+        try {
+          return inner(target, frame, o);
+        } finally {
+          st.inPasses = false;
+          if (st.scissored) {
+            st.gl.disable(st.gl.SCISSOR_TEST);
+            st.scissored = false;
+          }
+        }
+      };
+    };
     const draw = art.draw;
     art.draw = function (/** @type {any[]} */ ...args) {
       const gl = art.p?.drawingContext;
       if (gl && gl !== st.gl) install(gl);
+      passes();
       st.inArt = true;
       st.programs = 0;
       try {
