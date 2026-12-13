@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0-fresh.4 (2026-12-13), side line (next/fresh): not a beta
+
+- The print costs less zoomed far out. Where an edge effect doesn't show (the wander under zoom
+  0.4, the ragged edge once it has faded out, at about zoom 0.125), its noise field is read at one
+  point of the noise in place of all over it. What is read is multiplied by a strength of 0 either
+  way, so the print comes out byte for byte the same; reading the noise far apart from pixel to
+  pixel is what the print cost zoomed out.
+  - In an app on an iPhone 15, the same scripted session with this switched on and off each
+    second, zoomed far out (zoom 0.13 and under): the wait for the GPU after the print went from
+    13.0 ms to 6.2, a frame while cards move from 20.4 ms to 16.9, and frames that come late from
+    74% to 30%. At the usual zoom and zoomed in nothing changes. On the phone 0 bytes of the print
+    differ at six zooms, in four runs.
+- The README's Speed section says how a sketch asks p5 for a plain canvas (not multisampled, not
+  kept after it is shown): 1.4 to 1.9 ms of a 20 ms frame on that phone.
+- Built and off, nothing for an app to set: the press's own copy of the print onto the canvas, and
+  artwork rows kept for placements that haven't changed.
+
 ## 0.3.0-fresh.3 (2026-12-12), side line (next/fresh): not a beta
 
 - A card's paper that the first artwork pass can finish isn't shaded again. A paper (a knockout

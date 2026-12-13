@@ -5,8 +5,11 @@ Newest first; an item leaves the list when the app has taken it.
 
 ## 2026-12-13
 
-### 3. Coming with the release after 0.3.0-fresh.3 (not cut yet): the print, zoomed out
+### 3. Take 0.3.0-fresh.4 in place of 0.3.0-fresh.3: the print, zoomed out
 
+- `release/riso-strands-0.3.0-fresh.4.zip` (the folder is not in git: ask the owner for the zip).
+  It carries everything in 0.3.0-fresh.3, so an app that hasn't taken that one takes this one;
+  items 1 and 2 below hold as written.
 - Nothing to change in the app, the API or the picture: on the iPhone the print came out byte for
   byte the same at six zooms, in four runs.
 - What it does: zoomed far out (zoom 0.13 and under), the print's part of a frame goes from 13 ms
