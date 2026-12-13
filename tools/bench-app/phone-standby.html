@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Standing by</title>
+<body style="margin: 0; background: #111; color: #999; font: 18px/1.5 system-ui; padding: 2em">
+  <p id="said" style="color: #ddd; font-size: 22px">Standing by.</p>
+  <p id="state"></p>
+  <p style="font-size: 15px">
+    Leave this page open and the phone unlocked, on its charger: a queued plan starts by itself and comes back here when
+    it's saved. Closing the page stops it.
+  </p>
+  <script>
+    // The phone waits here for plans (phone-record.mjs: .devdata/phone/queue.json). Every few seconds
+    // it tells the server it's here and how fast plain JavaScript runs (the recorder's own number
+    // loop), and is sent on to a plan when one is queued and the phone has rested.
+    const DONE = "__DONE__";
+    const t0 = performance.now();
+    const speed = () => {
+      const t = performance.now();
+      let s = 0;
+      for (let i = 0; i < 2e7; i++) s += i % 7;
+      return Math.round(((performance.now() - t) * 1e6) / 2e7 * 10) / 10 + (s % 7) * 0;
+    };
+    const $ = (id) => document.getElementById(id);
+    if (DONE) $("said").textContent = `${DONE} Standing by for the next.`;
+    let asked = 0;
+    const ask = async () => {
+      const js = speed();
+      const idle = Math.round((performance.now() - t0) / 1000);
+      try {
+        const r = await (await fetch(`/__phone-queue?js=${js}&idle=${idle}&asked=${asked++}`, { cache: "no-store" })).json();
+        $("state").textContent = `Here for ${idle} s · JavaScript ${js} ns a step · ${r.why}`;
+        if (r.plan) {
+          $("said").textContent = `Starting the plan "${r.plan}".`;
+          return setTimeout(() => location.replace(`/__phone-plan/${r.plan}/0`), 1500);
+        }
+      } catch (e) {
+        $("state").textContent = `The Mac doesn't answer (${e}). Trying again.`;
+      }
+      setTimeout(ask, 5000);
+    };
+    setTimeout(ask, 2000);
+  </script>
+</body>

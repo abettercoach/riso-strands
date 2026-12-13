@@ -12,6 +12,10 @@
 // With --passes=new, the app's own engine (riso-strands-artwork.js) draws the artwork and prints
 // with drumroll's passes (new-passes.js); its other release is left alone.
 //
+// A phone left on /__phone-standby (and on the page a plan ends with) takes the plans named in
+// .devdata/phone/queue.json, a list of plan names, one after the other: runs without anyone at
+// the phone. What it last said (when, how fast its JavaScript runs) is in .devdata/phone/standby.json.
+//
 // Recordings go to .devdata/phone/ with a summary beside each (phone-report.mjs). Each recording's
 // session is kept as a script in .devdata/phone/scripts/, to play again with ?script=<name> (see
 // phone-record.page.js); phone-script.mjs writes a script without a recording.
@@ -38,6 +42,14 @@ const PASSES = opt.passes === "new";
 /** new-passes.js and what it imports, as one script (built per request, so edits show). */
 const newPasses = () =>
   buildSync({ entryPoints: [fileURLToPath(new URL("./new-passes.js", import.meta.url))], bundle: true, format: "iife", write: false }).outputFiles[0].text;
+
+/** Seconds a phone rests on the standby page before it's handed a queued plan. */
+const REST = Number(opt.rest ?? 45);
+/** The standby page, saying what was just done. */
+const standby = (/** @type {http.ServerResponse} */ res, /** @type {string} */ done) => {
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+  res.end(fs.readFileSync(new URL("./phone-standby.html", import.meta.url), "utf8").replace('"__DONE__"', JSON.stringify(done)));
+};
 
 const server = http.createServer((req, res) => {
   const url = req.url ?? "/";
@@ -166,6 +178,35 @@ const server = http.createServer((req, res) => {
     res.end(fs.readFileSync(scriptFile(script[1])));
     return;
   }
+  // Standing by: the page a phone waits on, and what it asks every few seconds. A queued plan is
+  // handed out once the phone has rested (REST seconds on the page: a plan warms it).
+  if (req.method === "GET" && url.split("?")[0] === "/__phone-standby") {
+    standby(res, "");
+    return;
+  }
+  if (req.method === "GET" && url.split("?")[0] === "/__phone-queue") {
+    const q = new URL(url, "http://x").searchParams;
+    const idle = Number(q.get("idle")) || 0;
+    const file = path.join(outDir, "queue.json");
+    /** @type {string[]} */
+    let queue = [];
+    try {
+      queue = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch {}
+    const next = queue.find((name) => /^[a-z0-9-]{1,40}$/.test(name) && fs.existsSync(path.join(outDir, "plans", `${name}.json`)));
+    const go = next && idle >= REST ? next : null;
+    const why = !queue.length ? "nothing queued" : !next ? `no plan called "${queue[0]}"` : go ? `starting "${go}"` : `"${next}" starts after ${REST - idle} s of rest`;
+    const here = { at: new Date().toISOString(), port: PORT, js: Number(q.get("js")), idle, device: /iPhone|iPad|Android/.exec(req.headers["user-agent"] ?? "")?.[0] ?? "a desktop", queue, why };
+    fs.writeFileSync(path.join(outDir, "standby.json"), JSON.stringify(here));
+    if (go) {
+      fs.writeFileSync(file, JSON.stringify(queue.slice(queue.indexOf(go) + 1)));
+      fs.appendFileSync(path.join(outDir, "queue.log"), `${here.at} ${go} started on ${here.device} (port ${PORT}, JavaScript ${here.js} ns, rested ${idle} s)\n`);
+      console.log(`${here.at.slice(11, 19)} the plan "${go}" starts on ${here.device}`);
+    }
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    res.end(JSON.stringify({ plan: go, why }));
+    return;
+  }
   // A plan: several series from one link, each starting when the one before is saved. The plan
   // (.devdata/phone/plans/<name>.json) is a list of addresses on this server; /__phone-plan/<name>/<i>
   // sends the page on to the i-th, which comes back here for the next.
@@ -180,8 +221,7 @@ const server = http.createServer((req, res) => {
     const steps = JSON.parse(fs.readFileSync(file, "utf8"));
     const i = Number(plan[2]);
     if (i >= steps.length) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-      res.end(`<!doctype html><meta name=viewport content="width=device-width"><body style="font: 20px system-ui; padding: 2em">All ${steps.length} series are saved. You can close this page.</body>`);
+      standby(res, `All ${steps.length} series of "${plan[1]}" are saved.`);
       return;
     }
     const u = new URL(steps[i], `http://${(req.headers.host ?? "localhost").replace(/:\d+$/, "")}:${PORT}`);
