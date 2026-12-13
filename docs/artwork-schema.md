@@ -141,8 +141,9 @@ gaps at its amounts times `gaps`, so a pattern can also sit over a tint.
 - Nesting depth is at most 8.
 
 **Images (proposed)**: the draft decision `docs/decisions/NNNN-images.md`; every name here is
-proposed and waits for the owner. Parsed and checked today; not drawn yet (an image object prints
-nothing until the image kind lands in the artwork's pass).
+proposed and waits for the owner. Drawn where the artwork draws all inks in one pass; where it
+draws each drum in a pass of its own (a GPU with no more draw buffers than drums), pictures are
+neither loaded nor drawn and an image object prints nothing.
 ```jsonc
 // On the artwork, beside "swatches": the pictures, so objects can share one.
 "images": {
@@ -172,7 +173,8 @@ An image also takes `rotate`, `name`, `locked`, `stencil` (default `"screened"`)
 that isn't in `images`, an unknown style, an ink that isn't a swatch, or a value out of range is an
 error, in untrusted artwork too (not clamped). `riso.artwork.loadImage(src, limits)` loads a
 picture for drawing: it refuses what parsing refuses, decodes off the frame, and shrinks the long
-side to `imageSide`.
+side to `imageSide`. A picture whose header gives another size than `width` × `height` is refused
+when it loads, and nothing is drawn for it; `"__proto__"` can't be an image id.
 
 ## Limits for untrusted artwork
 Parsing with `{ untrusted: true }` rejects artwork that breaks these, or clamps where noted:
@@ -184,11 +186,14 @@ Parsing with `{ untrusted: true }` rejects artwork that breaks these, or clamps 
 - Fonts not supplied by the app fall back to the app's default font.
 - Unknown fields and unknown `type`s dropped.
 - Images (proposed, provisional numbers; `LIMITS` keys in brackets): 32 pictures (`images`);
-  16,777,216 pixels per picture, as declared and as decoded on loading (`imagePixels`);
-  33,554,432 declared pixels in all (`imagePixelsTotal`); 8 MiB per picture, a `data:` URL's
-  characters or the bytes fetched (`imageBytes`); shrunk on loading to 2,048 pixels on the long
-  side (`imageSide`); http(s) and relative URLs allowed unless `imageUrls: false`. Like the object
-  and text limits, these apply whenever artwork is parsed.
+  16,777,216 pixels per picture, as declared and as its header says on loading (`imagePixels`);
+  33,554,432 pixels in all, declared and as loaded (`imagePixelsTotal`); 8 MiB per picture, a
+  `data:` URL's characters or the bytes fetched (`imageBytes`); shrunk on loading to 2,048 pixels
+  on the long side (`imageSide`); 16 separations, a picture with one set of settings
+  (`separations`), and 16,777,216 pixels of them in all, each at its picture's size once shrunk
+  (`separationPixels`); http(s) and relative URLs allowed unless `imageUrls: false`, judged by the
+  scheme they resolve to, with no spaces or control characters. Like the object and text limits,
+  these apply whenever artwork is parsed.
 
 The limits are options; an app can lower them.
 

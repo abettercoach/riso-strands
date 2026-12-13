@@ -302,10 +302,12 @@ test("a picture's life: loading draws nothing, ready draws it next frame, shared
        const m0 = mips;
        for (let i = 0; i < 5; i++) { art.lastKey = ""; art.draw(); }
        out.idleMips = mips - m0;
-       // Settings changed: separated again, once; the old separation let go.
+       // Settings changed: the picture loaded again and separated, once; the old separation let go.
        const old = art.pictures.lookup(pl.artwork.items[0], pl.artwork).texture;
        pl.set(doc([at(10, "one", { separation: { ...ink, density: 0.5 } }), at(40, "one", { separation: { ...ink, density: 0.5 } }), at(70, "two")], images));
-       out.changed = { mips: mips - m0, held: art.pictures.count(), oldGone: !gl.isTexture(old) };
+       out.changed = { pending: art.pictures.pending, held: art.pictures.count(), oldGone: !gl.isTexture(old) };
+       while (art.pictures.pending) await new Promise((res) => setTimeout(res, 20));
+       out.changed.mips = mips - m0;
        for (let i = 0; i < 3; i++) { art.lastKey = ""; art.draw(); }
        out.changed.after = mips - m0;
        // Removed: its textures go.
@@ -341,6 +343,7 @@ test("a picture's life: loading draws nothing, ready draws it next frame, shared
   expect(r.reuse.differ).toBe(0);
   expect(r.reuse.kept).toBeGreaterThan(0);
   expect(r.idleMips).toBe(0);
+  expect(r.changed.pending).toBe(true);
   expect(r.changed.mips).toBe(1);
   expect(r.changed.held).toEqual({ pictures: 2, separations: 2 });
   expect(r.changed.oldGone).toBe(true);
@@ -454,4 +457,250 @@ test("pictures switched off draw what the artwork draws without them; switched b
   expect(r.onPlates).toBe(0);
   expect(r.onKept).toBeGreaterThan(0);
   expect(r.made).toEqual({});
+});
+
+// Waits until no picture is loading.
+const LOADED =
+  "const loaded = async () => { while (art.pictures.pending) await new Promise((res) => setTimeout(res, 10)); };";
+
+test("artwork from other people: separations limited when placed; the ones allowed share one program and one upload; declared sizes held to, two loads at a time", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(200, 100)}
+     ${LOADED}
+     return (async () => {
+       const out = {};
+       const src = png(64, 48, (x, y) => (x * 4 + y) & 255);
+       const images = { p: { src, width: 64, height: 48 } };
+       const at = (density) => ({ type: "image", image: "p", x: 0, y: 0, w: 20, h: 20, separation: { ...ink, density } });
+       // 512 objects, 512 densities: refused when placed.
+       try { art.place(doc(Array.from({ length: 512 }, (_, i) => at(i / 512)), images)); out.refused = null; }
+       catch (e) { out.refused = e.message; }
+       // 16 densities: allowed; one program and one upload of the picture for all of them.
+       const count = { programs: 0, uploads: 0 };
+       const cp = gl.createProgram.bind(gl);
+       gl.createProgram = () => { count.programs++; return cp(); };
+       const ti = gl.texImage2D.bind(gl);
+       gl.texImage2D = (...a) => { if (a.length === 6 && typeof a[5] === "object" && a[5]) count.uploads++; return ti(...a); };
+       art.place(doc(Array.from({ length: 16 }, (_, i) => at(i / 16)), images));
+       await loaded();
+       gl.createProgram = cp;
+       gl.texImage2D = ti;
+       out.count = count;
+       out.held = art.pictures.count();
+
+       // Six pictures declared 1 × 1 that are really 64 × 48: each refused, nothing drawn; and no
+       // more than two loading at once.
+       let now = 0, most = 0;
+       const f = window.fetch;
+       window.fetch = async (...a) => { now++; most = Math.max(most, now); await new Promise((res) => setTimeout(res, 30)); try { return await f(...a); } finally { now--; } };
+       const liars = {};
+       for (let i = 0; i < 6; i++) liars["l" + i] = { src: png(64, 48, (x, y) => (x + y + i) & 255), width: 1, height: 1 };
+       const lying = art.place(doc(Object.keys(liars).map((id, i) => ({ type: "image", image: id, x: 30 + 25 * i, y: 50, w: 20, h: 20, separation: ink })), liars));
+       await loaded();
+       window.fetch = f;
+       art.lastKey = "";
+       art.draw();
+       const pp = plate();
+       let inked = 0;
+       for (let y = 50; y < 70; y++) for (let x = 30; x < 180; x++) if (pp[y * W + x]) inked++;
+       out.liars = { most, inked, errors: Object.values(art.pictures.errors()) };
+       lying.remove();
+       return out;
+     })();`,
+  );
+  expect(r.refused).toMatch(/at most 16 separations/);
+  expect(r.held).toEqual({ pictures: 1, separations: 16 });
+  expect(r.count.programs).toBeLessThanOrEqual(1);
+  expect(r.count.uploads).toBe(1);
+  expect(r.liars.most).toBeLessThanOrEqual(2);
+  expect(r.liars.inked).toBe(0);
+  expect(r.liars.errors.length).toBe(6);
+  for (const e of r.liars.errors) expect(e).toMatch(/is 64 × 48, not the 1 × 1 the artwork says/);
+});
+
+test("changed() reads pictures again: a setting edited in place, a picture swapped for another", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(120, 60)}
+     ${LOADED}
+     return (async () => {
+       const a = png(20, 20, () => 128);
+       const b = png(20, 20, () => 0);
+       const pl = art.place(doc([{ type: "image", image: "a", x: 10, y: 10, w: 20, h: 20, separation: { ...ink } }], { a: { src: a, width: 20, height: 20 } }));
+       await settle();
+       const at = () => plate()[20 * W + 20];
+       const out = { first: at() };
+       // A field edited in place.
+       pl.artwork.items[0].separation.density = 0.5;
+       art.changed();
+       await loaded();
+       await settle();
+       out.density = at();
+       // Another picture, under a new id.
+       pl.artwork.images.b = { src: b, width: 20, height: 20 };
+       pl.artwork.items[0].image = "b";
+       art.changed();
+       await loaded();
+       await settle();
+       out.swapped = at();
+       out.held = art.pictures.count();
+       return out;
+     })();`,
+  );
+  // Grey 128 at density 1, then half that; black is full ink.
+  expect(r.first).toBeGreaterThan(110);
+  expect(r.first).toBeLessThan(140);
+  expect(Math.abs(r.density - r.first / 2)).toBeLessThanOrEqual(2);
+  // Black at the density edited to 0.5.
+  expect(Math.abs(r.swapped - 128)).toBeLessThanOrEqual(1);
+  expect(r.held).toEqual({ pictures: 1, separations: 1 });
+});
+
+test("a separation that fails is an error and draws nothing; a context restored separates again", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(120, 60)}
+     ${LOADED}
+     return (async () => {
+       const out = {};
+       let unhandled = 0;
+       window.addEventListener("unhandledrejection", (e) => { unhandled++; e.preventDefault(); });
+       const check = gl.checkFramebufferStatus.bind(gl);
+       gl.checkFramebufferStatus = (t) => (gl.getParameter(gl.FRAMEBUFFER_BINDING) && t ? 0 : check(t));
+       const src = png(20, 20, () => 0);
+       const pl = art.place(doc([{ type: "image", image: "p", x: 10, y: 10, w: 20, h: 20, separation: ink }], { p: { src, width: 20, height: 20 } }));
+       await loaded();
+       gl.checkFramebufferStatus = check;
+       await new Promise((res) => setTimeout(res, 50));
+       art.lastKey = "";
+       art.draw();
+       out.failed = { unhandled, ink: plate()[20 * W + 20], errors: Object.values(art.pictures.errors()), pending: art.stats.pending, lookup: art.pictures.lookup(pl.artwork.items[0], pl.artwork) };
+       pl.remove();
+
+       // Lost and restored: separated again.
+       const good = art.place(doc([{ type: "image", image: "q", x: 10, y: 10, w: 20, h: 20, separation: ink }], { q: { src: png(20, 20, () => 0), width: 20, height: 20 } }));
+       await loaded();
+       const before = art.pictures.lookup(good.artwork.items[0], good.artwork).texture;
+       const lose = gl.getExtension("WEBGL_lose_context");
+       const restored = new Promise((res) => gl.canvas.addEventListener("webglcontextrestored", res, { once: true }));
+       gl.canvas.addEventListener("webglcontextlost", (e) => e.preventDefault(), { once: true });
+       lose.loseContext();
+       await new Promise((res) => setTimeout(res, 50));
+       lose.restoreContext();
+       await restored;
+       await new Promise((res) => setTimeout(res, 0));
+       await loaded();
+       const after = art.pictures.lookup(good.artwork.items[0], good.artwork);
+       out.restored = { unhandled, changed: !!after && after.texture !== before, live: !!after && gl.isTexture(after.texture), errors: Object.values(art.pictures.errors()) };
+       return out;
+     })();`,
+  );
+  expect(r.failed.unhandled).toBe(0);
+  expect(r.failed.ink).toBe(0);
+  expect(r.failed.errors[0]).toMatch(/separation incomplete/);
+  expect(r.failed.pending).toBe(false);
+  expect(r.failed.lookup).toBe(null);
+  expect(r.restored.unhandled).toBe(0);
+  expect(r.restored.changed).toBe(true);
+  expect(r.restored.live).toBe(true);
+  expect(r.restored.errors).toEqual([]);
+});
+
+test("where each drum is drawn on its own, pictures aren't loaded", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(120, 60)}
+     return (async () => {
+       let fetched = 0;
+       const f = window.fetch;
+       const urls = [];
+       // (Pictures only: the type engine fetches its own module.)
+       window.fetch = (...a) => { if (String(a[0]).startsWith("data:image")) { fetched++; urls.push(String(a[0]).slice(0, 40)); } return f(...a); };
+       art._plates = false;
+       art.place(doc([{ type: "image", image: "p", x: 10, y: 10, w: 20, h: 20, separation: ink }], { p: { src: png(8, 8, () => 0), width: 8, height: 8 } }));
+       art.draw();
+       await new Promise((res) => setTimeout(res, 100));
+       art.changed();
+       art.draw();
+       window.fetch = f;
+       return { fetched, urls, held: art.pictures.count(), pending: art.stats.pending };
+     })();`,
+  );
+  expect(r.urls).toEqual([]);
+  expect(r.fetched).toBe(0);
+  expect(r.held).toEqual({ pictures: 0, separations: 0 });
+  expect(r.pending).toBe(false);
+});
+
+test("the first frame that draws a picture compiles nothing: its program is made when the picture becomes ready", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(120, 60)}
+     ${LOADED}
+     return (async () => {
+       art.place(doc([{ type: "rect", x: 80, y: 10, w: 20, h: 20, inks: { 0: 1 } }]));
+       art.draw();
+       art.place(doc([{ type: "image", image: "p", x: 10, y: 10, w: 20, h: 20, separation: ink }], { p: { src: png(20, 20, () => 0), width: 20, height: 20 } }));
+       art.draw();
+       await loaded();
+       let programs = 0;
+       const cp = gl.createProgram.bind(gl);
+       gl.createProgram = () => { programs++; return cp(); };
+       art.draw();
+       gl.createProgram = cp;
+       return { programs, drawn: art.stats.drawn, ink: plate()[20 * W + 20], imageDraws: art.buildFrame().frame.draws.filter((d) => d.image).length };
+     })();`,
+  );
+  expect(r.drawn).toBe(true);
+  expect(r.imageDraws).toBe(1);
+  expect(r.ink).toBe(255);
+  expect(r.programs).toBe(0);
+});
+
+test("a picture's decoded pixels aren't kept once it's separated; new settings load it again", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(120, 60)}
+     ${LOADED}
+     return (async () => {
+       const bitmaps = [];
+       const cib = window.createImageBitmap;
+       window.createImageBitmap = async (...a) => { const b = await cib(...a); bitmaps.push(b); return b; };
+       let fetched = 0;
+       const f = window.fetch;
+       window.fetch = (...a) => { if (String(a[0]).startsWith("data:image")) fetched++; return f(...a); };
+       const src = png(30, 20, () => 64);
+       const pl = art.place(doc([{ type: "image", image: "p", x: 10, y: 10, w: 30, h: 20, separation: ink }], { p: { src, width: 30, height: 20 } }));
+       await loaded();
+       await settle();
+       const out = { open: bitmaps.filter((b) => b.width > 0).length, made: bitmaps.length, fetched };
+       // New settings: fetched and decoded again, separated once; drawn.
+       pl.artwork.items[0].separation.invert = true;
+       art.changed();
+       await loaded();
+       await settle();
+       out.again = { fetched, open: bitmaps.filter((b) => b.width > 0).length, ink: plate()[15 * W + 20] };
+       window.createImageBitmap = cib;
+       window.fetch = f;
+       return out;
+     })();`,
+  );
+  expect(r.made).toBeGreaterThan(0);
+  expect(r.open).toBe(0);
+  expect(r.fetched).toBe(1);
+  expect(r.again.fetched).toBe(2);
+  expect(r.again.open).toBe(0);
+  // Grey 64 inverted: little ink.
+  expect(r.again.ink).toBeLessThan(80);
 });

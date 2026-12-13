@@ -62,8 +62,19 @@ export class Placed {
     this.frame = options.frame ?? true;
     /** Bumped by move() and set(): what it emitted before no longer holds (scene.js). */
     this.rev = 0;
-    /** The pictures it holds (pictures.js). */
-    this.held = art.pictures.hold(this.artwork, options.limits);
+    /** What its pictures are loaded within. */
+    this.limits = options.limits;
+    /** The pictures it holds (pictures.js). @type {import("./pictures.js").Held} */
+    this.held = [];
+    this.hold();
+  }
+
+  /** Holds its artwork's pictures as they are now, then lets go of what it held before. */
+  hold() {
+    // (Not where each drum is drawn in a pass of its own: that path draws no pictures.)
+    const before = this.held;
+    this.held = this.art._plates ? this.art.pictures.hold(this.artwork, this.limits) : [];
+    this.art.pictures.release(before);
   }
 
   /**
@@ -93,10 +104,9 @@ export class Placed {
    */
   set(artwork, options = {}) {
     this.artwork = ready(artwork, options);
+    if (options.limits) this.limits = options.limits;
     // The new artwork's pictures are held before the old ones are let go: what both use stays.
-    const before = this.held;
-    this.held = this.art.pictures.hold(this.artwork, options.limits);
-    this.art.pictures.release(before);
+    this.hold();
     this.art.type.prepare(this.artwork);
     this.rev++;
     this.art.moved();
@@ -181,7 +191,11 @@ export class Art {
      * Placed pictures, loaded and separated off the frame; one that becomes ready (or fails) draws
      * again: a changed artwork for the next draw, and rows kept without it are dropped (its gen).
      */
-    this.pictures = createPictures(gl, () => this.moved());
+    this.pictures = createPictures(
+      gl,
+      () => this.moved(),
+      () => this.preparePictures(),
+    );
     /** @type {(() => void)[]} */
     this.waiting = [];
     /** The last draw finished everything, and nothing has changed since. */
@@ -304,7 +318,15 @@ export class Art {
   /** Something placed changed in a way this can't see (a placement's fields set by hand): draw again, all of it. */
   changed() {
     this.epoch++;
+    // Pictures and their settings may have been edited by hand too: held again as they are now.
+    for (const pl of this.placed) pl.hold();
     this.moved();
+  }
+
+  /** Compiles what drawing pictures needs now, off the frame (called when one becomes ready). */
+  preparePictures() {
+    if (!this._plates || !this.drawing) return;
+    this.drawing.prepare(this.press.drums.length, { own: this._own, image: true });
   }
 
   /** A placement moved, changed, came, left or changed places: draw again. */
