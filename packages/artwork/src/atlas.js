@@ -76,7 +76,8 @@ export function createAtlas(p, A) {
   let shelves = [];
   let top = 0;
   let frameNo = 0;
-  const stats = { distributed: 0 };
+  /** `asked`: stamps asked to be added (whether or not room was made). */
+  const stats = { distributed: 0, asked: 0 };
 
   function clear() {
     map.clear();
@@ -157,6 +158,7 @@ export function createAtlas(p, A) {
      * @returns {Stamp | null}
      */
     add(key, w, h, rgba, dw, dh) {
+      stats.asked++;
       const pw = Math.min(A, Math.ceil(w) + 2);
       const ph = Math.min(A, Math.ceil(h) + 2);
       const shelf = shelfFor(pw, ph);

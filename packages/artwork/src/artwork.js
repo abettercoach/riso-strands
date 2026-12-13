@@ -59,6 +59,8 @@ export class Placed {
     this.rotate = options.rotate ?? 0;
     this.pinned = options.pinned ?? false;
     this.frame = options.frame ?? true;
+    /** Bumped by move() and set(): what it emitted before no longer holds (scene.js). */
+    this.rev = 0;
   }
 
   /**
@@ -74,7 +76,10 @@ export class Placed {
       }
     }
     // Moving to where it is changes nothing, so the next draw can be skipped.
-    if (moved) this.art.changed();
+    if (moved) {
+      this.rev++;
+      this.art.moved();
+    }
   }
 
   /**
@@ -86,7 +91,8 @@ export class Placed {
   set(artwork, options = {}) {
     this.artwork = ready(artwork, options);
     this.art.type.prepare(this.artwork);
-    this.art.changed();
+    this.rev++;
+    this.art.moved();
   }
 
   /** Takes it off the press. */
@@ -133,6 +139,15 @@ export class Art {
     this._plates = gl.getParameter(gl.MAX_DRAW_BUFFERS) > press.drums.length;
     /** Pass 1 settles the papers it can (frame.js). An internal switch, for tests and A/Bs. */
     this._settle = true;
+    /** The batching's grid is kept between frames (render.js). An internal switch, for tests and A/Bs. */
+    this._grid = true;
+    /**
+     * Placements that haven't changed keep the rows they emitted (scene.js), and only the others
+     * are emitted again. Off: an internal switch, for tests and A/Bs.
+     */
+    this._reuse = false;
+    /** Bumped by changed(): nothing emitted before is kept. */
+    this.epoch = 0;
     /** @type {ReturnType<typeof createDrawing> | null} */
     this.drawing = null;
     /** @type {ReturnType<ReturnType<typeof createDrawing>["plates"]> | null} */
@@ -234,7 +249,7 @@ export class Art {
     // Its type's small stamps are made ahead, between frames: ready to show at any zoom.
     this.type.prepare(pl.artwork);
     this.placed.push(pl);
-    this.changed();
+    this.moved();
     return pl;
   }
 
@@ -242,7 +257,7 @@ export class Art {
   unplace(pl) {
     const i = this.placed.indexOf(pl);
     if (i >= 0) this.placed.splice(i, 1);
-    this.changed();
+    this.moved();
   }
 
   /**
@@ -256,10 +271,17 @@ export class Art {
     // The same order changes nothing, so the next draw can be skipped.
     if (next.every((p, i) => p === this.placed[i])) return;
     this.placed = next;
-    this.changed();
+    this.moved();
   }
 
+  /** Something placed changed in a way this can't see (a placement's fields set by hand): draw again, all of it. */
   changed() {
+    this.epoch++;
+    this.moved();
+  }
+
+  /** A placement moved, changed, came, left or changed places: draw again. */
+  moved() {
     this.version++;
     this.settled = false;
   }
@@ -341,7 +363,7 @@ export class Art {
     if (built.anyPinned) press.pinnedUsed = true;
     press.setPlates(plates.textures);
     if (old && old !== plates) old.remove();
-    return { batches: built.batches, instances: built.frame.instances.length / ROW };
+    return { batches: built.batches, instances: built.frame.instances.length / ROW, kept: built.kept };
   }
 
   /**

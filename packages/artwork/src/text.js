@@ -300,6 +300,14 @@ export function createTypesetter(p, options) {
   }
   /** Making fields ahead for what's placed: making them, or set again after fonts changed. */
   let preparing = false;
+  /** Bumped when stamps handed out may no longer be what a text would get: the atlas emptied, MTSDF boxes forgotten. */
+  let gen = 0;
+  /**
+   * While a placement's type is set and its rows may be kept (scene.js): the stamps it was
+   * given, and whether each was its own, in the atlas already.
+   * @type {null | {stamps: import("./atlas.js").Stamp[], plain: boolean, budget: number, softer: number, bars: number, asked: number, glyphs: number, mtsdf: number}}
+   */
+  let noting = null;
   const state = {
     budget: BUDGET,
     /** Type waiting for a stamp (or a sharper one): draw again. */
@@ -411,7 +419,10 @@ export function createTypesetter(p, options) {
     const e = atlas.add(key, f.w, f.h, f.data, f.w, f.h);
     state.ms += performance.now() - t0;
     if (!e) return null;
-    if (mtsdfBoxes.size > 20000) mtsdfBoxes.clear();
+    if (mtsdfBoxes.size > 20000) {
+      mtsdfBoxes.clear();
+      gen++;
+    }
     mtsdfBoxes.set(key, f.box);
     return { e, box: f.box };
   }
@@ -469,6 +480,8 @@ export function createTypesetter(p, options) {
     };
     const own = level >= MTSDF_LEVEL ? null : at(level, false);
     if (own || preparing) return own;
+    // From here on something stands in: what it is depends on what else is in the atlas.
+    if (noting) noting.plain = false;
     const near = LEVELS.filter((l) => l !== level).sort(
       (p, q) => Math.abs(Math.log2(p / level)) - Math.abs(Math.log2(q / level)) || p - q,
     );
@@ -484,6 +497,7 @@ export function createTypesetter(p, options) {
   function frame() {
     if (state.reset) {
       state.reset = false;
+      gen++;
       atlas.clear();
       state.last.clear();
       state.noRoom.clear();
@@ -713,6 +727,7 @@ export function createTypesetter(p, options) {
             const got = glyphStamp(gf, g.gid, level, gReach);
             if (!got) continue;
             const { e, box: bx, reachPx, mtsdf } = got;
+            if (noting) noting.stamps.push(e);
             quads.push({
               x: g.px + bx[0] * ux,
               y: g.py - bx[3] * uy,
@@ -762,6 +777,8 @@ export function createTypesetter(p, options) {
         }
       return;
     }
+    // Whole lines stamped: what they get depends on more than the atlas (what stood in last).
+    if (noting) noting.plain = false;
     // The lines' area, not the whole box: a word in a big box would otherwise take the box's worth
     // of atlas. Stamped at the level at or below its size on screen (bigger than the top level,
     // enlarged), so the stamps on a screen take no more pixels than the screen; a text bigger than
@@ -1058,6 +1075,65 @@ export function createTypesetter(p, options) {
     fontsReady,
     get version() {
       return version;
+    },
+    /** Bumped when stamps handed out earlier may no longer be what a text would be given. */
+    get gen() {
+      return gen;
+    },
+    /**
+     * For keeping a placement's rows between frames (scene.js): what its type was given while it was
+     * set, kept only when every stamp was its own and there already (nothing made, nothing waiting,
+     * nothing standing in), so setting it again would give the same; and that again, later.
+     */
+    noting: {
+      /** Starts noting; give what's returned to end(). */
+      start() {
+        noting = {
+          stamps: [],
+          plain: true,
+          budget: state.budget,
+          softer: state.softer,
+          bars: state.bars,
+          asked: atlas.stats.asked,
+          glyphs: state.glyphs,
+          mtsdf: state.mtsdf,
+        };
+        return noting;
+      },
+      /**
+       * Ends noting: what to keep with the rows, or null when they can't be kept.
+       * @param {NonNullable<typeof noting>} m
+       */
+      end(m) {
+        noting = null;
+        const same =
+          m.plain &&
+          !preparing &&
+          !state.pending &&
+          !state.reset &&
+          state.budget === m.budget &&
+          state.softer === m.softer &&
+          state.bars === m.bars &&
+          atlas.stats.asked === m.asked;
+        if (!same) return null;
+        return {
+          stamps: [...new Set(m.stamps)],
+          glyphs: state.glyphs - m.glyphs,
+          mtsdf: state.mtsdf - m.mtsdf,
+        };
+      },
+      /**
+       * Whether rows kept with `k` still hold: every stamp still in the atlas. If so they're marked
+       * used this frame, as setting the type again would, and counted.
+       * @param {{stamps: import("./atlas.js").Stamp[], glyphs: number, mtsdf: number}} k
+       */
+      again(k) {
+        for (const e of k.stamps) if (!atlas.live(e)) return false;
+        for (const e of k.stamps) atlas.touch(e);
+        state.glyphs += k.glyphs;
+        state.mtsdf += k.mtsdf;
+        return true;
+      },
     },
     /** Type waiting for its stamp: draw again. */
     get pending() {

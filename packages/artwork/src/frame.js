@@ -7,11 +7,17 @@ import { buildScene, NO_CLIP, STRIDE } from "./scene.js";
 /**
  * The frame of what an artwork has placed, from its scene.
  * @param {any} art An artwork (riso.artwork(press, …)).
- * @returns {() => {frame: import("drumroll/draw").Frame, batches: number, allPinned: boolean, anyPinned: boolean, settled: number}}
+ * @returns {() => {frame: import("drumroll/draw").Frame, batches: number, kept: number, allPinned: boolean, anyPinned: boolean, settled: number}}
  */
 export function frameBuilder(art) {
   const press = art.press;
   const p = art.p;
+  /**
+   * What each placement emitted, kept between frames (scene.js), with what all of it depends on:
+   * when that changes, everything is emitted again.
+   * @type {{key: string, of: WeakMap<object, import("./scene.js").Kept>}}
+   */
+  const keep = { key: "", of: new WeakMap() };
   return () => {
     const n = press.drums.length;
     const v = press.view;
@@ -32,7 +38,29 @@ export function frameBuilder(art) {
     };
     art.type.frame();
     const C = art.placed.length;
-    const scene = buildScene(art.placed, ctx);
+    if (art._reuse) {
+      // What every placement's rows depend on. (A pan or a zoom is in it: type is set by its size
+      // on screen and by what's on the canvas, and the coverage map is in canvas pixels.)
+      const key = [
+        p.width,
+        p.height,
+        ctx.k,
+        press.units,
+        v.x,
+        v.y,
+        v.zoom,
+        press.drums.map((/** @type {any} */ d) => d.inkName).join(),
+        ctx.drumDensity,
+        art.type.version,
+        art.type.gen,
+        art.epoch,
+      ].join("|");
+      if (key !== keep.key) {
+        keep.key = key;
+        keep.of = new WeakMap();
+      }
+    }
+    const scene = buildScene(art.placed, art._reuse ? { ...ctx, keep, noting: art.type.noting } : ctx);
     const { items, count } = scene;
     const flat = scene.data;
     // Per instance: its placement's depth (the first placed is the farthest) and whether it is pinned.
@@ -106,7 +134,7 @@ export function frameBuilder(art) {
       }
     }
     // Batches as today's renderer makes them, laid out in order.
-    const batches = batch(items, p.width, p.height);
+    const batches = batch(items, p.width, p.height, !art._grid);
     const instances = new Float32Array(count * STRIDE);
     const depth = new Float32Array(count * 2);
     /** @type {import("drumroll/draw").Draw[]} */
@@ -191,6 +219,7 @@ export function frameBuilder(art) {
         spread: Math.max(0, Number(art.inkSpread) || 0) * k,
       },
       batches: batches.length,
+      kept: scene.kept,
       allPinned,
       anyPinned,
       settled: papers.filter((q) => q.pin !== undefined).length,

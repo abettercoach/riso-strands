@@ -11,50 +11,72 @@ import { pack } from "./pack.js";
 import { MASK_FLOATS, STRIDE } from "./scene.js";
 import { buildObjectShader } from "./shader.js";
 
+const GN = 64;
+/**
+ * The batching's grid of the canvas, kept between calls: per cell, the boxes that touch it. A call
+ * leaves it empty, so a frame makes no 4096 arrays of its own.
+ * @type {{b: number, x0: number, y0: number, x1: number, y1: number}[][]}
+ */
+const grid = Array.from({ length: GN * GN }, () => []);
+/** The cells a call has put something in. @type {{b: number, x0: number, y0: number, x1: number, y1: number}[][]} */
+const touched = [];
+
 /**
  * Groups items into batches of the same ink. An item joins the latest batch of its ink unless
  * something in a later batch overlaps it, so the stacking stays as drawn.
  * @param {import("./scene.js").Item[]} items
  * @param {number} W
  * @param {number} H
+ * @param {boolean} [fresh] A grid made for this call, as it was before the kept one (an internal
+ *   switch, for A/Bs): the same batches.
  */
-export function batch(items, W, H) {
-  const GN = 64;
+export function batch(items, W, H, fresh = false) {
   const gx = GN / Math.max(W, 1);
   const gy = GN / Math.max(H, 1);
-  /** @type {{b: number, x0: number, y0: number, x1: number, y1: number}[][]} */
-  const cells = Array.from({ length: GN * GN }, () => []);
+  const cells = fresh ? Array.from({ length: GN * GN }, () => []) : grid;
   /** @type {{ink: import("./scene.js").Ink, items: import("./scene.js").Item[]}[]} */
   const batches = [];
   /** @type {Map<string, number>} */
   const last = new Map();
-  for (const it of items) {
-    const [x0, y0, x1, y1] = it.box;
-    const i0 = clampi(Math.floor(x0 * gx), GN);
-    const i1 = clampi(Math.floor(x1 * gx), GN);
-    const j0 = clampi(Math.floor(y0 * gy), GN);
-    const j1 = clampi(Math.floor(y1 * gy), GN);
-    let b = last.get(it.key);
-    let blocked = b === undefined;
-    for (let j = j0; j <= j1 && !blocked; j++) {
-      for (let i = i0; i <= i1 && !blocked; i++) {
-        for (const r of cells[j * GN + i]) {
-          if (r.b > /** @type {number} */ (b) && r.x0 < x1 && r.x1 > x0 && r.y0 < y1 && r.y1 > y0) {
-            blocked = true;
-            break;
+  try {
+    for (const it of items) {
+      const [x0, y0, x1, y1] = it.box;
+      const i0 = clampi(Math.floor(x0 * gx), GN);
+      const i1 = clampi(Math.floor(x1 * gx), GN);
+      const j0 = clampi(Math.floor(y0 * gy), GN);
+      const j1 = clampi(Math.floor(y1 * gy), GN);
+      let b = last.get(it.key);
+      let blocked = b === undefined;
+      for (let j = j0; j <= j1 && !blocked; j++) {
+        for (let i = i0; i <= i1 && !blocked; i++) {
+          const cell = cells[j * GN + i];
+          for (let q = 0; q < cell.length; q++) {
+            const r = cell[q];
+            if (r.b > /** @type {number} */ (b) && r.x0 < x1 && r.x1 > x0 && r.y0 < y1 && r.y1 > y0) {
+              blocked = true;
+              break;
+            }
           }
         }
       }
+      if (blocked) {
+        b = batches.length;
+        batches.push({ ink: it.ink, items: [] });
+        last.set(it.key, b);
+      }
+      const bi = /** @type {number} */ (b);
+      batches[bi].items.push(it);
+      const r = { b: bi, x0, y0, x1, y1 };
+      for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) {
+          const cell = cells[j * GN + i];
+          if (!fresh && cell.length === 0) touched.push(cell);
+          cell.push(r);
+        }
     }
-    if (blocked) {
-      b = batches.length;
-      batches.push({ ink: it.ink, items: [] });
-      last.set(it.key, b);
-    }
-    const bi = /** @type {number} */ (b);
-    batches[bi].items.push(it);
-    const r = { b: bi, x0, y0, x1, y1 };
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) cells[j * GN + i].push(r);
+  } finally {
+    for (const cell of touched) cell.length = 0;
+    touched.length = 0;
   }
   return batches;
 }
