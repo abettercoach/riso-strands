@@ -3,18 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>riso.strands: separating a picture</title>
+  <title>riso.strands: a placed picture</title>
+  <script src="../../node_modules/p5/lib/p5.min.js"></script>
+  <script src="../../packages/riso-strands/dist/riso-strands.js"></script>
+  <script src="../../packages/artwork/dist/riso-strands-artwork.js"></script>
   <style>
     body { margin: 0; background: #ddd; font: 14px system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; }
     main { display: grid; gap: 12px; justify-items: center; }
+    .views { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; align-items: start; }
+    figure { margin: 0; display: grid; gap: 4px; justify-items: center; }
+    figcaption { color: #555; }
+    #layer { background: #fff; width: 320px; }
     form { display: grid; grid-template-columns: auto 200px auto; gap: 4px 10px; align-items: center; }
-    canvas { background: #fff; max-width: 95vw; }
     output { font-variant-numeric: tabular-nums; }
   </style>
 </head>
 <body>
 <main>
-  <canvas id="view"></canvas>
+  <div class="views">
+    <figure><canvas id="layer"></canvas><figcaption>The layer the printer receives for the drum</figcaption></figure>
+    <figure><div id="press"></div><figcaption>Printed by the press, in a card</figcaption></figure>
+  </div>
   <form id="controls">
     <label for="ink">Ink</label>
     <select id="ink">
@@ -23,6 +32,8 @@
       <option value="2">drum 3: fluorescent pink</option>
       <option value="3">drum 4: yellow</option>
     </select><span></span>
+    <label for="fit">Fit</label>
+    <select id="fit"><option>cover</option><option>contain</option><option>stretch</option></select><span></span>
     <label for="density">Density</label><input id="density" type="range" min="0" max="2" step="0.01" value="1"><output for="density"></output>
     <label for="brightness">Brightness</label><input id="brightness" type="range" min="-1" max="1" step="0.01" value="0"><output for="brightness"></output>
     <label for="contrast">Contrast</label><input id="contrast" type="range" min="-1" max="1" step="0.01" value="0"><output for="contrast"></output>
@@ -31,19 +42,25 @@
   </form>
 </main>
 <script type="module">
-  // Separating (images draft, style "ink"): a greyscale picture printed in one ink. The canvas shows
-  // the separation as the printer receives it for the chosen drum: black where that drum prints
-  // fully, white where it prints nothing. Only the controls changing re-run the separation.
-  import { loadImage } from "../../packages/artwork/dist/riso-strands-artwork.esm.js";
+  // A placed picture (images draft, style "ink": a greyscale picture printed in one ink). Left, its
+  // separation as the printer receives it for the chosen drum: black where the drum prints fully,
+  // white where it prints nothing. Right, the same picture placed in a card and printed by the
+  // press. The controls change the card's artwork; only they re-run the separation.
   import { createSeparation } from "../../packages/drumroll/src/index.js";
 
-  const INKS = 4;
-  const canvas = document.getElementById("view");
-  const gl = canvas.getContext("webgl2");
-  const sep = createSeparation(gl);
+  const INKS = ["black", "blue", "fluorescentPink", "yellow"];
   const $ = (id) => document.getElementById(id);
+  const settings = () => ({
+    density: Number($("density").value),
+    brightness: Number($("brightness").value),
+    contrast: Number($("contrast").value),
+    invert: $("invert").checked,
+  });
 
-  // The ink amounts of one drum, as grey.
+  // The layer view: the separation of one drum, as grey, on a canvas of its own.
+  const layer = $("layer");
+  const gl = layer.getContext("webgl2");
+  const sep = createSeparation(gl);
   const compile = (type, src) => {
     const s = gl.createShader(type);
     gl.shaderSource(s, src);
@@ -67,7 +84,7 @@
     void main() { color = vec4(vec3(1.0 - dot(texture(uSep, uv), uChannel)), 1.0); }`));
   gl.linkProgram(prog);
 
-  // A test picture: a tone ramp, colours, soft shapes and a transparent corner.
+  // A test picture: a tone ramp, colours, a soft shape, a transparent corner.
   function testPicture() {
     const c = document.createElement("canvas");
     c.width = 480;
@@ -94,35 +111,58 @@
     return c.toDataURL("image/png");
   }
 
-  let picture = null;
-  async function use(src) {
-    try {
-      picture = await loadImage(src);
-      $("status").value = `${picture.width} × ${picture.height}`;
-      const k = Math.min(1, 640 / picture.width, 480 / picture.height);
-      canvas.width = Math.round(picture.width * k);
-      canvas.height = Math.round(picture.height * k);
-      draw();
-    } catch (e) {
-      $("status").value = e.message;
-    }
+  // The press, and a card with the picture in it.
+  let art = null;
+  let card = null;
+  let picture = null; // { src, bitmap, width, height }
+  new p5((p) => {
+    let press;
+    p.setup = () => {
+      p.createCanvas(360, 260, p.WEBGL).parent("press");
+      press = riso.createPress(p, { inks: INKS, units: "px" });
+      art = riso.artwork(press);
+      if (picture) place();
+    };
+    p.draw = () => {
+      art.draw();
+      press.print();
+    };
+  });
+
+  const artwork = () => {
+    const ink = Number($("ink").value);
+    return {
+      schema: "riso-artwork",
+      version: 1,
+      units: "px",
+      swatches: Object.fromEntries(INKS.map((_, i) => [`d${i}`, { inks: { [i]: 1 } }])),
+      images: { picture: { src: picture.src, width: picture.width, height: picture.height } },
+      items: [{
+        type: "frame", x: 20, y: 20, w: 320, h: 220, corner: 10, border: { width: 2, swatch: `d${(ink + 1) % 4}` },
+        items: [
+          { type: "rect", x: 0, y: 0, w: 320, h: 220, swatch: "paper", knockout: true },
+          { type: "image", image: "picture", x: 16, y: 16, w: 288, h: 160, corner: 6, fit: $("fit").value,
+            separation: { style: "ink", inks: [`d${ink}`], ...settings() } },
+          { type: "rect", x: 16, y: 188, w: 288, h: 16, corner: 8, swatch: `d${(ink + 1) % 4}` },
+        ],
+      }],
+    };
+  };
+  function place() {
+    if (!art || !picture) return;
+    if (card) card.set(artwork());
+    else card = art.place(artwork());
   }
 
-  function draw() {
+  function drawLayer() {
     if (!picture) return;
     const ink = Number($("ink").value);
-    for (const k of ["density", "brightness", "contrast"]) $("controls").querySelector(`output[for=${k}]`).value = Number($(k).value).toFixed(2);
-    sep.update(picture.bitmap, {
-      style: "ink",
-      inks: [ink],
-      density: Number($("density").value),
-      brightness: Number($("brightness").value),
-      contrast: Number($("contrast").value),
-      invert: $("invert").checked,
-    }, { inks: INKS });
+    for (const k of ["density", "brightness", "contrast"])
+      $("controls").querySelector(`output[for=${k}]`).value = Number($(k).value).toFixed(2);
+    sep.update(picture.bitmap, { style: "ink", inks: [ink], ...settings() }, { inks: INKS.length });
     const at = sep.inks[ink];
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.viewport(0, 0, layer.width, layer.height);
     gl.useProgram(prog);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, sep.textures[at.plate]);
@@ -131,7 +171,25 @@
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  $("controls").addEventListener("input", draw);
+  async function use(src) {
+    try {
+      const loaded = await riso.artwork.loadImage(src);
+      picture = { src, ...loaded };
+      $("status").value = `${picture.width} × ${picture.height}`;
+      layer.width = 320;
+      layer.height = Math.round((320 * picture.height) / picture.width);
+      drawLayer();
+      place();
+    } catch (e) {
+      $("status").value = e.message;
+    }
+  }
+
+  $("controls").addEventListener("input", (e) => {
+    if (e.target.id === "file") return;
+    drawLayer();
+    place();
+  });
   $("file").addEventListener("change", () => {
     const file = $("file").files[0];
     if (!file) return;
