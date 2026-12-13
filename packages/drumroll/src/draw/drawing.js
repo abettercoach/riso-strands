@@ -36,6 +36,9 @@ export const MASK_ROW = 15;
  * @property {number} grow Drawing px (negative: held back).
  * @property {boolean} alphaRamp A knockout that fades with the shape's gradient.
  * @property {number} px Drawing px per device px here (the antialiasing width).
+ * @property {WebGLTexture | null} [image] A placed picture's separation (one channel, mipmapped):
+ *   the draw's instances are rects whose tone is read from it at their texture coordinates (8–11).
+ *   Drawn by the shaders' image variant; draws without one by the shaders as they were.
  */
 
 /**
@@ -57,15 +60,15 @@ export const MASK_ROW = 15;
 
 /** @param {WebGL2RenderingContext} gl */
 export function createDrawing(gl) {
-  /** By ink count and form. @type {Map<string, ReturnType<typeof program>>} */
+  /** By ink count, form and whether it draws pictures. @type {Map<string, ReturnType<typeof program>>} */
   const shapePrograms = new Map();
   /** @type {Map<number, ReturnType<typeof program>>} */
   const paperPrograms = new Map();
-  const shapeProgram = (/** @type {number} */ n, /** @type {boolean} */ own) => {
-    const key = `${n}|${own}`;
+  const shapeProgram = (/** @type {number} */ n, /** @type {boolean} */ own, image = false) => {
+    const key = `${n}|${own}|${image}`;
     let p = shapePrograms.get(key);
     if (!p) {
-      p = program(gl, shapeVertex(own), shapeFragment(n, { own }));
+      p = program(gl, shapeVertex(own), shapeFragment(n, { own, image }));
       shapePrograms.set(key, p);
     }
     return p;
@@ -201,7 +204,8 @@ export function createDrawing(gl) {
           restore();
         }
       },
-      2,
+      // Unit 2 holds a picture, when a draw has one.
+      f.draws.some((d) => d.image) ? 3 : 2,
     );
 
     function passes() {
@@ -276,7 +280,8 @@ export function createDrawing(gl) {
         gl.depthFunc(gl.LEQUAL);
         gl.depthMask(false);
         gl.enable(gl.BLEND);
-        const sp = shapeProgram(n, !!o.own);
+        const plain = shapeProgram(n, !!o.own);
+        let sp = plain;
         gl.useProgram(sp.program);
         gl.uniform2f(sp.loc("uCss"), f.css[0], f.css[1]);
         gl.uniform1f(sp.loc("uFlipY"), flip);
@@ -294,10 +299,34 @@ export function createDrawing(gl) {
         let ramp = -1;
         let inksNow = "";
         let amountsNow = "";
+        /** @type {WebGLTexture | null} */
+        let imageNow = null;
         const on = new Float32Array(n + 1).fill(1);
         gl.uniform1fv(sp.loc("uOn[0]"), on);
         for (const d of f.draws) {
           if (d.count === 0) continue;
+          // A picture's draw takes the image variant; each program holds its own uniforms, so
+          // they're all set again on a change of program.
+          const want = d.image ? shapeProgram(n, !!o.own, true) : plain;
+          if (want !== sp) {
+            sp = want;
+            gl.useProgram(sp.program);
+            gl.uniform2f(sp.loc("uCss"), f.css[0], f.css[1]);
+            gl.uniform1f(sp.loc("uFlipY"), flip);
+            gl.uniform3fv(sp.loc("uView"), f.view);
+            gl.uniform1f(sp.loc("uSpread"), f.spread);
+            gl.uniform1i(sp.loc("uAtlas"), 0);
+            gl.uniform1i(sp.loc("uMasks"), 1);
+            if (d.image) gl.uniform1i(sp.loc("uImage"), 2);
+            grow = pxNow = Number.NaN;
+            ramp = -1;
+            inksNow = amountsNow = "";
+          }
+          if (d.image && d.image !== imageNow) {
+            imageNow = d.image;
+            gl.activeTexture(gl.TEXTURE2);
+            gl.bindTexture(gl.TEXTURE_2D, imageNow);
+          }
           if (d.blend !== blendNow) {
             blendNow = d.blend;
             if (d.blend === "add") {

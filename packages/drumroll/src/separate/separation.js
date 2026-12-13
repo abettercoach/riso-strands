@@ -1,11 +1,13 @@
-// A picture's separation on the GPU: the picture into RGBA8 textures of ink amounts, with mipmaps,
+// A picture's separation on the GPU: the picture into textures of ink amounts, with mipmaps,
 // remade only when the picture or the settings change (docs/decisions/NNNN-images.md, decided:
 // "separated when its pixels or its settings change, not in every frame").
 //
-// Inks are packed as the print's packed plates pack them (plateLayout({ inks }) in
-// print/shader.js, no cuts): ink i in texture i >> 2, channel "rgba"[i & 3]; 5 or 6 inks take a
-// second texture. (The artwork passes' plates are one texture per ink instead, the ink in red,
-// because each ink there has its own blend; a separation has no blending and is read whole.)
+// A style that puts down one ink ("ink") makes one R8 texture, that ink's amount in red: a
+// quarter of the memory of RGBA8, and of what each read in the frame moves. Styles of several
+// inks (to come) pack them as the print's packed plates do (plateLayout({ inks }) in
+// print/shader.js, no cuts): ink i in RGBA8 texture i >> 2, channel "rgba"[i & 3]; 5 or 6 inks
+// take a second texture. (The artwork passes' plates are one texture per ink instead, the ink in
+// red, because each ink there has its own blend; a separation has no blending and is read whole.)
 //
 // Orientation and alpha: a picture is uploaded with UNPACK_FLIP_Y_WEBGL and
 // UNPACK_PREMULTIPLY_ALPHA_WEBGL off, so the source's first row (and the separation's) is the
@@ -37,8 +39,9 @@ export function createSeparation(gl) {
   let textures = [];
   let width = 0;
   let height = 0;
-  /** @type {{plate: number, comp: string}[]} */
+  /** Per ink, where its amount is; null for an ink the style leaves at 0. @type {({plate: number, comp: string} | null)[]} */
   let inks = [];
+  let internal = 0;
   /** What the textures were made from. @type {{from: unknown, version: unknown, key: string, flipY: boolean, w: number, h: number} | null} */
   let made = null;
 
@@ -97,7 +100,13 @@ export function createSeparation(gl) {
    */
   function run(source, tex, w, h, flipY, settings, inkCount) {
     const s = settled(settings, inkCount);
-    const layout = plateLayout({ inks: inkCount, screens: [] });
+    const one = s.style === "ink";
+    const packed = plateLayout({ inks: inkCount, screens: [] });
+    /** @type {{plates: number, ink: ({plate: number, comp: string} | null)[]}} */
+    const layout = one
+      ? { plates: 1, ink: packed.ink.map((_, i) => (i === s.inks[0] ? { plate: 0, comp: "r" } : null)) }
+      : packed;
+    const [format, fmt] = one ? [gl.R8, gl.RED] : [gl.RGBA8, gl.RGBA];
     if (!own) {
       const sampler = /** @type {WebGLSampler} */ (gl.createSampler());
       // Read texel by texel, and only the first level: a texture given with mipmaps it hasn't
@@ -115,12 +124,12 @@ export function createSeparation(gl) {
     }
     gl.activeTexture(gl.TEXTURE0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, own.fb);
-    if (w !== width || h !== height || layout.plates !== textures.length) {
+    if (w !== width || h !== height || layout.plates !== textures.length || format !== internal) {
       textures = [];
       for (let k = 0; k < layout.plates; k++) {
         const t = /** @type {WebGLTexture} */ (gl.createTexture());
         gl.bindTexture(gl.TEXTURE_2D, t);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texImage2D(gl.TEXTURE_2D, 0, format, w, h, 0, fmt, gl.UNSIGNED_BYTE, null);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -132,6 +141,7 @@ export function createSeparation(gl) {
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + k, gl.TEXTURE_2D, null, 0);
       width = w;
       height = h;
+      internal = format;
       const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
       if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`drumroll: separation incomplete (${status})`);
     }
@@ -174,12 +184,18 @@ export function createSeparation(gl) {
     gl.uniform4f(p.loc("uTone"), s.brightness, s.contrast, +s.invert, s.density);
     gl.uniform1i(p.loc("uFlipY"), +flipY);
     const pick = new Float32Array(layout.plates * 4);
-    const at = layout.ink[s.inks[0]];
+    const at = /** @type {{plate: number, comp: string}} */ (layout.ink[s.inks[0]]);
     pick[at.plate * 4 + "rgba".indexOf(at.comp)] = 1;
     gl.uniform4fv(p.loc("uPick[0]"), pick);
     gl.bindVertexArray(own.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindSampler(0, null);
+    // The picture's upload is let go (a still is uploaded again only when its settings change):
+    // what stays on the GPU is the separation.
+    if (!tex) {
+      gl.bindTexture(gl.TEXTURE_2D, own.source);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    }
     for (const t of textures) {
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.generateMipmap(gl.TEXTURE_2D);
@@ -230,15 +246,16 @@ export function createSeparation(gl) {
   return {
     update,
     dispose,
-    /** The first texture of ink amounts (inks 0–3), or null before the first update. */
+    /** The first texture of ink amounts, or null before the first update. */
     get texture() {
       return textures[0] ?? null;
     },
-    /** Every texture of ink amounts: one for up to 4 inks, two for 5 or 6. */
+    /** Every texture of ink amounts: one R8 for a style of one ink; else RGBA8, one for up to 4
+     * inks, two for 5 or 6. */
     get textures() {
       return textures.slice();
     },
-    /** Where each ink's amount is: its texture and channel. */
+    /** Where each ink's amount is: its texture and channel; null for an ink the style leaves at 0. */
     get inks() {
       return inks.slice();
     },

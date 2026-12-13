@@ -21,7 +21,7 @@ const PICTURE = `
   const bitmap = (img) => createImageBitmap(img, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
 `;
 
-test("the GPU pass is the JS reference to within 1/255, at two sizes and with 1, 4 and 6 inks", async ({
+test("the GPU pass is the JS reference to within 1/255, at two sizes and with 1, 4 and 6 inks, in one R8 texture", async ({
   page,
 }) => {
   const r = await inPage(
@@ -47,13 +47,17 @@ test("the GPU pass is the JS reference to within 1/255, at two sizes and with 1,
            const ref = d.separatePixel([px[0] / 255, px[1] / 255, px[2] / 255, px[3] / 255], c.settings, c.inks);
            for (let i = 0; i < c.inks; i++) {
              const at = sep.inks[i];
-             const got = plates[at.plate][p * 4 + "rgba".indexOf(at.comp)];
+             // An ink the style leaves at 0 has no channel; one ink is the red of one R8 texture,
+             // so a read gives 0 in green and blue.
+             const got = at ? plates[at.plate][p * 4 + "rgba".indexOf(at.comp)] : 0;
+             if (at && (plates[at.plate][p * 4 + 1] || plates[at.plate][p * 4 + 2])) stray++;
              worst = Math.max(worst, Math.abs(got - Math.round(ref[i] * 255)));
              if (i === c.settings.inks[0] && got > 0) inked++;
              if (i !== c.settings.inks[0] && got !== 0) stray++;
            }
          }
-         out.push({ w, h, inks: c.inks, textures: sep.textures.length, size: [sep.width, sep.height], worst, transparent, inked, stray, error: gl.getError() });
+         const channels = sep.inks.filter(Boolean).length;
+         out.push({ w, h, inks: c.inks, textures: sep.textures.length, channels, size: [sep.width, sep.height], worst, transparent, inked, stray, error: gl.getError() });
          sep.dispose();
        }
      }
@@ -64,7 +68,9 @@ test("the GPU pass is the JS reference to within 1/255, at two sizes and with 1,
     const at = `${c.w}×${c.h}, ${c.inks} inks`;
     expect(c.worst, at).toBeLessThanOrEqual(1);
     expect(c.stray, at).toBe(0);
-    expect(c.textures, at).toBe(c.inks > 4 ? 2 : 1);
+    // Style "ink" puts down one ink: one R8 texture, however many inks the press has.
+    expect(c.textures, at).toBe(1);
+    expect(c.channels, at).toBe(1);
     expect(c.size, at).toEqual([c.w, c.h]);
     expect(c.transparent, at).toBeGreaterThan(10);
     expect(c.inked, at).toBeGreaterThan((c.w * c.h) / 4);

@@ -147,3 +147,38 @@ test("own: the vertex shader works out the clip's cos and sin and passes them on
     shapeVertex(),
   );
 });
+
+// The image variant (placed pictures): only draws of a picture take it; others' source is unchanged.
+const READ = [
+  "  // The picture's tone: its separation at this point of its box.",
+  "  float picture = texture(uImage, mix(g2.xy, g2.zw, (wp - g0.yz) / max(vec2(g0.w, g1.x), vec2(0.000001)))).r;",
+].join("\n");
+const TONE = "  ramp = ramp * picture;\n";
+
+test("image: off unless asked for, and without it neither form has any of it", () => {
+  for (const inks of [1, 3, 5])
+    for (const own of [false, true]) {
+      assert.equal(shapeFragment(inks, { own }), shapeFragment(inks, { own, image: false }));
+      assert.ok(!/uImage|picture/.test(shapeFragment(inks, { own })));
+    }
+});
+
+test("image: either form with one read at the top of main() and the tone multiplied in", () => {
+  for (const inks of [1, 3, 5])
+    for (const own of [false, true]) {
+      const plain = shapeFragment(inks, { own });
+      const img = shapeFragment(inks, { own, image: true });
+      // Taking the variant's three additions out gives the source without it, character for character.
+      const back = img
+        .replace("uniform sampler2D uImage;\n", "")
+        .replace(`void main() {\n${READ}\n`, "void main() {\n")
+        .replace(TONE, "");
+      assert.equal(back, plain);
+      // The read is main()'s first statement (uniform control flow, so its derivatives are
+      // defined); the tone comes once the ramp is settled, before the writes.
+      assert.ok(img.includes(`void main() {\n${READ}\n  float grow = uGrow;`));
+      const tone = img.indexOf(TONE);
+      assert.ok(tone > img.lastIndexOf("ramp = mix(") && tone < img.indexOf("float cutMark"));
+      assert.equal(img.split("texture(uImage").length, 2);
+    }
+});
