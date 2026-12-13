@@ -24,6 +24,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
 import { report, runStats, seriesReport } from "./phone-report.mjs";
@@ -43,12 +44,33 @@ const PASSES = opt.passes === "new";
 const newPasses = () =>
   buildSync({ entryPoints: [fileURLToPath(new URL("./new-passes.js", import.meta.url))], bundle: true, format: "iife", write: false }).outputFiles[0].text;
 
+// A plan's steps come from the server's two names in turn (its address on the network and its
+// Bonjour name; localhost and 127.0.0.1 on this machine): a page from another site loads in a new
+// browser process. On an iPhone, the app's page falls into a slow state after about six loads in
+// one process (JavaScript at half speed or less, while a small page in the same process still reads
+// as usual): a new process starts fresh. Used for a phone only once its standby page has reached
+// the other name.
+const LAN = Object.values(os.networkInterfaces()).flat().find((a) => a && a.family === "IPv4" && !a.internal)?.address ?? "";
+let BONJOUR = "";
+try {
+  BONJOUR = `${execSync("scutil --get LocalHostName", { encoding: "utf8" }).trim().toLowerCase()}.local`;
+} catch {}
+let altOk = false;
+const otherName = (/** @type {string} */ host) =>
+  host === "localhost" ? "127.0.0.1" : host === "127.0.0.1" ? "localhost" : !BONJOUR || !LAN ? host : host === LAN ? BONJOUR : host === BONJOUR ? LAN : host;
+const hostOf = (/** @type {http.IncomingMessage} */ req) => (req.headers.host ?? "localhost").replace(/:\d+$/, "").toLowerCase();
 /** Seconds a phone rests on the standby page before it's handed a queued plan. */
 const REST = Number(opt.rest ?? 45);
 /** The standby page, saying what was just done. */
-const standby = (/** @type {http.ServerResponse} */ res, /** @type {string} */ done) => {
+const standby = (/** @type {http.IncomingMessage} */ req, /** @type {http.ServerResponse} */ res, /** @type {string} */ done) => {
+  const other = otherName(hostOf(req));
   res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-  res.end(fs.readFileSync(new URL("./phone-standby.html", import.meta.url), "utf8").replace('"__DONE__"', JSON.stringify(done)));
+  res.end(
+    fs
+      .readFileSync(new URL("./phone-standby.html", import.meta.url), "utf8")
+      .replace('"__DONE__"', JSON.stringify(done))
+      .replace('"__OTHER__"', JSON.stringify(other === hostOf(req) ? "" : `http://${other}:${PORT}`)),
+  );
 };
 
 const server = http.createServer((req, res) => {
@@ -181,7 +203,12 @@ const server = http.createServer((req, res) => {
   // Standing by: the page a phone waits on, and what it asks every few seconds. A queued plan is
   // handed out once the phone has rested (REST seconds on the page: a plan warms it).
   if (req.method === "GET" && url.split("?")[0] === "/__phone-standby") {
-    standby(res, "");
+    standby(req, res, "");
+    return;
+  }
+  if (req.method === "GET" && url.split("?")[0] === "/__phone-ping") {
+    res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store", "access-control-allow-origin": "*" });
+    res.end("ok");
     return;
   }
   if (req.method === "GET" && url.split("?")[0] === "/__phone-queue") {
@@ -196,7 +223,8 @@ const server = http.createServer((req, res) => {
     const next = queue.find((name) => /^[a-z0-9-]{1,40}$/.test(name) && fs.existsSync(path.join(outDir, "plans", `${name}.json`)));
     const go = next && idle >= REST ? next : null;
     const why = !queue.length ? "nothing queued" : !next ? `no plan called "${queue[0]}"` : go ? `starting "${go}"` : `"${next}" starts after ${REST - idle} s of rest`;
-    const here = { at: new Date().toISOString(), port: PORT, js: Number(q.get("js")), idle, device: /iPhone|iPad|Android/.exec(req.headers["user-agent"] ?? "")?.[0] ?? "a desktop", queue, why };
+    if (q.has("alt")) altOk = q.get("alt") === "1";
+    const here = { at: new Date().toISOString(), port: PORT, host: hostOf(req), alt: altOk, js: Number(q.get("js")), idle, device: /iPhone|iPad|Android/.exec(req.headers["user-agent"] ?? "")?.[0] ?? "a desktop", queue, why };
     fs.writeFileSync(path.join(outDir, "standby.json"), JSON.stringify(here));
     if (go) {
       fs.writeFileSync(file, JSON.stringify(queue.slice(queue.indexOf(go) + 1)));
@@ -221,10 +249,12 @@ const server = http.createServer((req, res) => {
     const steps = JSON.parse(fs.readFileSync(file, "utf8"));
     const i = Number(plan[2]);
     if (i >= steps.length) {
-      standby(res, `All ${steps.length} series of "${plan[1]}" are saved.`);
+      standby(req, res, `All ${steps.length} series of "${plan[1]}" are saved.`);
       return;
     }
-    const u = new URL(steps[i], `http://${(req.headers.host ?? "localhost").replace(/:\d+$/, "")}:${PORT}`);
+    const host = hostOf(req);
+    const local = host === "localhost" || host === "127.0.0.1";
+    const u = new URL(steps[i], `http://${local || altOk ? otherName(host) : host}:${PORT}`);
     u.searchParams.set("plan", plan[1]);
     u.searchParams.set("step", String(i));
     u.searchParams.set("of", String(steps.length));
