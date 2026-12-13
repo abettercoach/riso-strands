@@ -643,7 +643,73 @@
   //           apart from reaching the pixel and writing it. (The shader carries a switch for it.)
   //   noboxes the draws that are outlines only are left out: what the pixels inside an outline's
   //           box cost (nearly all of them empty)
-  const DIAGS = ["twice", "asks", "blank", "papers", "copy", "build", "onepx", "onedraw", "flat", "noboxes"];
+  //   bykind  pass 2's shader works out only the shape at hand: the one distance of its kind, type's
+  //           lookup for type only, a gradient's ramp for gradients only (the shader carries both
+  //           ways and a switch). Meant to be the same picture: after the recording the plates are
+  //           drawn both ways on the device and compared byte for byte.
+  const DIAGS = ["twice", "asks", "blank", "papers", "copy", "build", "onepx", "onedraw", "flat", "noboxes", "bykind"];
+  // bykind: the rest of pass 2's main(), from the shape's kind on, with each kind's arithmetic
+  // under its own branch. What every other kind contributes today is multiplied by 0, so the
+  // numbers are the same; the lines are the shader's own, moved.
+  const byKind = (/** @type {string} */ rest) => {
+    const L = rest.split("\n");
+    const at = (/** @type {string} */ a, from = 0) => {
+      const n = L.findIndex((l, i) => i >= from && l.startsWith(a));
+      if (n < 0) throw new Error(`bykind: no line "${a}"`);
+      return n;
+    };
+    const between = (/** @type {string} */ a, /** @type {string} */ b) => L.slice(at(a), at(b, at(a)) + 1);
+    const line = (/** @type {string} */ a) => [L[at(a)]];
+    const ind = (/** @type {string[]} */ ls) => ls.map((l) => (l.trim() ? `  ${l}` : l));
+    const ihb = line("  vec2 ihb = ");
+    line("  m = mix(m, glyphCut, sel(k, 4.0)) * g1.w;");
+    const ramp = L[at("  float ramp = ")].trim().replace("float ramp = ", "ramp = ");
+    return [
+      ...between("  float k = g0.x;", "  vec2 dl = wp - ctr;"),
+      "  float d = 0.0;",
+      "  if (k < 0.5) {",
+      ...ind(between("  float rr = ", "  float dRect = ")),
+      "    d = dRect;",
+      "  } else if (k < 1.5) {",
+      ...ind(between("  vec2 sab = ", "  float dEll = ")),
+      "    d = dEll;",
+      "  } else if (k < 2.5) {",
+      ...ind(between("  vec2 pa = ", "  float dSeg = ")),
+      "    d = dSeg;",
+      "  } else if (k < 3.5) {",
+      ...ind(between("  vec2 C = g1.yz;", "  float dTri = ")),
+      "    d = dTri;",
+      "  } else if (k < 4.5) {",
+      "  } else if (k < 5.5) {",
+      ...ind([...ihb, ...between("  float irr = ", "  float dRectLine = ")]),
+      "    d = dRectLine;",
+      "  } else {",
+      ...ind([...ihb, ...between("  vec2 isab = ", "  float dEllLine = ")]),
+      "    d = dEllLine;",
+      "  }",
+      ...between("  float lineLike = ", "  float soft = "),
+      ...line("  float m = mix(hard, soft, thin);"),
+      "  if (k > 3.5 && k < 4.5) {",
+      ...ind(between("  vec2 uvA = g2.xy;", "  float glyphCut = ")),
+      "    m = mix(m, glyphCut, sel(k, 4.0));",
+      "  }",
+      "  m = m * g1.w;",
+      ...line("  float fs = s0.x;"),
+      ...line("  vec2 sc = s2.xy;"),
+      ...line("  vec2 sh = max(s2.zw"),
+      ...line("  float isRad = "),
+      ...line("  float isGrad = "),
+      "  float ramp = 1.0;",
+      "  if (isGrad > 0.5) {",
+      ...ind([...line("  vec2 lq = "), ...line("  vec2 gdir = "), ...line("  float tLin = "), ...line("  float tRad = ")]),
+      `    ${ramp}`,
+      "  }",
+      ...between("  if (fs > 2.5) {", "  }"),
+      ...line("  float cutMark = "),
+      ...line("  float mk = "),
+      ...L.filter((l) => /^ {2}o\w+ = vec4\(.*\) \* uOn\[\d+\];$/.test(l)),
+    ].join("\n");
+  };
   const bareCopy = (/** @type {any} */ art) => {
     const p = art.p;
     const image = p.image;
@@ -857,6 +923,28 @@ void main() { o = texture(t, v); }`,
           return attach(program, shader);
         };
       }
+      // bykind: pass 2's fragment shader carries both ways of its arithmetic and a switch (uByKind).
+      if (which === "bykind") {
+        const source = P.shaderSource.bind(gl);
+        const attach = P.attachShader.bind(gl);
+        gl.shaderSource = (/** @type {any} */ shader, /** @type {string} */ src) => {
+          const i = src.indexOf("  float k = g0.x;\n");
+          if (src.includes("oMarks = vec4(vPinned") && i > 0) {
+            try {
+              const rest = src.slice(i, src.lastIndexOf("}"));
+              src = `${src.slice(0, i).replace("uniform float uGrow;\n", "uniform float uGrow;\nuniform float uByKind;\n")}  if (uByKind > 0.5) {\n${byKind(rest)}\n  } else {\n${rest}  }\n}\n`;
+              st.flatShader = shader;
+            } catch (e) {
+              R.errors.push(String(e));
+            }
+          }
+          return source(shader, src);
+        };
+        gl.attachShader = (/** @type {any} */ program, /** @type {any} */ shader) => {
+          if (shader === st.flatShader) st.flatProgram = program;
+          return attach(program, shader);
+        };
+      }
       const clear = P.clearBufferfv.bind(gl);
       // onepx: once the passes have cleared the plates and the depth, only one pixel may be filled.
       gl.clearBufferfv = (/** @type {number} */ buffer, /** @type {number} */ i, /** @type {any} */ v) => {
@@ -894,8 +982,8 @@ void main() { o = texture(t, v); }`,
         }
         use(program);
         if (program && program === st.flatProgram) {
-          st.flatLoc ??= gl.getUniformLocation(program, "uFlat");
-          u1f(st.flatLoc, art._flat ? 1 : 0);
+          st.flatLoc ??= gl.getUniformLocation(program, which === "bykind" ? "uByKind" : "uFlat");
+          u1f(st.flatLoc, art[`_${which}`] ? 1 : 0);
         }
         return;
       };
@@ -1509,6 +1597,68 @@ void main() { o = texture(t, v); }`,
       press.print();
     }
   };
+  // After a recording that flipped bykind: on this device, the plates of the frame as it stands,
+  // drawn with the shader's arithmetic as it is, by kind, and as it is again, and how many of the
+  // plates' bytes differ. Once, outside the frames that were timed.
+  const bykindCheck = (/** @type {any} */ rec) => {
+    const art = R.art;
+    if (AB !== "bykind" || !art?.drawing || !R.diag?.flatProgram) return;
+    /** @type {any} */
+    let target = null;
+    try {
+      const gl = /** @type {WebGL2RenderingContext} */ (art.p.drawingContext);
+      const n = art.press.drums.length;
+      const w = art.plates.width;
+      const h = art.plates.height;
+      const frame = art.buildFrame().frame;
+      target = art.drawing.plates(n, w, h);
+      const fbWas = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+      const draw = (/** @type {boolean} */ on) => {
+        art._bykind = on;
+        art.drawing.draw(target, frame, { flipY: true });
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
+      };
+      const plate = (/** @type {number} */ j) => {
+        const px = new Uint8Array(w * h * 4);
+        gl.readBuffer(gl.COLOR_ATTACHMENT0 + j);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return px;
+      };
+      draw(false);
+      const first = [];
+      let set = 0;
+      for (let j = 0; j <= n; j++) {
+        const px = plate(j);
+        for (let i = 0; i < px.length; i++) if (px[i]) set++;
+        first.push(px);
+      }
+      const against = (/** @type {boolean} */ on) => {
+        draw(on);
+        let differ = 0;
+        let most = 0;
+        for (let j = 0; j <= n; j++) {
+          const px = plate(j);
+          const a = first[j];
+          for (let i = 0; i < px.length; i++) {
+            const d = Math.abs(px[i] - a[i]);
+            if (d) differ++;
+            if (d > most) most = d;
+          }
+        }
+        return [differ, most];
+      };
+      const byKindDiffer = against(true);
+      const again = against(false);
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbWas);
+      rec.bykindSame = { bytes: (n + 1) * w * h * 4, set, bykind: byKindDiffer, again, draws: frame.draws.length, zoom: art.press.view.zoom };
+    } catch (e) {
+      rec.bykindSame = { error: String(e) };
+    } finally {
+      art._bykind = false;
+      target?.remove?.();
+    }
+  };
   const abReport = (/** @type {any} */ rec) => {
     const F = rec.frames;
     if (!AB || !F.some((/** @type {number[]} */ f) => f[16] >= 0)) return;
@@ -1683,6 +1833,7 @@ void main() { o = texture(t, v); }`,
     abReport(rec);
     copyCheck(rec);
     leanCheck(rec);
+    bykindCheck(rec);
     if (PROFILE) {
       const keys = Object.keys(prof.self).sort((x, y) => prof.self[y] - prof.self[x]).slice(0, 60);
       rec.profile = { draws: prof.draws, ms: r1(prof.ms), rows: keys.map((k) => [k, prof.n[k] ?? prof.draws, r1(prof.self[k])]) };
