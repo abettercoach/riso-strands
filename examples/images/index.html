@@ -13,25 +13,37 @@
     .views { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; align-items: start; }
     figure { margin: 0; display: grid; gap: 4px; justify-items: center; }
     figcaption { color: #555; }
-    #layer { background: #fff; width: 320px; }
+    .layers { display: grid; grid-template-columns: repeat(2, 160px); gap: 8px; }
+    .layers canvas { background: #fff; width: 160px; display: block; }
+    .layers figcaption { font-size: 12px; }
     form { display: grid; grid-template-columns: auto 200px auto; gap: 4px 10px; align-items: center; }
+    form [hidden] { display: none; }
+    .row { display: contents; }
     output { font-variant-numeric: tabular-nums; }
   </style>
 </head>
 <body>
 <main>
   <div class="views">
-    <figure><canvas id="layer"></canvas><figcaption>The layer the printer receives for the drum</figcaption></figure>
+    <figure><div class="layers" id="layers"></div><figcaption>The layers the printer receives, one a drum</figcaption></figure>
     <figure><div id="press"></div><figcaption>Printed by the press, in a card</figcaption></figure>
   </div>
   <form id="controls">
-    <label for="ink">Ink</label>
-    <select id="ink">
-      <option value="0">drum 1: black</option>
-      <option value="1">drum 2: blue</option>
-      <option value="2">drum 3: fluorescent pink</option>
-      <option value="3">drum 4: yellow</option>
+    <label for="style">Style</label>
+    <select id="style">
+      <option value="ink">ink: greyscale in one ink</option>
+      <option value="posterize">posterize: tone bands, each one ink solid</option>
+      <option value="channels">channels: C, M, Y, K each to an ink</option>
     </select><span></span>
+    <div class="row" data-for="ink">
+      <label for="ink">Ink</label><select id="ink"></select><span></span>
+    </div>
+    <div class="row" data-for="posterize">
+      <label for="bands">Bands</label>
+      <select id="bands"><option>2</option><option selected>3</option><option>4</option></select><span></span>
+    </div>
+    <div id="band-rows" class="row" data-for="posterize"></div>
+    <div id="channel-rows" class="row" data-for="channels"></div>
     <label for="fit">Fit</label>
     <select id="fit"><option>cover</option><option>contain</option><option>stretch</option></select><span></span>
     <label for="density">Density</label><input id="density" type="range" min="0" max="2" step="0.01" value="1"><output for="density"></output>
@@ -42,23 +54,84 @@
   </form>
 </main>
 <script type="module">
-  // A placed picture (images draft, style "ink": a greyscale picture printed in one ink). Left, its
-  // separation as the printer receives it for the chosen drum: black where the drum prints fully,
-  // white where it prints nothing. Right, the same picture placed in a card and printed by the
-  // press. The controls change the card's artwork; only they re-run the separation.
+  // A placed picture (images draft). Left, its separation as the printer receives it, one grey
+  // layer a drum: black where the drum prints fully, white where it prints nothing. Right, the same
+  // picture placed in a card and printed by the press. Styles: "ink" (greyscale in one ink),
+  // "posterize" (tone bands, each one ink solid or nothing) and "channels" (C, M, Y, K each to an
+  // ink). The controls change the card's artwork; only they re-run the separation.
   import { createSeparation } from "../../packages/drumroll/src/index.js";
 
   const INKS = ["black", "blue", "fluorescentPink", "yellow"];
+  const NAMES = ["black", "blue", "fluorescent pink", "yellow"];
   const $ = (id) => document.getElementById(id);
-  const settings = () => ({
-    density: Number($("density").value),
+  const drumOptions = (none) =>
+    (none ? '<option value="">none</option>' : "") + NAMES.map((n, i) => `<option value="${i}">drum ${i + 1}: ${n}</option>`).join("");
+
+  // The style's own controls: four band rows (the first starts at 0), four channel rows.
+  const BAND_INKS = ["0", "2", "", "3"];
+  $("band-rows").innerHTML = [0, 1, 2, 3]
+    .map((i) => `<div class="row band"><label>Band ${i + 1} from</label>
+      <input type="range" min="0" max="1" step="0.01" value="${i / 4}" ${i ? "" : "disabled"}>
+      <select>${drumOptions(true)}</select></div>`)
+    .join("");
+  $("band-rows").querySelectorAll(".band select").forEach((s, i) => { s.value = BAND_INKS[i]; });
+  const CHANNEL_INKS = { c: "1", m: "2", y: "3", k: "0" };
+  $("channel-rows").innerHTML = Object.keys(CHANNEL_INKS)
+    .map((c) => `<div class="row channel" data-channel="${c}"><label>${c.toUpperCase()} to</label>
+      <select>${drumOptions(true)}</select>
+      <span>strength <input type="range" min="0" max="2" step="0.01" value="1" style="width: 70px"></span></div>`)
+    .join("");
+  $("channel-rows").querySelectorAll(".channel").forEach((r) => { r.querySelector("select").value = CHANNEL_INKS[r.dataset.channel]; });
+  $("ink").innerHTML = drumOptions(false);
+
+  const tones = () => ({
     brightness: Number($("brightness").value),
     contrast: Number($("contrast").value),
     invert: $("invert").checked,
   });
+  // The separation in the artwork's terms (swatch d<i> is drum i at 1) and in drumroll's (drums).
+  function separation() {
+    const style = $("style").value;
+    const density = Number($("density").value);
+    if (style === "ink") {
+      const ink = Number($("ink").value);
+      return { art: { style, inks: [`d${ink}`], density, ...tones() }, drums: { style, inks: [ink], density, ...tones() } };
+    }
+    if (style === "posterize") {
+      const n = Number($("bands").value);
+      // Sorted by from, each above the one before, as the schema takes them.
+      const rows = [...$("band-rows").querySelectorAll(".band")].slice(0, n)
+        .map((r, i) => ({ from: i ? Number(r.querySelector("input").value) : 0, ink: r.querySelector("select").value }))
+        .sort((a, b) => a.from - b.from)
+        .filter((b, i, all) => i === 0 || b.from > all[i - 1].from);
+      return {
+        art: { style, bands: rows.map((b) => ({ from: b.from, ink: b.ink === "" ? null : `d${b.ink}` })), density, ...tones() },
+        drums: { style, bands: rows.map((b) => ({ from: b.from, ink: b.ink === "" ? null : Number(b.ink) })), density, ...tones() },
+      };
+    }
+    const channels = {}, to = {}, strength = {};
+    for (const r of $("channel-rows").querySelectorAll(".channel")) {
+      const c = r.dataset.channel, v = r.querySelector("select").value;
+      strength[c] = Number(r.querySelector("input").value);
+      if (v !== "") { channels[c] = `d${v}`; to[c] = Number(v); }
+    }
+    return { art: { style, channels, strength, density, ...tones() }, drums: { style, channels: to, strength, density, ...tones() } };
+  }
+  // Channels mapped to no ink, or bands that print none, leave nothing to separate.
+  const usable = (s) =>
+    s.style === "ink" ||
+    (s.style === "channels" ? Object.keys(s.channels).length > 0 : s.bands.some((b) => b.ink !== null));
 
-  // The layer view: the separation of one drum, as grey, on a canvas of its own.
-  const layer = $("layer");
+  // The layers: the separation of each drum, as grey, each on a canvas of its own, drawn from one
+  // GL canvas.
+  const layers = INKS.map((_, i) => {
+    const f = document.createElement("figure");
+    const c = document.createElement("canvas");
+    f.append(c, Object.assign(document.createElement("figcaption"), { textContent: `drum ${i + 1}: ${NAMES[i]}` }));
+    $("layers").append(f);
+    return c;
+  });
+  const layer = document.createElement("canvas");
   const gl = layer.getContext("webgl2");
   const sep = createSeparation(gl);
   const compile = (type, src) => {
@@ -142,33 +215,49 @@
         items: [
           { type: "rect", x: 0, y: 0, w: 320, h: 220, swatch: "paper", knockout: true },
           { type: "image", image: "picture", x: 16, y: 16, w: 288, h: 160, corner: 6, fit: $("fit").value,
-            separation: { style: "ink", inks: [`d${ink}`], ...settings() } },
+            separation: separation().art },
           { type: "rect", x: 16, y: 188, w: 288, h: 16, corner: 8, swatch: `d${(ink + 1) % 4}` },
         ],
       }],
     };
   };
   function place() {
-    if (!art || !picture) return;
+    if (!art || !picture || !usable(separation().art)) return;
     if (card) card.set(artwork());
     else card = art.place(artwork());
   }
 
   function drawLayer() {
-    if (!picture) return;
-    const ink = Number($("ink").value);
+    const style = $("style").value;
+    for (const r of $("controls").querySelectorAll("[data-for]")) r.hidden = r.dataset.for !== style;
+    const n = Number($("bands").value);
+    $("band-rows").querySelectorAll(".band").forEach((r, i) => { r.hidden = style !== "posterize" || i >= n; });
     for (const k of ["density", "brightness", "contrast"])
       $("controls").querySelector(`output[for=${k}]`).value = Number($(k).value).toFixed(2);
-    sep.update(picture.bitmap, { style: "ink", inks: [ink], ...settings() }, { inks: INKS.length });
-    const at = sep.inks[ink];
+    if (!picture) return;
+    const s = separation().drums;
+    if (!usable(s)) return;
+    // Style "ink" holds one amount (the drum is the draw's); the others an amount for each drum,
+    // four to a texture as the print packs plates.
+    sep.update(picture.bitmap, s, { inks: s.style === "ink" ? 1 : INKS.length });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, layer.width, layer.height);
     gl.useProgram(prog);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, sep.textures[at.plate]);
     gl.uniform1i(gl.getUniformLocation(prog, "uSep"), 0);
-    gl.uniform4fv(gl.getUniformLocation(prog, "uChannel"), [0, 1, 2, 3].map((i) => +("rgba"[i] === at.comp)));
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    layers.forEach((c, i) => {
+      const ctx2d = c.getContext("2d");
+      const at = s.style === "ink" ? (i === s.inks[0] ? sep.inks[0] : null) : sep.inks[i];
+      if (!at) {
+        ctx2d.fillStyle = "#fff";
+        ctx2d.fillRect(0, 0, c.width, c.height);
+        return;
+      }
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, sep.textures[at.plate]);
+      gl.uniform4fv(gl.getUniformLocation(prog, "uChannel"), [0, 1, 2, 3].map((k) => +("rgba"[k] === at.comp)));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      ctx2d.drawImage(layer, 0, 0, c.width, c.height);
+    });
   }
 
   async function use(src) {
@@ -178,6 +267,10 @@
       $("status").value = `${picture.width} × ${picture.height}`;
       layer.width = 320;
       layer.height = Math.round((320 * picture.height) / picture.width);
+      for (const c of layers) {
+        c.width = layer.width;
+        c.height = layer.height;
+      }
       drawLayer();
       place();
     } catch (e) {
