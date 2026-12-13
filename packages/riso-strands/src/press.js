@@ -321,6 +321,11 @@ export class Press {
      * how often depends on the GPU (copy.spec.js).
      */
     this._bare = false;
+    /**
+     * The print reads the edges' noise fields at one point where they don't show (drumroll's
+     * `lean`): the same print, byte for byte. Off: an internal switch, for tests and A/Bs.
+     */
+    this._lean = false;
     /** @type {ReturnType<typeof createCopy> | null} */
     this.copier = null;
     this.lastKey = "";
@@ -711,6 +716,7 @@ export class Press {
     const key = JSON.stringify([
       this.printerKey,
       !!plates,
+      this._lean,
       [p.width, p.height, pd],
       this.state.view,
       this.state.sheet,
@@ -743,6 +749,7 @@ export class Press {
             pinned: this.pinnedUsed,
             cut: this.cutUsed,
             perInk: true,
+            lean: this._lean,
           },
           state: this.state,
           runs: [{ drums: this.state.drums, primaries: this.state.P }],

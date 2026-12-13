@@ -763,7 +763,8 @@ void main() { o = texture(t, v); }`,
     };
   };
   // Switches of the engine's own that ?ab= reaches through the artwork: `bare` is the press's
-  // (its own copy of the print onto the canvas), `all` that and the kept rows together.
+  // (its own copy of the print onto the canvas), `all` that and the kept rows together, `lean`
+  // the press's (the print reads the edges' noise at one point where the edges don't show).
   const together = (/** @type {any} */ art) => {
     /** @type {Record<string, (on: boolean) => void>} */
     const sets = {
@@ -773,6 +774,9 @@ void main() { o = texture(t, v); }`,
       all: (on) => {
         art.press._bare = on;
         art._reuse = on;
+      },
+      lean: (on) => {
+        art.press._lean = on;
       },
     };
     for (const [name, set] of Object.entries(sets)) {
@@ -788,7 +792,7 @@ void main() { o = texture(t, v); }`,
     }
   };
   /** Switches that are off in the engine as released: a recording leaves them off. */
-  const OFF_AFTER = ["reuse", "bare", "all"];
+  const OFF_AFTER = ["reuse", "bare", "all", "lean"];
   const diagnose = (/** @type {any} */ art) => {
     const which = new URLSearchParams(location.search).get("ab") ?? "";
     if ("_reuse" in art && art.press && "_bare" in art.press) together(art);
@@ -1374,6 +1378,58 @@ void main() { o = texture(t, v); }`,
       press.time = time;
     }
   };
+  // After a recording that flipped the lean print: on this device, the print as it is, lean, and
+  // as it is again, at the view as the session left it and at other zooms (the edges show in full,
+  // in part, the ragged edge only, not at all), and how many of the canvas's bytes differ. Once,
+  // outside the frames that were timed, the press's clock held.
+  const leanCheck = (/** @type {any} */ rec) => {
+    const press = R.art?.press;
+    if (!press || !("_lean" in press) || AB !== "lean") return;
+    const time = press.time;
+    const zoom = press.view.zoom;
+    try {
+      press.time = press.now();
+      const gl = /** @type {WebGL2RenderingContext} */ (R.art.p.drawingContext);
+      const w = gl.drawingBufferWidth;
+      const h = gl.drawingBufferHeight;
+      const read = (/** @type {boolean} */ lean) => {
+        press._lean = lean;
+        press.print();
+        const px = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return px;
+      };
+      const differ = (/** @type {Uint8Array} */ a, /** @type {Uint8Array} */ b) => {
+        let n = 0;
+        let most = 0;
+        for (let i = 0; i < a.length; i++) {
+          const d = Math.abs(a[i] - b[i]);
+          if (d) n++;
+          if (d > most) most = d;
+        }
+        return [n, most];
+      };
+      /** @type {any[]} */
+      const at = [];
+      for (const z of [zoom, 1, 0.5, 0.36, 0.2, 0.05]) {
+        press.view.zoom = z;
+        const first = read(false);
+        const lean = read(true);
+        const again = read(false);
+        const colours = new Set();
+        for (let i = 0; i < first.length; i += 4 * 97) colours.add((first[i] << 16) | (first[i + 1] << 8) | first[i + 2]);
+        at.push({ zoom: Math.round(z * 1000) / 1000, lean: differ(lean, first), again: differ(again, first), colours: colours.size });
+      }
+      rec.leanSame = { bytes: w * h * 4, size: [w, h], at };
+    } catch (e) {
+      rec.leanSame = { error: String(e) };
+    } finally {
+      press._lean = false;
+      press.view.zoom = zoom;
+      press.time = time;
+      press.print();
+    }
+  };
   const abReport = (/** @type {any} */ rec) => {
     const F = rec.frames;
     if (!AB || !F.some((/** @type {number[]} */ f) => f[16] >= 0)) return;
@@ -1506,6 +1562,17 @@ void main() { o = texture(t, v); }`,
       R.sync = null;
       rec.errors.push(`sync: ${e}`);
     }
+    // The lean print's shader is made before the clock starts, not in the first second it's on.
+    if (AB === "lean" && R.art?.press && "_lean" in R.art.press) {
+      try {
+        R.art.press._lean = true;
+        R.art.press.print();
+      } catch (e) {
+        rec.errors.push(`lean: ${e}`);
+      } finally {
+        R.art.press._lean = false;
+      }
+    }
     rec.t0 = now();
     prof.n = {};
     prof.self = {};
@@ -1535,6 +1602,7 @@ void main() { o = texture(t, v); }`,
     if (!SCRIPT) rec.session = sessionOf(rec);
     abReport(rec);
     copyCheck(rec);
+    leanCheck(rec);
     if (PROFILE) {
       const keys = Object.keys(prof.self).sort((x, y) => prof.self[y] - prof.self[x]).slice(0, 60);
       rec.profile = { draws: prof.draws, ms: r1(prof.ms), rows: keys.map((k) => [k, prof.n[k] ?? prof.draws, r1(prof.self[k])]) };

@@ -47,6 +47,9 @@ export const EFFECTS = /** @type {const} */ ([
  * @property {boolean} [perInk] One plate per ink, as the artwork passes draw them (draw/): ink i's
  *   coverage in plate i's red, its cut in green; then a marks plate, the pinned mark in its green
  *   and the run in its blue. The other channels are unused (the passes blend with alpha).
+ * @property {boolean} [lean] Where none of the edges shows (the wander is shown from a zoom up,
+ *   ADR-0013; the ragged edge fades out zoomed far out) their noise fields are read at one point
+ *   in place of all over the noise: what's read is multiplied by a strength of 0 either way.
  */
 
 /** vec4s per run per ink in the Runs block: misregister, phase, phase pinned, cells, angle and flags. */
@@ -347,7 +350,11 @@ void main() {
     s += `  float fine = ${baked.get("fine")};\n`;
   }
   s += "  float zoom = A(zoom);\n  float tu = A(tu);\n";
-  for (let i = 0; i < n; i++) s += inkSource(i, screens[i], fx, baked, layout, pinned, cut, stillAt);
+  // Lean: 1 where the wander or the ragged edge shows, 0 where its strength is 0. A field's place
+  // in the noise is multiplied by it: where nothing shows, every pixel reads the same texel.
+  const lean = !!config.lean && fx.has("edges");
+  if (lean) s += "  float won = sign(A(fxWobble));\n  float ron = sign(A(fxEdges));\n";
+  for (let i = 0; i < n; i++) s += inkSource(i, screens[i], fx, baked, layout, pinned, cut, stillAt, lean);
   s += mixSource(n);
   if (fx.has("paperTexture")) {
     const ph = boilsSheet ? `${nz("pu * 0.05 + A(oSheetPh)", "r")} * 0.4 + fine * 0.6` : baked.get("ph");
@@ -396,8 +403,9 @@ const WOBBLE_AMP = 0.6;
  * @param {boolean} pinned
  * @param {boolean} cut
  * @param {Map<string, {t: number, c: string}>} stillAt
+ * @param {boolean} lean The edges' fields are read at one point where they don't show.
  */
-function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt) {
+function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean) {
   const tu = fx.size > 0 || screen === "grain";
   const solid = fx.has("mottle");
   const P = (/** @type {number} */ k) => `runData[rb + ${1 + i * RUN_INK_VEC4 + k}]`;
@@ -444,8 +452,9 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt) {
   /** @type {[string, string][]} Read only where the ink is. */
   const after = [];
   if (fx.has("edges")) {
-    before.push([`wx${i}`, nz(`sp${i} / tu * 0.15 + A(oWobble[${i}])`, "g")]);
-    before.push([`wy${i}`, nz(`sp${i} / tu * 0.15 + A(oWobble[${i}]) + vec2(17.3, 5.1)`, "b")]);
+    const won = lean ? " * won" : "";
+    before.push([`wx${i}`, nz(`sp${i} / tu * 0.15${won} + A(oWobble[${i}])`, "g")]);
+    before.push([`wy${i}`, nz(`sp${i} / tu * 0.15${won} + A(oWobble[${i}]) + vec2(17.3, 5.1)`, "b")]);
   }
   if (fx.has("streaks"))
     after.push([`st${i}`, nz(`sp${i} / tu * vec2(0.04, 0.0015) + A(oStreaks[${i}])`, "b")]);
@@ -492,7 +501,7 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt) {
   s += `  v${i} = clamp(v${i} + uSpread * 4.0 * v${i} * (1.0 - v${i}), 0.0, 1.0);\n`;
   const rag = (/** @type {number} */ k) => (fx.has("edges") ? ` + rag${i} * ${lit(k)}` : "");
   if (fx.has("edges")) {
-    const field = baked.get(`rag${i}`) ?? nz(`su${i} * 0.45 + A(oEdges[${i}])`, "r");
+    const field = baked.get(`rag${i}`) ?? nz(`su${i} * 0.45${lean ? " * ron" : ""} + A(oEdges[${i}])`, "r");
     s += `  float rag${i} = (${field} - 0.5) * A(fxEdges);\n`;
   }
   const rot = `vec2(fl${i}.x * sp${i}.x - fl${i}.y * sp${i}.y, fl${i}.y * sp${i}.x + fl${i}.x * sp${i}.y) / cell${i} + ph${i}.xy`;
