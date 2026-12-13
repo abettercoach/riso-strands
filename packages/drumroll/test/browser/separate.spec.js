@@ -288,3 +288,66 @@ test("it leaves the GL state as it found it, and isn't misled by the caller's un
   expect(r.top).toBe(255);
   expect(r.bottom).toBe(0);
 });
+
+test("separations on a context share one program and one upload; one that fails throws, holds nothing and leaks nothing", async ({
+  page,
+}) => {
+  const r = await inPage(
+    page,
+    `${PICTURE}
+     const count = {};
+     for (const f of ["createProgram", "compileShader", "createTexture", "deleteTexture", "texImage2D", "createFramebuffer"]) {
+       const g = gl[f].bind(gl);
+       gl[f] = (...a) => { count[f] = (count[f] ?? 0) + 1; return g(...a); };
+     }
+     const img = await bitmap(picture(64, 48));
+     // 40 separations of one picture, each its own density, from one upload.
+     const up = d.uploadPicture(gl, img);
+     const seps = [];
+     for (let i = 0; i < 40; i++) {
+       const s = d.createSeparation(gl);
+       s.update(up, { style: "ink", inks: [0], density: i / 20 });
+       seps.push(s);
+     }
+     gl.deleteTexture(up.texture);
+     const many = { ...count };
+     // Each the reference, as one made from the bitmap itself.
+     const lone = d.createSeparation(gl);
+     lone.update(img, { style: "ink", inks: [0], density: 39 / 20 });
+     const a = read(seps[39].texture, 64, 48), b = read(lone.texture, 64, 48);
+     let differ = 0;
+     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) differ++;
+     lone.dispose();
+     for (const s of seps) s.dispose();
+     // All disposed: the shared things go too.
+     const afterAll = { ...count };
+     // A failure: the framebuffer refused.
+     const fail = d.createSeparation(gl);
+     fail.update(img, { style: "ink", inks: [0] });
+     const made0 = count.createTexture - (count.deleteTexture ?? 0);
+     const check = gl.checkFramebufferStatus.bind(gl);
+     gl.checkFramebufferStatus = () => 0;
+     let message = null;
+     try { fail.update(img, { style: "ink", inks: [0], density: 0.5 }); } catch (e) { message = e.message; }
+     gl.checkFramebufferStatus = check;
+     const failed = { message, texture: fail.texture, width: fail.width, live: count.createTexture - count.deleteTexture - made0 + 1 };
+     // It works again on the next update.
+     fail.update(img, { style: "ink", inks: [0], density: 0.5 });
+     failed.again = !!fail.texture;
+     fail.dispose();
+     return { many, afterAll, differ, failed, error: gl.getError() };`,
+  );
+  // One program, one framebuffer, and the picture uploaded once (40 separations' textures besides).
+  expect(r.many.createProgram).toBe(1);
+  expect(r.many.compileShader).toBe(2);
+  expect(r.many.createFramebuffer).toBe(1);
+  expect(r.many.texImage2D).toBe(1 + 40);
+  expect(r.differ).toBe(0);
+  expect(r.afterAll.deleteTexture).toBe(r.afterAll.createTexture);
+  expect(r.failed.message).toMatch(/separation incomplete/);
+  expect(r.failed.texture).toBe(null);
+  expect(r.failed.width).toBe(0);
+  expect(r.failed.live).toBe(0);
+  expect(r.failed.again).toBe(true);
+  expect(r.error).toBe(0);
+});
