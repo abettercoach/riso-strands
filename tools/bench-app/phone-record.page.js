@@ -323,6 +323,15 @@
         const view = `${v.x} ${v.y} ${v.zoom}`;
         if (drawn) what = scene !== "same" ? 3 : view !== rec.view ? 2 : 1;
         rec.view = view;
+        // &marks: the build's parts, summed by what was redrawn: [builds, then the sums of the
+        // seven figures above].
+        const m = R.marks?.last;
+        if (m) {
+          R.marks.last = null;
+          const sum = ((rec.marks ??= {})[what] ??= [0, 0, 0, 0, 0, 0, 0, 0]);
+          sum[0]++;
+          for (let i = 0; i < 7; i++) sum[i + 1] += m[i];
+        }
         const ts = art.type?.stats ?? {};
         rec.draws.push({
           t: Math.round(t - rec.t0),
@@ -684,6 +693,65 @@ void main() { o = texture(t, v); }`,
       st.copies++;
     };
   };
+  // &marks: where the artwork's frame build spends its time, by the page's clock, with the engine's
+  // code left as it is and nothing done twice. Marks: the build's start and end; the type setter's
+  // start of a frame; every text object's emit (summed); the scene's end (buildScene returns
+  // Float32Array.from(masks)); the batching's start (batch() begins with Array.from of 4096 cells).
+  // The clock steps by a whole ms on an iPhone: a mean over many frames is still true (a part's
+  // start and end land anywhere within their ms), one frame's figure is not.
+  const MARKS = new URLSearchParams(location.search).has("marks");
+  const marks = (/** @type {any} */ art) => {
+    /** @type {any} */
+    const st = { on: false, scene: 0, batch: 0, text: 0, calls: 0, typeFrame: 0, last: null };
+    R.marks = st;
+    const ffrom = Float32Array.from;
+    Float32Array.from = function (/** @type {any[]} */ ...a) {
+      if (st.on && !st.scene) st.scene = now();
+      return ffrom.apply(this, /** @type {any} */ (a));
+    };
+    const afrom = Array.from;
+    Array.from = function (/** @type {any[]} */ ...a) {
+      if (st.on && !st.batch && a[0]?.length === 4096) st.batch = now();
+      return afrom.apply(this, /** @type {any} */ (a));
+    };
+    const type = art.type;
+    const emit = type.emitText;
+    type.emitText = function (/** @type {any[]} */ ...a) {
+      if (!st.on) return emit.apply(this, a);
+      const t = now();
+      try {
+        return emit.apply(this, a);
+      } finally {
+        st.text += now() - t;
+        st.calls++;
+      }
+    };
+    const frame = type.frame;
+    type.frame = function (/** @type {any[]} */ ...a) {
+      if (!st.on) return frame.apply(this, a);
+      const t = now();
+      try {
+        return frame.apply(this, a);
+      } finally {
+        st.typeFrame += now() - t;
+      }
+    };
+    const build = art.buildFrame;
+    art.buildFrame = function () {
+      st.on = true;
+      st.scene = st.batch = st.text = st.calls = st.typeFrame = 0;
+      const t0 = now();
+      try {
+        return build.call(this);
+      } finally {
+        const t1 = now();
+        st.on = false;
+        // [whole, the type setter's start of a frame, text emits, how many, the scene (with the
+        // two before), from the scene's end to the batching's start, from there to the end]
+        st.last = [t1 - t0, st.typeFrame, st.text, st.calls, (st.scene || t1) - t0, st.scene && st.batch ? st.batch - st.scene : 0, st.batch ? t1 - st.batch : 0];
+      }
+    };
+  };
   const diagnose = (/** @type {any} */ art) => {
     const which = new URLSearchParams(location.search).get("ab") ?? "";
     if (!DIAGS.includes(which)) return;
@@ -798,6 +866,7 @@ void main() { o = texture(t, v); }`,
     try {
       hook(art);
       diagnose(art);
+      if (MARKS) marks(art);
       if (PROFILE) profileAll(art);
     } catch (e) {
       R.hookError = String(e);
