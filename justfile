@@ -36,6 +36,7 @@ test: build
     cd {{core}} && node --test test/
     cd {{lib}} && node --test test/
     cd {{art}} && node --test test/
+    cd {{core}} && pnpm exec playwright test
     cd {{lib}} && pnpm exec playwright test
     cd {{art}} && pnpm exec playwright test
 
