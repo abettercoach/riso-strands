@@ -433,7 +433,7 @@ function inks(ctx, path, v) {
   /** @type {Record<string, any>} */
   const out = {};
   for (const [k, a] of Object.entries(v)) {
-    if (!/^(\d|[A-Za-z][A-Za-z0-9]{0,40})$/.test(k)) {
+    if (!/^([0-5]|[A-Za-z][A-Za-z0-9]{0,40})$/.test(k)) {
       err(ctx, `${path}.${k}`, "an ink is a drum index (0–5) or an ink name");
       continue;
     }

@@ -232,3 +232,10 @@ test('"__proto__" as a swatch id is refused, and the count of 64 holds', () => {
   const r65 = parse(json.replace('{"s0"', '{"extra":{"inks":{"0":1}},"s0"'));
   assert.match(r65.errors[0].message, /at most 64 swatches/);
 });
+
+test("a drum index is 0 to 5, as the message says: 6 to 9 are refused", () => {
+  const at = (/** @type {string} */ k) =>
+    parse(card([{ type: "rect", x: 0, y: 0, w: 10, h: 10, inks: { [k]: 1 } }])).errors.map((e) => e.path);
+  for (const k of ["0", "3", "5", "teal"]) assert.deepEqual(at(k), [], k);
+  for (const k of ["6", "9", "10"]) assert.deepEqual(at(k), [`items[0].items[0].inks.${k}`], k);
+});
