@@ -95,7 +95,8 @@ export function inside(o, q, lines) {
   const cx = o.x + o.w / 2;
   const cy = o.y + o.h / 2;
   const st = o.stroke ?? 0;
-  if (o.type === "rect" || o.type === "frame") {
+  // A picture is hit by its box, whatever its `fit` leaves blank.
+  if (o.type === "rect" || o.type === "frame" || o.type === "image") {
     const d = boxD(x - cx, y - cy, o.w / 2, o.h / 2, o.corner ?? 0);
     return st ? d <= 0 && d >= -st : d <= 0;
   }

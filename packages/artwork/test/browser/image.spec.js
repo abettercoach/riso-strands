@@ -1,12 +1,14 @@
-// Placed images before they're drawn (images draft, slice 1a): artwork with an image object places
-// and draws without it, and loadImage loads, shrinks and refuses pictures. Pictures are made here
-// on a canvas.
+// Placed images that print nothing (images draft): one whose picture never loads places, draws
+// without it and is hit by its box; and loadImage loads, shrinks and refuses pictures. Pictures
+// are made here on a canvas. (Pictures drawn: pictures.spec.js.)
 import { expect, test } from "@playwright/test";
 import { SETUP, sketch } from "./helpers.js";
 
 const dist = (/** @type {string} */ f) => new URL(f, import.meta.url).pathname;
 
-test("an image object is accepted and, until images are drawn, prints nothing", async ({ page }) => {
+test("an image whose picture doesn't load is accepted, prints nothing, and is hit by its box", async ({
+  page,
+}) => {
   const r = await sketch(
     page,
     `${SETUP()}
@@ -19,7 +21,8 @@ test("an image object is accepted and, until images are drawn, prints nothing", 
      const card = art.place(parsed.artwork);
      art.draw();
      press.print();
-     // Placed unparsed too (parsed by place()), and hit where the image is: nothing there yet.
+     // (Its src is a PNG cut off after its header: it never decodes.) Placed unparsed too, parsed by
+     // place(); and hit where the image is.
      art.place(doc([{ type: "image", image: "cat", x: 0, y: 0, w: 4, h: 4, separation: { style: "ink", inks: ["a"] } }], { images, swatches }), { x: 100, y: 40 });
      art.draw();
      return { errors: parsed.errors, image: drumAt(0, 20, 20), rect: drumAt(0, 70, 20), hit: art.hit(card, 20, 20) };`,
@@ -27,7 +30,7 @@ test("an image object is accepted and, until images are drawn, prints nothing", 
   expect(r.errors).toEqual([]);
   expect(r.image).toBe(0);
   expect(r.rect).toBe(255);
-  expect(r.hit).toBe(null);
+  expect(r.hit.object.type).toBe("image");
 });
 
 /**

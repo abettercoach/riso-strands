@@ -5,6 +5,7 @@
 import { createDrawing, ROW } from "drumroll/draw";
 import { frameBuilder } from "./frame.js";
 import { boundsOf, hitTest, inside, placementFrame } from "./hit.js";
+import { createPictures } from "./pictures.js";
 import { createRenderer } from "./render.js";
 import { buildScene } from "./scene.js";
 import { PARSED, parse } from "./schema.js";
@@ -48,7 +49,7 @@ export class Placed {
   /**
    * @param {Art} art
    * @param {any} artwork
-   * @param {PlaceOptions} options
+   * @param {PlaceOptions & ParseOptions} options `limits` also limit loading its pictures.
    */
   constructor(art, artwork, options) {
     this.art = art;
@@ -61,6 +62,8 @@ export class Placed {
     this.frame = options.frame ?? true;
     /** Bumped by move() and set(): what it emitted before no longer holds (scene.js). */
     this.rev = 0;
+    /** The pictures it holds (pictures.js). */
+    this.held = art.pictures.hold(this.artwork, options.limits);
   }
 
   /**
@@ -90,6 +93,10 @@ export class Placed {
    */
   set(artwork, options = {}) {
     this.artwork = ready(artwork, options);
+    // The new artwork's pictures are held before the old ones are let go: what both use stays.
+    const before = this.held;
+    this.held = this.art.pictures.hold(this.artwork, options.limits);
+    this.art.pictures.release(before);
     this.art.type.prepare(this.artwork);
     this.rev++;
     this.art.moved();
@@ -164,6 +171,11 @@ export class Art {
     this.inkSpread = options.inkSpread ?? 0;
     this.type = createTypesetter(this.p, options);
     this.type.watch(() => this.placed.map((pl) => pl.artwork));
+    /**
+     * Placed pictures, loaded and separated off the frame; one that becomes ready (or fails) draws
+     * again: a changed artwork for the next draw, and rows kept without it are dropped (its gen).
+     */
+    this.pictures = createPictures(gl, () => this.moved());
     /** @type {(() => void)[]} */
     this.waiting = [];
     /** The last draw finished everything, and nothing has changed since. */
@@ -261,7 +273,11 @@ export class Art {
   /** @param {Placed} pl */
   unplace(pl) {
     const i = this.placed.indexOf(pl);
-    if (i >= 0) this.placed.splice(i, 1);
+    if (i >= 0) {
+      this.placed.splice(i, 1);
+      this.pictures.release(pl.held);
+      pl.held = [];
+    }
     this.moved();
   }
 
@@ -336,11 +352,14 @@ export class Art {
     }
     const r = this._plates ? this.drawPlates() : this.drawDrums(darkest);
     const pending = this.type.pending;
-    this.settled = !pending;
-    this.stats = { ...r, drawn: true, pending };
+    // A picture still loading is pending too, but needs no draw each frame meanwhile: it calls
+    // for one when it's ready.
+    const loading = this.pictures.pending;
+    this.settled = !pending && !loading;
+    this.stats = { ...r, drawn: true, pending: pending || loading };
     // Type still waiting for the atlas: draw again next frame.
     this.lastKey = pending ? "" : key();
-    if (!pending && this.waiting.length) {
+    if (this.settled && this.waiting.length) {
       this.type.fontsReady.then(() => {
         for (const w of this.waiting.splice(0)) w();
       });
@@ -422,6 +441,7 @@ export class Art {
   remove() {
     this.waiting = [];
     this.type.remove();
+    this.pictures.dispose();
     this.freePlates();
     this.drawing?.remove();
     this._renderer?.remove();

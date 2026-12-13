@@ -35,6 +35,7 @@ export function frameBuilder(art) {
       drumDensity: press.drumDensity(),
       text: (/** @type {any} */ o, /** @type {any} */ t, /** @type {any} */ emit, /** @type {any} */ env) =>
         art.type.emitText(o, t, emit, env),
+      picture: (/** @type {any} */ o, /** @type {any} */ artwork) => art.pictures.lookup(o, artwork),
     };
     art.type.frame();
     const C = art.placed.length;
@@ -57,6 +58,8 @@ export function frameBuilder(art) {
         // (Not the typesetter's version, which also counts every field as it's made: kept rows are
         // of settled type, which a new field doesn't change. Fonts changing empties the atlas: gen.)
         art.type.gen,
+        // A picture becoming ready: placements that emitted nothing for it emit again.
+        art.pictures.gen,
         art.epoch,
       ].join("|");
       keeping = key === keep.key;
@@ -81,10 +84,12 @@ export function frameBuilder(art) {
     // A paper for pass 1: one rect of some size that clears every drum, and all of itself: full
     // coverage, a solid fill, no clip, no mask, its edge not held back past its corners. Pass 1
     // draws it inset by its corner radius, and whatever is behind is hidden wherever that lands,
-    // so a paper that clears less than that isn't one (pass 2 alone draws it, in order).
+    // so a paper that clears less than that isn't one (pass 2 alone draws it, in order). A
+    // picture is never one: its tone varies, whatever its swatch.
     const isPaper = (/** @type {import("./scene.js").Item} */ it) => {
       const o = it.start * STRIDE;
       return (
+        !it.image &&
         it.ink.knockout &&
         !it.ink.amounts.some((/** @type {number} */ a) => a > 0) &&
         it.count === 1 &&
@@ -173,6 +178,8 @@ export function frameBuilder(art) {
         w += it.count;
       }
       const ink = b.ink;
+      // A batch of a picture is all of one picture (its key has the picture's id).
+      const image = b.items[0].image;
       /** @type {Map<string, {inks: number[], amounts: number[], mode: string, grow: number, alphaRamp: boolean}>} */
       const groups = new Map();
       for (let j = 0; j < n; j++) {
@@ -194,6 +201,7 @@ export function frameBuilder(art) {
       }
       for (const g of groups.values()) {
         const px = 1 / ((ink.pinned ? 1 : v.zoom) * press.drumDensity());
+        /** @type {Omit<import("drumroll/draw").Draw, "blend">} */
         const d = {
           start,
           count: w - start,
@@ -203,6 +211,7 @@ export function frameBuilder(art) {
           alphaRamp: g.alphaRamp,
           px,
         };
+        if (image) d.image = image;
         // A knockout fading with a gradient fades its ink, not its cut: two blends.
         if (g.mode === "cover" && g.alphaRamp)
           draws.push({ ...d, blend: "coverInk" }, { ...d, alphaRamp: false, blend: "marks" });

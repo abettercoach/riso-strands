@@ -1,0 +1,354 @@
+// Placed pictures drawn (images draft, slice 1b): the plates against the separation, each fit, a
+// corner, turned, clipped and masked, drawn small (the mipmaps), and the pictures' life in the
+// artwork: loading, ready, shared, kept rows, limits, settings changed, removed.
+import { expect, test } from "@playwright/test";
+import { sketch } from "./helpers.js";
+
+// A press of one black drum, no screen, at one canvas pixel a drawing pixel; pictures made on a
+// canvas (grey, opaque, so a PNG keeps them exactly); and readers of textures and plates.
+const PRELUDE = (/** @type {number} */ w, /** @type {number} */ h) => `
+  p.resizeCanvas(${w}, ${h});
+  const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+  for (const d of press.drums) d.offset = [0, 0];
+  const art = riso.artwork(press);
+  const gl = p.drawingContext;
+  const png = (w, h, f) => {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const g = c.getContext("2d");
+    const im = g.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = f(x, y); im.data.set([v, v, v, 255], (y * w + x) * 4); }
+    g.putImageData(im, 0, 0);
+    return c.toDataURL("image/png");
+  };
+  const fb = gl.createFramebuffer();
+  const read = (t, w, h) => {
+    const before = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    const a = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, before);
+    const out = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) out[i] = a[4 * i];
+    return out;
+  };
+  // Ink 0's plate, top row first.
+  const plate = () => read(art.plates.textures[0], art.plates.width, art.plates.height);
+  const W = art.p.width;
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const settle = async () => {
+    for (let i = 0; i < 2000; i++) { art.draw(); if (!art.stats.pending) return; await tick(); }
+    throw new Error("never settled");
+  };
+  const doc = (items, images) => ({ schema: "riso-artwork", version: 1, units: "px", swatches: { a: { inks: { 0: 1 } } }, images, items });
+  const ink = { style: "ink", inks: ["a"] };
+  // The separation an object draws from, read at level 0: [bytes, width, height].
+  const separation = (pl, o) => {
+    const s = art.pictures.lookup(o, pl.artwork);
+    return [read(s.texture, s.width, s.height), s.width, s.height, s.texture];
+  };
+  // Bilinear on level 0, clamped to the edge, as the GPU's LINEAR filter.
+  const bilinear = ([b, w, h], u, v) => {
+    const x = u * w - 0.5, y = v * h - 0.5;
+    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+    const at = (i, j) => b[Math.min(h - 1, Math.max(0, j)) * w + Math.min(w - 1, Math.max(0, i))];
+    return (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) + (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
+  };
+  // Compares the plate inside a box (cx, cy, half sizes, turn in degrees, corner radius) with the
+  // separation at uv = uv0 + (local / size) · (uv1 − uv0), leaving out pixels within 1.5 px of the
+  // box's edge.
+  const compare = (pl0, sep, box, uv = [0, 0, 1, 1]) => {
+    const [cx, cy, hw, hh, deg, r = 0] = box;
+    const a = (deg ?? 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    let worst = 0, inside = 0;
+    for (let y = 0; y < art.plates.height; y++)
+      for (let x = 0; x < W; x++) {
+        const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+        const lx = c * dx + s * dy, ly = -s * dx + c * dy;
+        const qx = Math.abs(lx) - hw + r, qy = Math.abs(ly) - hh + r;
+        const d = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+        if (d < -1.5) {
+          const u = uv[0] + ((lx + hw) / (2 * hw)) * (uv[2] - uv[0]);
+          const v = uv[1] + ((ly + hh) / (2 * hh)) * (uv[3] - uv[1]);
+          worst = Math.max(worst, Math.abs(pl0[y * W + x] - bilinear(sep, u, v)));
+          inside++;
+        }
+      }
+    return { worst: Math.round(worst * 100) / 100, inside };
+  };
+`;
+
+test("an unturned picture at one texel a pixel prints its separation to within 1/255", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(128, 64)}
+     return (async () => {
+       const src = png(40, 30, (x, y) => (x * 37 + y * 101) % 256);
+       const pl = art.place(doc([{ type: "image", image: "p", x: 20, y: 10, w: 40, h: 30, fit: "stretch", separation: ink }], { p: { src, width: 40, height: 30 } }));
+       await settle();
+       const sep = separation(pl, pl.artwork.items[0]);
+       const pp = plate();
+       let worst = 0, inked = 0, outside = 0;
+       for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) {
+         const got = pp[y * 128 + x];
+         if (x >= 20 && x < 60 && y >= 10 && y < 40) { worst = Math.max(worst, Math.abs(got - sep[0][(y - 10) * 40 + (x - 20)])); if (got) inked++; }
+         else if (got) outside++;
+       }
+       return { worst, inked, outside, size: [sep[1], sep[2]], draws: art.buildFrame().frame.draws.filter((d) => d.image).length };
+     })();`,
+  );
+  expect(r.size).toEqual([40, 30]);
+  expect(r.worst).toBeLessThanOrEqual(1);
+  expect(r.inked).toBeGreaterThan(1000);
+  expect(r.outside).toBe(0);
+  expect(r.draws).toBe(1);
+});
+
+test("each fit, a corner, turned, under a clip and under a mask: the plate is the separation", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(360, 140)}
+     return (async () => {
+       // A picture twice as wide as tall, its tone a plane (bilinear filtering of it is exact).
+       const src = png(40, 20, (x, y) => 30 + 4 * x + 3 * y);
+       const images = { p: { src, width: 40, height: 20 } };
+       const at = (x, y, o) => ({ type: "image", image: "p", x, y, w: 40, h: 40, separation: ink, ...o });
+       const pl = art.place(doc([
+         at(10, 10, { fit: "cover" }),
+         at(60, 10, { fit: "contain" }),
+         at(110, 10, { fit: "stretch" }),
+         at(160, 10, { fit: "stretch", corner: 12 }),
+         at(210, 10, { fit: "stretch", rotate: 30 }),
+         // A frame whose clip cuts the picture's right half; a group masked by an ellipse.
+         { type: "frame", x: 260, y: 10, w: 20, h: 40, items: [at(0, 0, { fit: "stretch" })] },
+         { type: "group", mask: [{ type: "ellipse", x: 310, y: 10, w: 40, h: 40 }], items: [at(310, 10, { fit: "stretch" })] },
+       ], images));
+       await settle();
+       const sep = separation(pl, pl.artwork.items[0]);
+       const pp = plate();
+       const box = (x, y, w, h, deg, r) => [x + w / 2, y + h / 2, w / 2, h / 2, deg, r];
+       const inkAt = (x, y) => pp[Math.floor(y) * W + Math.floor(x)];
+       return {
+         cover: compare(pp, sep, box(10, 10, 40, 40), [0.25, 0, 0.75, 1]),
+         // Contain: the box shrunk to the picture's shape, 40 × 20, centred.
+         contain: compare(pp, sep, box(60, 20, 40, 20)),
+         containAbove: inkAt(80, 13), containBelow: inkAt(80, 47),
+         stretch: compare(pp, sep, box(110, 10, 40, 40)),
+         corner: { ...compare(pp, sep, box(160, 10, 40, 40, 0, 12)), tip: inkAt(161, 11) },
+         turned: compare(pp, sep, box(210, 10, 40, 40, 30)),
+         clipped: { left: inkAt(270, 30), right: inkAt(290, 30), uvLeft: Math.abs(inkAt(270, 30) - bilinear(sep, 10.5 / 40, 20.5 / 40)) },
+         masked: { centre: Math.abs(inkAt(330, 30) - bilinear(sep, 20.5 / 40, 20.5 / 40)), corner: inkAt(312, 12) },
+       };
+     })();`,
+  );
+  for (const k of ["cover", "contain", "stretch", "corner", "turned"]) {
+    expect(r[k].worst, k).toBeLessThanOrEqual(1.5);
+    expect(r[k].inside, k).toBeGreaterThan(300);
+  }
+  expect(r.containAbove).toBe(0);
+  expect(r.containBelow).toBe(0);
+  expect(r.corner.tip).toBe(0); // the rounded corner leaves the box's corner blank
+  expect(r.clipped.right).toBe(0);
+  expect(r.clipped.uvLeft).toBeLessThanOrEqual(1.5);
+  expect(r.masked.centre).toBeLessThanOrEqual(1.5);
+  expect(r.masked.corner).toBe(0);
+});
+
+test("pass 2's own form draws pictures as the plain form does, byte for byte, at every zoom", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(300, 200)}
+     return (async () => {
+       const press3 = riso.createPress(p, { inks: ["black", "blue", "red"], screens: "dot", effects: false, units: "px" });
+       const art3 = riso.artwork(press3);
+       const src = png(48, 32, (x, y) => ((x * 13) ^ (y * 7)) & 255);
+       const wide = png(64, 16, (x, y) => (x * 4 + ((y >> 2) & 1) * 60) & 255);
+       const images = { p: { src, width: 48, height: 32 }, w: { src: wide, width: 64, height: 16 } };
+       const swatches = { a: { inks: { 0: 1 } }, b: { inks: { 1: 0.8 } }, c: { inks: { 2: 1, 0: 0.3 } } };
+       const d = (items) => ({ schema: "riso-artwork", version: 1, units: "px", swatches, images, items });
+       const im = (o) => ({ type: "image", image: "p", w: 60, h: 40, separation: { style: "ink", inks: ["a"] }, ...o });
+       art3.place(d([
+         { type: "rect", x: -100, y: -100, w: 600, h: 500, inks: { 1: 0.3 } },
+         im({ x: 10, y: 10, fit: "cover", corner: 8 }),
+         im({ x: 80, y: 10, image: "w", fit: "contain", separation: { style: "ink", inks: ["b"], density: 1.4, contrast: 0.3 } }),
+         im({ x: 150, y: 10, fit: "stretch", rotate: 25, knockout: true }),
+         im({ x: 220, y: 10, separation: { style: "ink", inks: ["c"], invert: true }, mode: "add" }),
+         { type: "ellipse", x: 30, y: 20, w: 50, h: 50, inks: { 2: 0.7 } },
+         { type: "frame", x: 10, y: 70, w: 70, h: 50, corner: 10, rotate: 10, items: [im({ x: -10, y: -10, w: 100, h: 70 })] },
+         { type: "group", mask: [{ type: "ellipse", x: 90, y: 70, w: 60, h: 50 }], items: [im({ x: 85, y: 65, w: 70, h: 60, image: "w" })] },
+         { type: "text", x: 160, y: 80, w: 100, h: 30, text: "x", size: 12, inks: { 0: 1 } },
+       ]));
+       art3.place(d([im({ x: 0, y: 0, w: 50, h: 34 })]), { x: 220, y: 140, pinned: true, rotate: -8 });
+       const gl3 = p.drawingContext;
+       let imageShaders = 0, ownImage = 0;
+       const source = gl3.shaderSource.bind(gl3);
+       gl3.shaderSource = (sh, s) => { if (s.includes("uniform sampler2D uImage;")) { imageShaders++; if (s.includes("if (c0.z < 1.0e9")) ownImage++; } return source(sh, s); };
+       for (let i = 0; i < 2000 && (art3.pictures.pending || art3.stats.pending !== false); i++) { art3.draw(); await tick(); }
+       const plates = (own) => {
+         art3._own = own;
+         art3.lastKey = "";
+         art3.draw();
+         return art3.plates.textures.map((t) => read(t, art3.plates.width, art3.plates.height));
+       };
+       const differ = (a, b) => { let n = 0; a.forEach((x, j) => { for (let i = 0; i < x.length; i++) if (x[i] !== b[j][i]) n++; }); return n; };
+       const out = [];
+       for (const zoom of [3, 1.7, 1, 0.5, 0.2, 0.07]) {
+         press3.view = { x: 150 - 150 / zoom, y: 80 - 100 / zoom, zoom };
+         const a = plates(false), b = plates(true), c = plates(false);
+         let set = 0;
+         for (const x of a) for (let i = 0; i < x.length; i++) if (x[i]) set++;
+         out.push({ zoom, differ: differ(a, b), control: differ(a, c), set });
+       }
+       const f = art3.buildFrame().frame;
+       return { out, imageShaders, ownImage, imageDraws: f.draws.filter((x) => x.image).length, pending: art3.stats.pending };
+     })();`,
+  );
+  expect(r.pending).toBe(false);
+  expect(r.imageDraws).toBeGreaterThanOrEqual(6);
+  expect(r.imageShaders).toBe(2); // the image variant of each form
+  expect(r.ownImage).toBe(1);
+  for (const z of r.out) {
+    expect(z.control, `zoom ${z.zoom}: the same plates twice`).toBe(0);
+    expect(z.differ, `zoom ${z.zoom}`).toBe(0);
+    expect(z.set, `zoom ${z.zoom}: ink on the plates`).toBeGreaterThan(1000);
+  }
+});
+
+test("drawn small, a picture prints its average (the mipmaps); without them it would alias", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(128, 64)}
+     return (async () => {
+       // A checkerboard of single pixels, 64 × 64, drawn into 7 × 7 px (9.14 texels a pixel, so a pixel lands anywhere among them): a box filter gives mid grey.
+       const src = png(64, 64, (x, y) => ((x + y) & 1 ? 255 : 0));
+       const pl = art.place(doc([{ type: "image", image: "p", x: 30, y: 20, w: 7, h: 7, fit: "stretch", separation: ink }], { p: { src, width: 64, height: 64 } }));
+       await settle();
+       const spread = () => {
+         const pp = plate();
+         let worst = 0;
+         for (let y = 21; y < 26; y++) for (let x = 31; x < 36; x++) worst = Math.max(worst, Math.abs(pp[y * W + x] - 127.5));
+         return worst;
+       };
+       const mipped = spread();
+       // The same draw reading level 0 only.
+       const t = separation(pl, pl.artwork.items[0])[3];
+       gl.bindTexture(gl.TEXTURE_2D, t);
+       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+       art.lastKey = "";
+       art.draw();
+       const unmipped = spread();
+       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+       gl.bindTexture(gl.TEXTURE_2D, null);
+       return { mipped, unmipped };
+     })();`,
+  );
+  // Box-filtered reference: 127.5 everywhere; within 3 with mipmaps.
+  expect(r.mipped).toBeLessThanOrEqual(3);
+  expect(r.unmipped).toBeGreaterThan(40);
+});
+
+test("a picture's life: loading draws nothing, ready draws it next frame, shared, kept rows, limits, settings, removal", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(200, 100)}
+     return (async () => {
+       const out = {};
+       // Loading takes 300 ms here: frames go by meanwhile.
+       const f = window.fetch;
+       window.fetch = (u, ...a) => new Promise((res) => setTimeout(res, 300)).then(() => f(u, ...a));
+       let mips = 0;
+       const gm = gl.generateMipmap.bind(gl);
+       gl.generateMipmap = (t) => { mips++; return gm(t); };
+       const one = png(20, 20, (x, y) => (x * 9 + y * 5) % 200);
+       const two = png(20, 20, (x, y) => 255 - (x * 7 + y * 3));
+       const images = { one: { src: one, width: 20, height: 20 }, two: { src: two, width: 20, height: 20 } };
+       const at = (x, image, o) => ({ type: "image", image, x, y: 10, w: 20, h: 20, separation: ink, ...o });
+       art.place(doc([{ type: "rect", x: 150, y: 10, w: 20, h: 20, inks: { 0: 1 } }]));
+       const pl = art.place(doc([at(10, "one"), at(40, "one"), at(70, "two")], images));
+       // Not ready: nothing drawn, nothing thrown, pending; a few frames, with rows kept.
+       let kept = 0;
+       for (let i = 0; i < 5; i++) { art.draw(); kept += art.stats.kept ?? 0; await tick(); art.lastKey = ""; }
+       const before = plate();
+       out.loading = { pending: art.stats.pending, ink: before[20 * 200 + 20], rect: before[20 * 200 + 160], kept };
+       // Ready: the next frame draws it, with no draw called meanwhile.
+       const v0 = art.version;
+       while (art.pictures.pending) await new Promise((res) => setTimeout(res, 20));
+       out.versionBumped = art.version > v0;
+       art.draw();
+       const after = plate();
+       const frame = art.buildFrame().frame;
+       const imageDraws = frame.draws.filter((d) => d.image);
+       out.ready = { pending: art.stats.pending, ink: after[20 * 200 + 20], second: after[20 * 200 + 50], third: after[20 * 200 + 80], draws: imageDraws.length, textures: new Set(imageDraws.map((d) => d.image)).size, held: art.pictures.count(), mips };
+       // Kept rows on and off: the same plates.
+       art._reuse = true; art.lastKey = ""; art.draw(); art.lastKey = ""; art.draw();
+       const keptOn = { plate: plate(), kept: art.stats.kept };
+       art._reuse = false; art.lastKey = ""; art.draw();
+       const off = plate();
+       let differ = 0;
+       for (let i = 0; i < off.length; i++) if (off[i] !== keptOn.plate[i]) differ++;
+       out.reuse = { differ, kept: keptOn.kept };
+       art._reuse = true;
+       // Nothing changed: no separation runs, however many frames.
+       const m0 = mips;
+       for (let i = 0; i < 5; i++) { art.lastKey = ""; art.draw(); }
+       out.idleMips = mips - m0;
+       // Settings changed: separated again, once; the old separation let go.
+       const old = art.pictures.lookup(pl.artwork.items[0], pl.artwork).texture;
+       pl.set(doc([at(10, "one", { separation: { ...ink, density: 0.5 } }), at(40, "one", { separation: { ...ink, density: 0.5 } }), at(70, "two")], images));
+       out.changed = { mips: mips - m0, held: art.pictures.count(), oldGone: !gl.isTexture(old) };
+       for (let i = 0; i < 3; i++) { art.lastKey = ""; art.draw(); }
+       out.changed.after = mips - m0;
+       // Removed: its textures go.
+       const t2 = art.pictures.lookup(pl.artwork.items[2], pl.artwork).texture;
+       pl.remove();
+       out.removed = { held: art.pictures.count(), gone: !gl.isTexture(t2) };
+       // Limits: a table over them is refused when placed; a picture that decodes past them fails
+       // to load, draws nothing and isn't pending.
+       try { art.place(doc([at(10, "one")], { one: { src: one, width: 20, height: 20 } }), { limits: { imagePixels: 100 } }); out.refused = false; }
+       catch (e) { out.refused = /more than 100 pixels/.test(e.message); }
+       const liar = art.place(doc([at(10, "one")], { one: { src: one, width: 5, height: 5 } }), { limits: { imagePixels: 100 } });
+       while (art.pictures.pending) await new Promise((res) => setTimeout(res, 20));
+       art.draw();
+       out.liar = { pending: art.stats.pending, ink: plate()[20 * 200 + 20], error: Object.values(art.pictures.errors())[0] ?? "" };
+       liar.remove();
+       window.fetch = f;
+       return out;
+     })();`,
+  );
+  expect(r.loading.pending).toBe(true);
+  expect(r.loading.ink).toBe(0);
+  expect(r.loading.rect).toBe(255);
+  expect(r.loading.kept).toBeGreaterThan(0); // rows were kept while it loaded
+  expect(r.versionBumped).toBe(true);
+  expect(r.ready.pending).toBe(false);
+  expect(r.ready.ink).toBeGreaterThan(0);
+  expect(r.ready.second).toBeGreaterThan(0);
+  expect(r.ready.third).toBeGreaterThan(0);
+  expect(r.ready.draws).toBe(2); // two pictures, two draws: the one placed twice shares one
+  expect(r.ready.textures).toBe(2);
+  expect(r.ready.held).toEqual({ pictures: 2, separations: 2 });
+  expect(r.ready.mips).toBe(2);
+  expect(r.reuse.differ).toBe(0);
+  expect(r.reuse.kept).toBeGreaterThan(0);
+  expect(r.idleMips).toBe(0);
+  expect(r.changed.mips).toBe(1);
+  expect(r.changed.held).toEqual({ pictures: 2, separations: 2 });
+  expect(r.changed.oldGone).toBe(true);
+  expect(r.changed.after).toBe(1);
+  expect(r.removed.held).toEqual({ pictures: 0, separations: 0 });
+  expect(r.removed.gone).toBe(true);
+  expect(r.refused).toBe(true);
+  expect(r.liar.pending).toBe(false);
+  expect(r.liar.ink).toBe(0);
+  expect(r.liar.error).toMatch(/more than 100 pixels/);
+});

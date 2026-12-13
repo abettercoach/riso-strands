@@ -42,6 +42,8 @@ const INCHES = { px: 1 / 96, mm: 1 / 25.4, in: 1 };
  * @property {number} count
  * @property {[number, number, number, number]} box On the canvas, CSS px: x0, y0, x1, y1.
  * @property {number} placement The placement it is in, by its place in the list.
+ * @property {WebGLTexture} [image] A placed picture's separation: its instances read their tone
+ *   from it. (Absent on everything else.)
  */
 
 /**
@@ -104,6 +106,9 @@ function child(
  * @property {Keep | null} [keep] What placements emitted in earlier frames, to use again.
  * @property {{start: () => any, end: (m: any) => any, again: (k: any) => boolean}} [noting] The
  *   typesetter's notes of what a placement's type was given (text.js).
+ * @property {(o: any, artwork: any) => {id: number, texture: WebGLTexture, width: number, height: number} | null} [picture]
+ *   An image object's separation, once it's ready (pictures.js); without it, or until then, an
+ *   image prints nothing.
  */
 
 /**
@@ -186,8 +191,9 @@ export function buildScene(placements, ctx) {
    * @param {Ink} ink
    * @param {number[]} b Drawing-coordinate box x0, y0, x1, y1 (unrotated is fine: it's padded).
    * @param {() => void} fn
+   * @param {{id: number, texture: WebGLTexture}} [pic] A picture: a batch of its own, by its id.
    */
-  function item(ink, b, fn) {
+  function item(ink, b, fn, pic) {
     const start = n;
     fn();
     if (n === start) return;
@@ -205,14 +211,17 @@ export function buildScene(placements, ctx) {
     const [x0, y0] = toCanvas(cx - rx, cy - ry);
     const [x1, y1] = toCanvas(cx + rx, cy + ry);
     const key = `${ink.amounts.join()}|${ink.mode}|${ink.knockout ? 1 : 0}|${ink.overlap}|${ink.holdback}|${ink.pinned ? 1 : 0}`;
-    items.push({
+    /** @type {Item} */
+    const it = {
       ink: { ...ink, pinned },
-      key,
+      key: pic ? `${key}|picture ${pic.id}` : key,
       start,
       count: n - start,
       box: [x0, y0, x1, y1],
       placement: placing,
-    });
+    };
+    if (pic) it.image = pic.texture;
+    items.push(it);
   }
 
   /** @type {Emit} */
@@ -517,7 +526,48 @@ export function buildScene(placements, ctx) {
         });
       } else if (o.type in { rect: 1, ellipse: 1, triangle: 1, line: 1 }) {
         shape(o, t, oenv);
+      } else if (o.type === "image") {
+        picture(o, t, oenv);
       }
+    }
+  }
+
+  /**
+   * A placed picture: a rect (with its corner) whose tone is its separation, at texture
+   * coordinates (8–11) set by `fit`: "cover" crops about the centre, "contain" shrinks the box to
+   * the picture's shape (nothing is drawn outside the picture), "stretch" fills the box. It prints
+   * in the ink of its separation's swatch. Nothing until its separation is ready.
+   * @param {any} o @param {Xf} t @param {{swatches: Record<string, any>}} env
+   */
+  function picture(o, t, env) {
+    const pic = ctx.picture?.(o, placements[placing].artwork);
+    if (!pic || !(o.w > 0 && o.h > 0)) return;
+    const [cx, cy] = apply(t, o.x + o.w / 2, o.y + o.h / 2);
+    let hw = (o.w / 2) * t.s;
+    let hh = (o.h / 2) * t.s;
+    const angle = t.angle + (o.rotate ?? 0) * D2R;
+    const fit = o.fit ?? DEFAULTS.fit;
+    const box = o.w / o.h;
+    const aspect = pic.width / pic.height;
+    let uv = [0, 0, 1, 1];
+    if (fit === "cover") {
+      if (aspect > box) uv = [(1 - box / aspect) / 2, 0, (1 + box / aspect) / 2, 1];
+      else uv = [0, (1 - aspect / box) / 2, 1, (1 + aspect / box) / 2];
+    } else if (fit === "contain") {
+      if (aspect > box) hh = hw / aspect;
+      else hw = hh * aspect;
+    }
+    const b = [cx - hw, cy - hh, cx + hw, cy + hh];
+    // Its ink: the separation's swatch, with the object's mode, knockout and overlap.
+    const parts = inkOf({ ...o, inks: undefined, swatch: o.separation.inks[0] }, env.swatches, t);
+    for (const part of parts) {
+      style = solidStyle([cx, cy, hw, hh], angle);
+      item(
+        part.ink,
+        b,
+        () => push(KIND.rect, b[0], b[1], 2 * hw, 2 * hh, (o.corner ?? 0) * t.s, 0, 1, ...uv),
+        pic,
+      );
     }
   }
 
