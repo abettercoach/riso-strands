@@ -106,7 +106,7 @@ function child(
  * @property {Keep | null} [keep] What placements emitted in earlier frames, to use again.
  * @property {{start: () => any, end: (m: any) => any, again: (k: any) => boolean}} [noting] The
  *   typesetter's notes of what a placement's type was given (text.js).
- * @property {(o: any, artwork: any) => {id: number, texture: WebGLTexture, width: number, height: number} | null} [picture]
+ * @property {(o: any, placement: any) => {id: number, texture: WebGLTexture, width: number, height: number} | null} [picture]
  *   An image object's separation, once it's ready (pictures.js); without it, or until then, an
  *   image prints nothing.
  */
@@ -540,7 +540,7 @@ export function buildScene(placements, ctx) {
    * @param {any} o @param {Xf} t @param {{swatches: Record<string, any>}} env
    */
   function picture(o, t, env) {
-    const pic = ctx.picture?.(o, placements[placing].artwork);
+    const pic = ctx.picture?.(o, placements[placing]);
     if (!pic || !(o.w > 0 && o.h > 0)) return;
     const [cx, cy] = apply(t, o.x + o.w / 2, o.y + o.h / 2);
     let hw = (o.w / 2) * t.s;

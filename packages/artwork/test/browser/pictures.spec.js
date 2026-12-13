@@ -302,12 +302,15 @@ test("a picture's life: loading draws nothing, ready draws it next frame, shared
        const m0 = mips;
        for (let i = 0; i < 5; i++) { art.lastKey = ""; art.draw(); }
        out.idleMips = mips - m0;
-       // Settings changed: the picture loaded again and separated, once; the old separation let go.
+       // Settings changed: the picture loaded again and separated, once; the old separation stands
+       // by until then, and is let go after.
        const old = art.pictures.lookup(pl.artwork.items[0], pl.artwork).texture;
        pl.set(doc([at(10, "one", { separation: { ...ink, density: 0.5 } }), at(40, "one", { separation: { ...ink, density: 0.5 } }), at(70, "two")], images));
-       out.changed = { pending: art.pictures.pending, held: art.pictures.count(), oldGone: !gl.isTexture(old) };
+       out.changed = { pending: art.pictures.pending, held: art.pictures.count(), oldThere: gl.isTexture(old) };
        while (art.pictures.pending) await new Promise((res) => setTimeout(res, 20));
        out.changed.mips = mips - m0;
+       out.changed.oldGone = !gl.isTexture(old);
+       out.changed.heldAfter = art.pictures.count();
        for (let i = 0; i < 3; i++) { art.lastKey = ""; art.draw(); }
        out.changed.after = mips - m0;
        // Removed: its textures go.
@@ -345,7 +348,9 @@ test("a picture's life: loading draws nothing, ready draws it next frame, shared
   expect(r.idleMips).toBe(0);
   expect(r.changed.pending).toBe(true);
   expect(r.changed.mips).toBe(1);
-  expect(r.changed.held).toEqual({ pictures: 2, separations: 2 });
+  expect(r.changed.held).toEqual({ pictures: 2, separations: 3 });
+  expect(r.changed.oldThere).toBe(true);
+  expect(r.changed.heldAfter).toEqual({ pictures: 2, separations: 2 });
   expect(r.changed.oldGone).toBe(true);
   expect(r.changed.after).toBe(1);
   expect(r.removed.held).toEqual({ pictures: 0, separations: 0 });
@@ -703,4 +708,45 @@ test("a picture's decoded pixels aren't kept once it's separated; new settings l
   expect(r.again.open).toBe(0);
   // Grey 64 inverted: little ink.
   expect(r.again.ink).toBeLessThan(80);
+});
+
+test("while new settings load, the last ready separation stays on screen: every frame draws the picture, and nothing is kept after the swap", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(120, 60)}
+     ${LOADED}
+     return (async () => {
+       const src = png(20, 20, () => 0);
+       const images = { p: { src, width: 20, height: 20 } };
+       const card = (density) => doc([{ type: "image", image: "p", x: 10, y: 10, w: 20, h: 20, separation: { ...ink, density } }], images);
+       const pl = art.place(card(1));
+       await loaded();
+       await settle();
+       const first = art.pictures.lookup(pl.artwork.items[0], pl.artwork).texture;
+       // Loading takes 400 ms from here; a slider dragged: 0.8, then 0.6 before 0.8 is ready.
+       const f = window.fetch;
+       window.fetch = (...a) => new Promise((res) => setTimeout(res, 400)).then(() => f(...a));
+       const seen = [];
+       const frame = async () => { art.draw(); seen.push(plate()[20 * W + 20]); await new Promise((res) => setTimeout(res, 16)); };
+       pl.set(card(0.8));
+       for (let i = 0; i < 3; i++) await frame();
+       pl.set(card(0.6));
+       const during = { held: art.pictures.count(), standing: pl.standby.size };
+       while (art.pictures.pending) await frame();
+       for (let i = 0; i < 3; i++) await frame();
+       window.fetch = f;
+       return { seen, during, after: { held: art.pictures.count(), standing: pl.standby.size, firstGone: !gl.isTexture(first) } };
+     })();`,
+  );
+  // Full ink (density 1) until 0.6 is ready, then 0.6 of it; never nothing.
+  expect(r.seen.length).toBeGreaterThan(8);
+  expect(Math.min(...r.seen)).toBeGreaterThan(0);
+  expect(r.seen[0]).toBe(255);
+  expect(Math.abs(r.seen[r.seen.length - 1] - 153)).toBeLessThanOrEqual(1);
+  for (const v of r.seen) expect([255, 153, 152, 154]).toContain(v);
+  // While loading: the old one stands by beside the new settings.
+  expect(r.during).toEqual({ held: { pictures: 1, separations: 2 }, standing: 1 });
+  expect(r.after).toEqual({ held: { pictures: 1, separations: 1 }, standing: 0, firstGone: true });
 });

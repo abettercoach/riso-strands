@@ -212,15 +212,20 @@ export function createPictures(gl, changed, prepare = () => {}) {
   /**
    * An image object's separation, if it's ready to draw: its texture, size and an id that is the
    * same for the same picture and settings.
+   * Until it's ready, the placement's last ready separation of the same picture stands in, if it
+   * keeps one (`standby`, by src).
    * @param {any} o
    * @param {any} artwork
+   * @param {Map<string, Held[number]>} [standby]
    * @returns {{id: number, texture: WebGLTexture, width: number, height: number} | null}
    */
-  function lookup(o, artwork) {
+  function lookup(o, artwork, standby) {
     if (!o.separation || !Object.hasOwn(artwork.images ?? {}, o.image)) return null;
-    const pic = pictures.get(artwork.images[o.image]?.src);
+    const src = artwork.images[o.image]?.src;
+    const pic = pictures.get(src);
     if (!pic || pic.error) return null;
-    const sd = pic.seps.get(separationKey(o.separation));
+    let sd = pic.seps.get(separationKey(o.separation));
+    if (!sd?.sep?.texture) sd = standby?.get(src)?.separated;
     const sep = sd?.sep;
     if (!sd || !sep?.texture) return null;
     return { id: sd.id, texture: sep.texture, width: sep.width, height: sep.height };

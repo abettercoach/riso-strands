@@ -8,7 +8,7 @@ import { boundsOf, hitTest, inside, placementFrame } from "./hit.js";
 import { createPictures } from "./pictures.js";
 import { createRenderer } from "./render.js";
 import { buildScene } from "./scene.js";
-import { PARSED, parse } from "./schema.js";
+import { LIMITS, PARSED, parse, shrunk } from "./schema.js";
 import { createTypesetter } from "./text.js";
 
 /**
@@ -66,15 +66,54 @@ export class Placed {
     this.limits = options.limits;
     /** The pictures it holds (pictures.js). @type {import("./pictures.js").Held} */
     this.held = [];
+    /** Separations standing in for pictures whose new settings are loading, by src. @type {Map<string, import("./pictures.js").Held[number]>} */
+    this.standby = new Map();
     this.hold();
   }
 
-  /** Holds its artwork's pictures as they are now, then lets go of what it held before. */
+  /**
+   * Holds its artwork's pictures as they are now, then lets go of what it held before; but a
+   * picture whose new settings are still loading keeps its last ready separation on screen until
+   * they're ready (settle()), so a picture never blinks out while its settings change.
+   */
   hold() {
-    // (Not where each drum is drawn in a pass of its own: that path draws no pictures.)
+    const P = this.art.pictures;
     const before = this.held;
-    this.held = this.art._plates ? this.art.pictures.hold(this.artwork, this.limits) : [];
-    this.art.pictures.release(before);
+    // (Not where each drum is drawn in a pass of its own: that path draws no pictures.)
+    this.held = this.art._plates ? P.hold(this.artwork, this.limits) : [];
+    /** @type {Map<string, import("./pictures.js").Held[number]>} */
+    const standby = new Map();
+    for (const h of this.held) {
+      const src = h.picture.src;
+      if (h.separated.sep || standby.has(src)) continue;
+      const last = this.standby.get(src) ?? before.find((b) => b.picture === h.picture && b.separated.sep);
+      if (last) standby.set(src, last);
+    }
+    // While both stand, the limits count both: every distinct separation held or standing by,
+    // each at its picture's size once shrunk. Past them, nothing stands by.
+    const L = { ...LIMITS, ...this.limits };
+    /** Each distinct separation, with its picture. */
+    const all = new Map([...this.held, ...standby.values()].map((h) => [h.separated, h.picture]));
+    let pixels = 0;
+    for (const [sd, pic] of all) {
+      const [w, h] = sd.sep ? [sd.sep.width, sd.sep.height] : shrunk(...(pic.size ?? [0, 0]), L.imageSide);
+      pixels += w * h;
+    }
+    if (all.size > L.separations || pixels > L.separationPixels) standby.clear();
+    const kept = new Set(standby.values());
+    P.release(before.filter((b) => !kept.has(b)));
+    P.release([...this.standby.values()].filter((s) => !kept.has(s)));
+    this.standby = standby;
+  }
+
+  /** Lets go of separations standing by whose replacements are ready (or failed). */
+  settle() {
+    for (const [src, s] of this.standby) {
+      const waiting = this.held.some((h) => h.picture.src === src && !h.separated.sep && !h.picture.error);
+      if (waiting) continue;
+      this.standby.delete(src);
+      this.art.pictures.release([s]);
+    }
   }
 
   /**
@@ -193,7 +232,10 @@ export class Art {
      */
     this.pictures = createPictures(
       gl,
-      () => this.moved(),
+      () => {
+        for (const pl of this.placed) pl.settle();
+        this.moved();
+      },
       () => this.preparePictures(),
     );
     /** @type {(() => void)[]} */
@@ -295,7 +337,8 @@ export class Art {
     const i = this.placed.indexOf(pl);
     if (i >= 0) {
       this.placed.splice(i, 1);
-      this.pictures.release(pl.held);
+      this.pictures.release([...pl.held, ...pl.standby.values()]);
+      pl.standby.clear();
       pl.held = [];
     }
     this.moved();
