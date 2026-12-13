@@ -529,16 +529,25 @@
   // setAttributes right after createCanvas (p5 then makes the canvas again).
   const CANVAS = new URLSearchParams(location.search).get("canvas");
   const NODEPTH = !!new URLSearchParams(location.search).get("nodepth");
-  if (CANVAS === "set") {
+  // &density=2: the sketch's canvas at that many pixels a CSS pixel (p5's pixelDensity(), called
+  // right after createCanvas as a sketch would), where a phone's own is 3. A print made at 2× then
+  // lands on the canvas pixel for pixel, and the browser stretches the canvas to the screen in
+  // place of the press's copy. The print itself is made as before.
+  const DENSITY = Number(new URLSearchParams(location.search).get("density")) || 0;
+  if (CANVAS === "set" || DENSITY) {
     const P = /** @type {any} */ (globalThis).p5?.prototype;
     const create = P?.createCanvas;
     if (create)
       P.createCanvas = function (/** @type {any[]} */ ...args) {
         const made = create.apply(this, args);
-        if (args[2] === this.WEBGL) this.setAttributes({ antialias: false, preserveDrawingBuffer: false });
+        if (args[2] === this.WEBGL) {
+          if (CANVAS === "set") this.setAttributes({ antialias: false, preserveDrawingBuffer: false });
+          if (DENSITY) this.pixelDensity(DENSITY);
+        }
         return made;
       };
-  } else if (CANVAS) {
+  }
+  if (CANVAS && CANVAS !== "set") {
     const get = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = /** @type {any} */ (
       function (/** @type {string} */ type, /** @type {any} */ attrs) {
@@ -1449,6 +1458,9 @@ void main() { o = texture(t, v); }`,
           depth: g.getParameter(g.DEPTH_BITS),
           stencil: g.getParameter(g.STENCIL_BITS),
           platesRG: R.platesRG ?? 0,
+          // The canvas's own pixels, and the print's.
+          size: [g.drawingBufferWidth, g.drawingBufferHeight],
+          print: art.press?.cache ? [art.press.cache.width * art.press.cache.density, art.press.cache.height * art.press.cache.density] : null,
         };
       } catch {
         return null;
