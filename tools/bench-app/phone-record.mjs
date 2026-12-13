@@ -33,7 +33,7 @@ const root = path.resolve(new URL("../..", import.meta.url).pathname);
 const opt = Object.fromEntries(process.argv.slice(2).map((a) => [...a.replace(/^--/, "").split("="), "1"].slice(0, 2)));
 const FROM = Number(opt.from ?? 8009);
 const PORT = Number(opt.port ?? 8091);
-const outDir = path.join(root, ".devdata/phone");
+const outDir = opt.out ? path.resolve(opt.out) : path.join(root, ".devdata/phone");
 fs.mkdirSync(outDir, { recursive: true });
 const recorder = () => fs.readFileSync(new URL("./phone-record.page.js", import.meta.url), "utf8");
 const scriptFile = (/** @type {string} */ name) => path.join(outDir, "scripts", `${name}.json`);
@@ -61,6 +61,14 @@ const otherName = (/** @type {string} */ host) =>
 const hostOf = (/** @type {http.IncomingMessage} */ req) => (req.headers.host ?? "localhost").replace(/:\d+$/, "").toLowerCase();
 /** Seconds a phone rests on the standby page before it's handed a queued plan. */
 const REST = Number(opt.rest ?? 45);
+// A browser process on an iPhone can start in an odd state (the page's JavaScript reading at about
+// half, the frame's script 1.6 times slower): timings from it are thrown out. A plan with such a
+// run goes to the end of the queue when it ends, twice at most; the next gets a new process.
+const GOOD = String(opt.good ?? "1.5-2.1").split("-").map(Number);
+/** @type {Set<string>} */
+const spoiled = new Set();
+/** @type {Map<string, number>} */
+const again = new Map();
 /** The standby page, saying what was just done. */
 const standby = (/** @type {http.IncomingMessage} */ req, /** @type {http.ServerResponse} */ res, /** @type {string} */ done) => {
   const other = otherName(hostOf(req));
@@ -103,6 +111,8 @@ const server = http.createServer((req, res) => {
           lines = `\nKept as the script "${rec.script}" (and "last"): ${s.events.length} touches and keys; played again, it takes ${Math.max(0, (s.from - Math.min(first, s.from)) / 1000).toFixed(0)} s of what came before the recording, then the recorded ${((s.to - s.from) / 1000).toFixed(0)} s (which begin ${(s.from / 1000).toFixed(0)} s after the page began to load).`;
         }
         fs.writeFileSync(path.join(outDir, `${name}.json`), JSON.stringify(rec));
+        const ofPlan = /[?&]plan=([a-z0-9-]{1,40})(&|$)/.exec(rec.href ?? "")?.[1];
+        if (ofPlan && /iPhone/.test(rec.ua ?? "") && !(rec.js?.loop >= GOOD[0] && rec.js?.loop <= GOOD[1])) spoiled.add(ofPlan);
         const text = `${report(rec)}${lines}`;
         fs.writeFileSync(path.join(outDir, `${name}.txt`), `${text}\n`);
         console.log(`\n${text}\n`);
@@ -249,7 +259,20 @@ const server = http.createServer((req, res) => {
     const steps = JSON.parse(fs.readFileSync(file, "utf8"));
     const i = Number(plan[2]);
     if (i >= steps.length) {
-      standby(req, res, `All ${steps.length} series of "${plan[1]}" are saved.`);
+      const tries = again.get(plan[1]) ?? 0;
+      const back = spoiled.delete(plan[1]) && tries < 2;
+      if (back) {
+        again.set(plan[1], tries + 1);
+        const queued = path.join(outDir, "queue.json");
+        /** @type {string[]} */
+        let queue = [];
+        try {
+          queue = JSON.parse(fs.readFileSync(queued, "utf8"));
+        } catch {}
+        fs.writeFileSync(queued, JSON.stringify([...queue, plan[1]]));
+        fs.appendFileSync(path.join(outDir, "queue.log"), `${new Date().toISOString()} ${plan[1]} queued again (a run's JavaScript read outside ${GOOD[0]}–${GOOD[1]} ns)\n`);
+      }
+      standby(req, res, `All ${steps.length} series of "${plan[1]}" are saved${back ? ", and it runs again: a run was in the odd state" : ""}.`);
       return;
     }
     const host = hostOf(req);
