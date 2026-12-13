@@ -939,7 +939,7 @@ void main() { o = texture(t, v); }`,
     }
   };
   /** Switches that are off in the engine as released: a recording leaves them off. */
-  const OFF_AFTER = ["reuse", "bare", "all"];
+  const OFF_AFTER = ["reuse", "bare", "all", "own"];
   const diagnose = (/** @type {any} */ art) => {
     const which = new URLSearchParams(location.search).get("ab") ?? "";
     if ("_reuse" in art && art.press && "_bare" in art.press) together(art);
@@ -1655,13 +1655,14 @@ void main() { o = texture(t, v); }`,
       press.print();
     }
   };
-  // After a recording that flipped a switch meant to draw the same picture (PIX_SAME): on this
-  // device, the plates of the board as it stands, at four zooms, drawn with the shader as it is,
-  // with the switch, and as it is again, and how many of the plates' bytes differ. Once, outside
-  // the frames that were timed.
+  // After a recording that flipped a switch meant to draw the same picture (PIX_SAME, or the
+  // engine's own form of pass 2, ab=own): on this device, the plates of the board as it stands, at
+  // four zooms, drawn with the shader as it is, with the switch, and as it is again, and how many
+  // of the plates' bytes differ. Once, outside the frames that were timed.
   const platesCheck = (/** @type {any} */ rec) => {
     const art = R.art;
-    if (!AB || !PIX_SAME.includes(AB) || !art?.drawing || !patched.programs.size) return;
+    const own = AB === "own" && !!art && "_own" in art;
+    if (!AB || !art?.drawing || !(own || (PIX_SAME.includes(AB) && patched.programs.size))) return;
     const zoom = art.press.view.zoom;
     /** @type {any} */
     let target = null;
@@ -1685,7 +1686,7 @@ void main() { o = texture(t, v); }`,
         const frame = art.buildFrame().frame;
         const draw = (/** @type {number} */ v) => {
           patched.force = v;
-          art.drawing.draw(target, frame, { flipY: true });
+          art.drawing.draw(target, frame, { flipY: true, own: own && v > 0 });
           gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
         };
         draw(0);
@@ -1712,7 +1713,7 @@ void main() { o = texture(t, v); }`,
           }
           return [differ, most];
         };
-        const differ = against(PIX[AB]);
+        const differ = against(own ? 1 : PIX[AB]);
         at.push({ zoom: Math.round(z * 1000) / 1000, set, differ, again: against(0), draws: frame.draws.length });
       }
       gl.readBuffer(gl.COLOR_ATTACHMENT0);
@@ -1868,6 +1869,18 @@ void main() { o = texture(t, v); }`,
         rec.errors.push(`lean: ${e}`);
       } finally {
         R.art.press._lean = true;
+      }
+    }
+    // So is pass 2's own form: the artwork drawn once by it.
+    if (AB === "own" && R.art && "_own" in R.art) {
+      try {
+        R.art._own = true;
+        R.art.lastKey = "";
+        R.art.draw();
+      } catch (e) {
+        rec.errors.push(`own: ${e}`);
+      } finally {
+        R.art._own = false;
       }
     }
     rec.t0 = now();
