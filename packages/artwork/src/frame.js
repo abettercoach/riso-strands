@@ -51,7 +51,8 @@ export function frameBuilder(art) {
         v.zoom,
         press.drums.map((/** @type {any} */ d) => d.inkName).join(),
         ctx.drumDensity,
-        art.type.version,
+        // (Not the typesetter's version, which also counts every field as it's made: kept rows are
+        // of settled type, which a new field doesn't change. Fonts changing empties the atlas: gen.)
         art.type.gen,
         art.epoch,
       ].join("|");

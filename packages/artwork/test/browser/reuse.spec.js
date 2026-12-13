@@ -190,7 +190,9 @@ test("rows kept between frames: a card drawn over another's type, and off it aga
   expect(Math.min(...r.instances)).toBeLessThan(Math.max(...r.instances));
 });
 
-test("rows kept between frames: fields set by hand need changed(), which keeps nothing", async ({ page }) => {
+test("rows kept between frames: fields set by hand need changed(), which keeps nothing, as fonts changing does", async ({
+  page,
+}) => {
   const r = await sketch(
     page,
     `${SESSION}
@@ -212,13 +214,17 @@ test("rows kept between frames: fields set by hand need changed(), which keeps n
        // The frame that put the last new stamp in the atlas keeps that card's rows from the next on.
        differ({ _reuse: true, _grid: true });
        then = differ({ _reuse: true, _grid: true });
-       return { first, still, after, then, placed: art.placed.length };
+       // Fonts changing (type measures and draws again) keeps nothing either.
+       art.fontsChanged();
+       const fonts = differ({ _reuse: true, _grid: true });
+       return { first, still, after, then, fonts, placed: art.placed.length };
      })();`,
   );
   expect(r.still.what + r.after.what + r.then.what).toBe("");
   expect(r.still.kept).toBe(r.placed);
   expect(r.after.kept).toBe(0);
   expect(r.then.kept).toBe(r.placed);
+  expect(r.fonts.kept).toBe(0);
 });
 
 test("the batching's kept grid: the same frame as a grid made for each call", async ({ page }) => {

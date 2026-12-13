@@ -340,6 +340,7 @@
           pending: art.stats?.pending,
           instances: art.stats?.instances,
           batches: art.stats?.batches,
+          kept: art.stats?.kept,
           glyphs: ts.glyphs,
           mtsdf: ts.mtsdf,
           made: ts.fields?.made,
@@ -752,8 +753,42 @@ void main() { o = texture(t, v); }`,
       }
     };
   };
+  // Switches of the engine's own that ?ab= reaches through the artwork: `bare` is the press's
+  // (its own copy of the print onto the canvas), `small` the two small savings together (that
+  // copy and the batching's kept grid), `all` those and the kept rows.
+  const together = (/** @type {any} */ art) => {
+    /** @type {Record<string, (on: boolean) => void>} */
+    const sets = {
+      bare: (on) => {
+        art.press._bare = on;
+      },
+      small: (on) => {
+        art.press._bare = on;
+        art._grid = on;
+      },
+      all: (on) => {
+        art.press._bare = on;
+        art._grid = on;
+        art._reuse = on;
+      },
+    };
+    for (const [name, set] of Object.entries(sets)) {
+      let now = false;
+      Object.defineProperty(art, `_${name}`, {
+        configurable: true,
+        get: () => now,
+        set: (on) => {
+          now = !!on;
+          set(now);
+        },
+      });
+    }
+  };
+  /** Switches that are off in the engine as released: a recording leaves them off. */
+  const OFF_AFTER = ["reuse", "bare", "small", "all"];
   const diagnose = (/** @type {any} */ art) => {
     const which = new URLSearchParams(location.search).get("ab") ?? "";
+    if ("_reuse" in art && art.press && "_bare" in art.press) together(art);
     if (!DIAGS.includes(which)) return;
     art[`_${which}`] = false;
     if (which === "copy") return bareCopy(art);
@@ -1288,7 +1323,7 @@ void main() { o = texture(t, v); }`,
   const abReport = (/** @type {any} */ rec) => {
     const F = rec.frames;
     if (!AB || !F.some((/** @type {number[]} */ f) => f[16] >= 0)) return;
-    if (R.art) R.art[`_${AB}`] = !DIAGS.includes(AB);
+    if (R.art) R.art[`_${AB}`] = !DIAGS.includes(AB) && !OFF_AFTER.includes(AB);
     const mean = (/** @type {number[]} */ v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : Number.NaN);
     const med = (/** @type {number[]} */ v) => [...v].sort((x, y) => x - y)[v.length >> 1];
     /** Per block: the intervals after frames that moved cards and weren't waited for. @type {{on: number, ms: number[]}[]} */
