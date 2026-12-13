@@ -647,7 +647,27 @@
   //           lookup for type only, a gradient's ramp for gradients only (the shader carries both
   //           ways and a switch). Meant to be the same picture: after the recording the plates are
   //           drawn both ways on the device and compared byte for byte.
-  const DIAGS = ["twice", "asks", "blank", "papers", "copy", "build", "onepx", "onedraw", "flat", "noboxes", "bykind"];
+  //   noclip  by kind, and no pixel works out the clip (frames don't clip: the wrong picture where
+  //           they did): what the clip's arithmetic costs, done as it is for every pixel
+  //   nomask  by kind, and no pixel works out a group's mask shapes (the wrong picture in a masked
+  //           group): what the masks cost
+  //   clipif  by kind, and the clip is worked out only for a shape that has one (a shape without
+  //           has half-sizes of 1e9, and its clip never cuts). Meant to be the same picture.
+  //   clipvs  clipif, and the clip's cos and sin come from the vertex shader (once a corner, not
+  //           once a pixel). Meant to be the same picture.
+  //   pix     the ones meant to be the same picture, together.
+  //   pflat   the print's shader writes every pixel grey without its arithmetic or its texture
+  //           reads (the wrong picture): what the print's arithmetic costs, apart from reaching
+  //           the pixels and what comes after.
+  // After a recording of bykind, clipif, clipvs or pix the plates are drawn both ways on the device
+  // at four zooms and compared byte for byte.
+  const DIAGS = ["twice", "asks", "blank", "papers", "copy", "build", "onepx", "onedraw", "flat", "noboxes", "bykind", "noclip", "nomask", "clipif", "clipvs", "pix", "pflat"];
+  /** The switches pass 2's patched shader carries, and each one's number in its uVar (0: as it is). @type {Record<string, number>} */
+  const PIX = { bykind: 1, noclip: 2, nomask: 3, clipif: 4, clipvs: 5, pix: 6 };
+  /** Those meant to draw the same picture. */
+  const PIX_SAME = ["bykind", "clipif", "clipvs", "pix"];
+  /** Whether pix takes the clip's cos and sin from the vertex shader, as clipvs does. */
+  const PIX_VS = true;
   // bykind: the rest of pass 2's main(), from the shape's kind on, with each kind's arithmetic
   // under its own branch. What every other kind contributes today is multiplied by 0, so the
   // numbers are the same; the lines are the shader's own, moved.
@@ -710,6 +730,58 @@
       ...L.filter((l) => /^ {2}o\w+ = vec4\(.*\) \* uOn\[\d+\];$/.test(l)),
     ].join("\n");
   };
+  // Pass 2's fragment shader with every switch of PIX behind one uniform (uVar): 0 runs the
+  // shader's own lines; the others the clip (for every shape, for none, or for those that have
+  // one; its cos and sin worked out here or taken from the vertex shader), the masks or not, and
+  // the rest by kind.
+  const pixSource = (/** @type {string} */ src) => {
+    const c = src.indexOf("  // The clip:");
+    const m = src.indexOf("  // A group's mask shapes");
+    const i = src.indexOf("  float k = g0.x;\n");
+    const cs = "  float ccs = cos(c1.x);\n  float csn = sin(c1.x);\n";
+    if (c < 0 || m < c || i < m || !src.slice(c, m).includes(cs) || !src.includes("flat in vec4 c1;\n")) throw new Error("pix: the shader's clip and masks aren't where they were");
+    const clip = src.slice(c, m);
+    const mask = src.slice(m, i);
+    const rest = src.slice(i, src.lastIndexOf("}"));
+    const fromVs = PIX_VS ? "uVar > 4.5" : "uVar > 4.5 && uVar < 5.5";
+    const clipVs = clip.replace(cs, `  float ccs = vClipCS.x;\n  float csn = vClipCS.y;\n  if (!(${fromVs})) {\n    ccs = cos(c1.x);\n    csn = sin(c1.x);\n  }\n`);
+    const head = src.slice(0, c).replace("uniform float uGrow;\n", "uniform float uGrow;\nuniform float uVar;\n").replace("flat in vec4 c1;\n", "flat in vec4 c1;\nflat in vec2 vClipCS;\n");
+    return `${head}  if (uVar < 0.5) {\n${clip}${mask}${rest}  } else {\n  if (uVar < 1.5 || (uVar > 2.5 && uVar < 3.5) || (uVar > 3.5 && c0.z < 1.0e8)) {\n${clipVs}  }\n  if (uVar < 2.5 || uVar > 3.5) {\n${mask}  }\n${byKind(rest)}\n  }\n}\n`;
+  };
+  // The shaders are patched as they're given to the GPU, whenever that is: pass 2's two (the
+  // vertex shader passes the clip's cos and sin on), or the print's for pflat.
+  /** @type {{which: string, pass2: any, programs: Map<any, any>, prints: Set<any>, printPrograms: Map<any, any>, force: number | null}} */
+  const patched = { which: new URLSearchParams(location.search).get("ab") ?? "", pass2: null, programs: new Map(), prints: new Set(), printPrograms: new Map(), force: null };
+  R.patched = patched;
+  if (patched.which in PIX || patched.which === "pflat") {
+    const P = WebGL2RenderingContext.prototype;
+    const source = P.shaderSource;
+    const attach = P.attachShader;
+    P.shaderSource = function (shader, src) {
+      try {
+        if (patched.which === "pflat") {
+          const top = "out vec4 color;\nvoid main() {\n";
+          if (src.includes("uniform sampler2D uPlate0;") && src.includes(top)) {
+            src = src.replace(top, `uniform float uPFlat;\n${top}  if (uPFlat > 0.5) {\n    color = vec4(0.5, 0.5, 0.5, 1.0);\n    return;\n  }\n`);
+            patched.prints.add(shader);
+          }
+        } else if (src.includes("flat out vec4 c1;\n") && src.includes("  gl_Position = place(q, iPlace.x);\n")) {
+          src = src.replace("flat out vec4 c1;\n", "flat out vec4 c1;\nflat out vec2 vClipCS;\n").replace("  gl_Position = place(q, iPlace.x);\n", "  vClipCS = vec2(cos(i7.w), sin(i7.w));\n  gl_Position = place(q, iPlace.x);\n");
+        } else if (src.includes("oMarks = vec4(vPinned") && src.includes("  float k = g0.x;\n")) {
+          src = pixSource(src);
+          patched.pass2 = shader;
+        }
+      } catch (e) {
+        R.errors.push(String(e));
+      }
+      return source.call(this, shader, src);
+    };
+    P.attachShader = function (program, shader) {
+      if (shader === patched.pass2) patched.programs.set(program, null);
+      if (patched.prints.has(shader)) patched.printPrograms.set(program, null);
+      return attach.call(this, program, shader);
+    };
+  }
   const bareCopy = (/** @type {any} */ art) => {
     const p = art.p;
     const image = p.image;
@@ -923,28 +995,6 @@ void main() { o = texture(t, v); }`,
           return attach(program, shader);
         };
       }
-      // bykind: pass 2's fragment shader carries both ways of its arithmetic and a switch (uByKind).
-      if (which === "bykind") {
-        const source = P.shaderSource.bind(gl);
-        const attach = P.attachShader.bind(gl);
-        gl.shaderSource = (/** @type {any} */ shader, /** @type {string} */ src) => {
-          const i = src.indexOf("  float k = g0.x;\n");
-          if (src.includes("oMarks = vec4(vPinned") && i > 0) {
-            try {
-              const rest = src.slice(i, src.lastIndexOf("}"));
-              src = `${src.slice(0, i).replace("uniform float uGrow;\n", "uniform float uGrow;\nuniform float uByKind;\n")}  if (uByKind > 0.5) {\n${byKind(rest)}\n  } else {\n${rest}  }\n}\n`;
-              st.flatShader = shader;
-            } catch (e) {
-              R.errors.push(String(e));
-            }
-          }
-          return source(shader, src);
-        };
-        gl.attachShader = (/** @type {any} */ program, /** @type {any} */ shader) => {
-          if (shader === st.flatShader) st.flatProgram = program;
-          return attach(program, shader);
-        };
-      }
       const clear = P.clearBufferfv.bind(gl);
       // onepx: once the passes have cleared the plates and the depth, only one pixel may be filled.
       gl.clearBufferfv = (/** @type {number} */ buffer, /** @type {number} */ i, /** @type {any} */ v) => {
@@ -982,8 +1032,16 @@ void main() { o = texture(t, v); }`,
         }
         use(program);
         if (program && program === st.flatProgram) {
-          st.flatLoc ??= gl.getUniformLocation(program, which === "bykind" ? "uByKind" : "uFlat");
-          u1f(st.flatLoc, art[`_${which}`] ? 1 : 0);
+          st.flatLoc ??= gl.getUniformLocation(program, "uFlat");
+          u1f(st.flatLoc, art._flat ? 1 : 0);
+        }
+        if (program && patched.programs.has(program)) {
+          if (!patched.programs.get(program)) patched.programs.set(program, gl.getUniformLocation(program, "uVar"));
+          u1f(patched.programs.get(program), patched.force ?? (art[`_${which}`] ? (PIX[which] ?? 0) : 0));
+        }
+        if (program && patched.printPrograms.has(program)) {
+          if (!patched.printPrograms.get(program)) patched.printPrograms.set(program, gl.getUniformLocation(program, "uPFlat"));
+          u1f(patched.printPrograms.get(program), art._pflat ? 1 : 0);
         }
         return;
       };
@@ -1597,12 +1655,14 @@ void main() { o = texture(t, v); }`,
       press.print();
     }
   };
-  // After a recording that flipped bykind: on this device, the plates of the frame as it stands,
-  // drawn with the shader's arithmetic as it is, by kind, and as it is again, and how many of the
-  // plates' bytes differ. Once, outside the frames that were timed.
-  const bykindCheck = (/** @type {any} */ rec) => {
+  // After a recording that flipped a switch meant to draw the same picture (PIX_SAME): on this
+  // device, the plates of the board as it stands, at four zooms, drawn with the shader as it is,
+  // with the switch, and as it is again, and how many of the plates' bytes differ. Once, outside
+  // the frames that were timed.
+  const platesCheck = (/** @type {any} */ rec) => {
     const art = R.art;
-    if (AB !== "bykind" || !art?.drawing || !R.diag?.flatProgram) return;
+    if (!AB || !PIX_SAME.includes(AB) || !art?.drawing || !patched.programs.size) return;
+    const zoom = art.press.view.zoom;
     /** @type {any} */
     let target = null;
     try {
@@ -1610,52 +1670,59 @@ void main() { o = texture(t, v); }`,
       const n = art.press.drums.length;
       const w = art.plates.width;
       const h = art.plates.height;
-      const frame = art.buildFrame().frame;
       target = art.drawing.plates(n, w, h);
       const fbWas = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-      const draw = (/** @type {boolean} */ on) => {
-        art._bykind = on;
-        art.drawing.draw(target, frame, { flipY: true });
-        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
-      };
       const plate = (/** @type {number} */ j) => {
         const px = new Uint8Array(w * h * 4);
         gl.readBuffer(gl.COLOR_ATTACHMENT0 + j);
         gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
         return px;
       };
-      draw(false);
-      const first = [];
-      let set = 0;
-      for (let j = 0; j <= n; j++) {
-        const px = plate(j);
-        for (let i = 0; i < px.length; i++) if (px[i]) set++;
-        first.push(px);
-      }
-      const against = (/** @type {boolean} */ on) => {
-        draw(on);
-        let differ = 0;
-        let most = 0;
+      /** @type {any[]} */
+      const at = [];
+      for (const z of [zoom, 1.1, 0.36, 0.1]) {
+        art.press.view.zoom = z;
+        const frame = art.buildFrame().frame;
+        const draw = (/** @type {number} */ v) => {
+          patched.force = v;
+          art.drawing.draw(target, frame, { flipY: true });
+          gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
+        };
+        draw(0);
+        /** @type {Uint8Array[]} */
+        const first = [];
+        let set = 0;
         for (let j = 0; j <= n; j++) {
           const px = plate(j);
-          const a = first[j];
-          for (let i = 0; i < px.length; i++) {
-            const d = Math.abs(px[i] - a[i]);
-            if (d) differ++;
-            if (d > most) most = d;
-          }
+          for (let i = 0; i < px.length; i++) if (px[i]) set++;
+          first.push(px);
         }
-        return [differ, most];
-      };
-      const byKindDiffer = against(true);
-      const again = against(false);
+        const against = (/** @type {number} */ v) => {
+          draw(v);
+          let differ = 0;
+          let most = 0;
+          for (let j = 0; j <= n; j++) {
+            const px = plate(j);
+            const a = first[j];
+            for (let i = 0; i < px.length; i++) {
+              const d = Math.abs(px[i] - a[i]);
+              if (d) differ++;
+              if (d > most) most = d;
+            }
+          }
+          return [differ, most];
+        };
+        const differ = against(PIX[AB]);
+        at.push({ zoom: Math.round(z * 1000) / 1000, set, differ, again: against(0), draws: frame.draws.length });
+      }
       gl.readBuffer(gl.COLOR_ATTACHMENT0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbWas);
-      rec.bykindSame = { bytes: (n + 1) * w * h * 4, set, bykind: byKindDiffer, again, draws: frame.draws.length, zoom: art.press.view.zoom };
+      rec.platesSame = { switch: AB, bytes: (n + 1) * w * h * 4, at };
     } catch (e) {
-      rec.bykindSame = { error: String(e) };
+      rec.platesSame = { switch: AB, error: String(e) };
     } finally {
-      art._bykind = false;
+      patched.force = null;
+      art.press.view.zoom = zoom;
       target?.remove?.();
     }
   };
@@ -1833,7 +1900,7 @@ void main() { o = texture(t, v); }`,
     abReport(rec);
     copyCheck(rec);
     leanCheck(rec);
-    bykindCheck(rec);
+    platesCheck(rec);
     if (PROFILE) {
       const keys = Object.keys(prof.self).sort((x, y) => prof.self[y] - prof.self[x]).slice(0, 60);
       rec.profile = { draws: prof.draws, ms: r1(prof.ms), rows: keys.map((k) => [k, prof.n[k] ?? prof.draws, r1(prof.self[k])]) };
