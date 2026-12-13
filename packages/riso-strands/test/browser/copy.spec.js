@@ -2,6 +2,11 @@
 // holds what p5's image() put there, byte for byte; stretched, the same but for values halfway
 // between two bytes, which the two can round differently by one step; and what a sketch draws
 // after the print lands on top as before.
+// How often they round differently depends on what draws. Measured at a 2× print on a 3× canvas:
+// about 1.5% of the bytes on the software renderer these tests run on, none on an Apple GPU
+// (Chrome on Metal), where 2:1 has none either and 1.5:1 has 0.03%. Why the two differ wasn't
+// found: not blending, not the depth test, not multisampling, and p5's quad reaches the canvas's
+// corners exactly at sizes where they still differ.
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -106,7 +111,8 @@ test("the press's own copy: a print at 2× stretched over a 3× canvas, the same
   );
   expect(r.size).toEqual([384, 192]);
   expect(r.density).toBe(2);
-  // Values halfway between two bytes can round the other way: a step, in a few of a hundred bytes.
+  // Values halfway between two bytes can round the other way: a step, in a few of a hundred bytes
+  // here (a software renderer).
   expect(r.most).toBeLessThanOrEqual(1);
   expect(r.differ / r.bytes).toBeLessThan(0.03);
   expect(r.set).toBeGreaterThan(r.bytes / 2);

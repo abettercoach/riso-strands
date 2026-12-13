@@ -1320,10 +1320,60 @@ void main() { o = texture(t, v); }`,
     art[`_${AB}`] = !!on;
     return on;
   };
+  // After a recording that flipped the press's own copy: on this device, the canvas as p5's
+  // image() leaves it, as the copy leaves it, and as p5's leaves it again (the check on the check),
+  // and how many bytes differ. Once, outside the frames that were timed.
+  const copyCheck = (/** @type {any} */ rec) => {
+    const press = R.art?.press;
+    if (!press || !("_bare" in press) || !["bare", "small", "all"].includes(AB ?? "")) return;
+    try {
+      const gl = /** @type {WebGL2RenderingContext} */ (R.art.p.drawingContext);
+      const w = gl.drawingBufferWidth;
+      const h = gl.drawingBufferHeight;
+      const read = (/** @type {boolean} */ bare) => {
+        press._bare = bare;
+        press.print();
+        const px = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return px;
+      };
+      const differ = (/** @type {Uint8Array} */ a, /** @type {Uint8Array} */ b) => {
+        let n = 0;
+        let most = 0;
+        for (let i = 0; i < a.length; i++) {
+          const d = Math.abs(a[i] - b[i]);
+          if (d) n++;
+          if (d > most) most = d;
+        }
+        return [n, most];
+      };
+      const first = read(false);
+      const bare = read(true);
+      const again = read(false);
+      const colours = new Set();
+      for (let i = 0; i < first.length; i += 4 * 97) colours.add((first[i] << 16) | (first[i + 1] << 8) | first[i + 2]);
+      rec.copySame = {
+        bytes: first.length,
+        size: [w, h],
+        print: [press.cache.width * press.cache.density, press.cache.height * press.cache.density],
+        bare: differ(bare, first),
+        again: differ(again, first),
+        colours: colours.size,
+      };
+    } catch (e) {
+      rec.copySame = { error: String(e) };
+    } finally {
+      press._bare = false;
+    }
+  };
   const abReport = (/** @type {any} */ rec) => {
     const F = rec.frames;
     if (!AB || !F.some((/** @type {number[]} */ f) => f[16] >= 0)) return;
-    if (R.art) R.art[`_${AB}`] = !DIAGS.includes(AB) && !OFF_AFTER.includes(AB);
+    if (R.art) {
+      R.art[`_${AB}`] = !DIAGS.includes(AB) && !OFF_AFTER.includes(AB);
+      // The kept grid is on in the engine as it is.
+      if (AB === "small" || AB === "all") R.art._grid = true;
+    }
     const mean = (/** @type {number[]} */ v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : Number.NaN);
     const med = (/** @type {number[]} */ v) => [...v].sort((x, y) => x - y)[v.length >> 1];
     /** Per block: the intervals after frames that moved cards and weren't waited for. @type {{on: number, ms: number[]}[]} */
@@ -1477,6 +1527,7 @@ void main() { o = texture(t, v); }`,
     // What a script of this session needs (a played session isn't made a script again).
     if (!SCRIPT) rec.session = sessionOf(rec);
     abReport(rec);
+    copyCheck(rec);
     if (PROFILE) {
       const keys = Object.keys(prof.self).sort((x, y) => prof.self[y] - prof.self[x]).slice(0, 60);
       rec.profile = { draws: prof.draws, ms: r1(prof.ms), rows: keys.map((k) => [k, prof.n[k] ?? prof.draws, r1(prof.self[k])]) };

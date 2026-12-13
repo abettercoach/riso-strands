@@ -316,9 +316,9 @@ export class Press {
     this.cache = p.createFramebuffer({ antialias: false, depth: false });
     /**
      * The print is put onto the canvas by the press's own copy (copy.js) in place of p5's image().
-     * Off: an internal switch, for tests and A/Bs. Where the print is stretched to the canvas the
-     * two can round a value that lies halfway between two bytes differently (p5's quad reaches the
-     * canvas's corners to within float error, the copy exactly): one step, in a share of the bytes.
+     * Off: an internal switch, for tests and A/Bs. Where the print is stretched to the canvas, a
+     * value that lies halfway between two bytes can round the other way from p5's, by one step:
+     * how often depends on the GPU (copy.spec.js).
      */
     this._bare = false;
     /** @type {ReturnType<typeof createCopy> | null} */
