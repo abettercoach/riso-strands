@@ -1264,6 +1264,21 @@ void main() { o = texture(t, v); }`,
   /** The engine's parse, as it is (the app's calls go through the one that watches for cards, below). */
   const picParse = make.parse;
   const PIC = { w: 512, h: 384, share: 0.45, spare: 4 };
+  // ?picstyle=posterize|channels: the pictures separated into several inks in place of one (an
+  // engine with those styles): posterize into five drums and bare paper, so a pixel reads two
+  // separation textures; channels into four drums, one texture. The swatches are one a drum.
+  const PICSTYLE = new URLSearchParams(location.search).get("picstyle") ?? "ink";
+  /** @type {Record<string, any>} */
+  const PICSW = Object.fromEntries([0, 1, 2, 3, 4].map((i) => [`pic${i}`, { inks: { [i]: 1 } }]));
+  /** A picture's separation: the card's own swatch for one ink, the drums' swatches for several. */
+  const picSep = (/** @type {string | undefined} */ swatch) =>
+    PICSTYLE === "posterize"
+      ? { style: "posterize", bands: [0, 0.17, 0.33, 0.5, 0.67, 0.83].map((from, i) => ({ from, ink: i < 5 ? `pic${i}` : null })) }
+      : PICSTYLE === "channels"
+        ? { style: "channels", channels: { c: "pic0", m: "pic1", y: "pic2", k: "pic3" } }
+        : swatch
+          ? { style: "ink", inks: [swatch] }
+          : { style: "ink" };
   /**
    * (from, parse and set are for checks from outside the page: the app's own artwork behind one
    * with a picture, the engine's parse as it is, and a placement's set() as it is.)
@@ -1335,7 +1350,7 @@ void main() { o = texture(t, v); }`,
     let held = pics.held.get(art);
     if (!held) pics.held.set(art, (held = new Map()));
     if (held.has(p)) return;
-    const of = { items: [{ type: "image", image: "picture", separation: { style: "ink" } }], images: { picture: { src: pics.srcs[p], width: PIC.w, height: PIC.h } } };
+    const of = { items: [{ type: "image", image: "picture", separation: picSep() }], images: { picture: { src: pics.srcs[p], width: PIC.w, height: PIC.h } }, swatches: PICSTYLE === "ink" ? undefined : PICSW };
     held.set(p, art.pictures.hold(of));
   };
   /** Which picture an artwork carries (made, and held, when its card is first seen); -1: not a card. */
@@ -1416,7 +1431,8 @@ void main() { o = texture(t, v); }`,
         }
         if (swatch && face.w > 0) {
           const r2 = (/** @type {number} */ v) => Math.round(v * 100) / 100;
-          face.items.push({ type: "image", image: "picture", x: r2(best[0]), y: r2(best[1]), w: r2(w), h: r2(h), fit: "cover", corner: r2(face.w * 0.015), separation: { style: "ink", inks: [swatch] } });
+          face.items.push({ type: "image", image: "picture", x: r2(best[0]), y: r2(best[1]), w: r2(w), h: r2(h), fit: "cover", corner: r2(face.w * 0.015), separation: picSep(swatch) });
+          if (PICSTYLE !== "ink") doc.swatches = { ...doc.swatches, ...PICSW };
           doc.images = { picture: { src: pics.srcs[p], width: PIC.w, height: PIC.h } };
           const r = picParse(doc);
           if (r.artwork) {
@@ -1456,7 +1472,7 @@ void main() { o = texture(t, v); }`,
     if (!PICTURES || !art) return null;
     const made = pics.srcs;
     /** @type {any} */
-    const o = { asked: PICTURES, cards: pics.cards.size, pictures: made.length, late: pics.late, size: [PIC.w, PIC.h], chars: [Math.min(...made.map((u) => u.length)), Math.max(...made.map((u) => u.length))], notes: [...pics.failed] };
+    const o = { asked: PICTURES, style: PICSTYLE, cards: pics.cards.size, pictures: made.length, late: pics.late, size: [PIC.w, PIC.h], chars: [Math.min(...made.map((u) => u.length)), Math.max(...made.map((u) => u.length))], notes: [...pics.failed] };
     if (!art.pictures) return o;
     o.held = art.pictures.count();
     o.loading = art.pictures.pending;
