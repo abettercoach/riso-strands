@@ -46,7 +46,7 @@ const PRELUDE = (/** @type {number} */ w, /** @type {number} */ h) => `
   const ink = { style: "ink", inks: ["a"] };
   // The separation an object draws from, read at level 0: [bytes, width, height].
   const separation = (pl, o) => {
-    const s = art.pictures.lookup(o, pl.artwork);
+    const s = art.pictures.lookup(o, pl);
     return [read(s.texture, s.width, s.height), s.width, s.height, s.texture];
   };
   // Bilinear on level 0, clamped to the edge, as the GPU's LINEAR filter.
@@ -304,7 +304,7 @@ test("a picture's life: loading draws nothing, ready draws it next frame, shared
        out.idleMips = mips - m0;
        // Settings changed: the picture loaded again and separated, once; the old separation stands
        // by until then, and is let go after.
-       const old = art.pictures.lookup(pl.artwork.items[0], pl.artwork).texture;
+       const old = art.pictures.lookup(pl.artwork.items[0], pl).texture;
        pl.set(doc([at(10, "one", { separation: { ...ink, density: 0.5 } }), at(40, "one", { separation: { ...ink, density: 0.5 } }), at(70, "two")], images));
        out.changed = { pending: art.pictures.pending, held: art.pictures.count(), oldThere: gl.isTexture(old) };
        while (art.pictures.pending) await new Promise((res) => setTimeout(res, 20));
@@ -314,7 +314,7 @@ test("a picture's life: loading draws nothing, ready draws it next frame, shared
        for (let i = 0; i < 3; i++) { art.lastKey = ""; art.draw(); }
        out.changed.after = mips - m0;
        // Removed: its textures go.
-       const t2 = art.pictures.lookup(pl.artwork.items[2], pl.artwork).texture;
+       const t2 = art.pictures.lookup(pl.artwork.items[2], pl).texture;
        pl.remove();
        out.removed = { held: art.pictures.count(), gone: !gl.isTexture(t2) };
        // Limits: a table over them is refused when placed; a picture that decodes past them fails
@@ -409,7 +409,7 @@ test("pictures switched off draw what the artwork draws without them; switched b
        let bound = 0;
        const bind = gl.bindTexture.bind(gl);
        // (All the image objects share one picture and settings, so one texture.)
-       const textures = new Set([art.pictures.lookup(art.placed[1].artwork.items[1], art.placed[1].artwork).texture]);
+       const textures = new Set([art.pictures.lookup(art.placed[1].artwork.items[1], art.placed[1]).texture]);
        gl.bindTexture = (t, x) => { if (textures.has(x)) bound++; return bind(t, x); };
 
        art._pictures = false;
@@ -586,13 +586,13 @@ test("a separation that fails is an error and draws nothing; a context restored 
        await new Promise((res) => setTimeout(res, 50));
        art.lastKey = "";
        art.draw();
-       out.failed = { unhandled, ink: plate()[20 * W + 20], errors: Object.values(art.pictures.errors()), pending: art.stats.pending, lookup: art.pictures.lookup(pl.artwork.items[0], pl.artwork) };
+       out.failed = { unhandled, ink: plate()[20 * W + 20], errors: Object.values(art.pictures.errors()), pending: art.stats.pending, lookup: art.pictures.lookup(pl.artwork.items[0], pl) };
        pl.remove();
 
        // Lost and restored: separated again.
        const good = art.place(doc([{ type: "image", image: "q", x: 10, y: 10, w: 20, h: 20, separation: ink }], { q: { src: png(20, 20, () => 0), width: 20, height: 20 } }));
        await loaded();
-       const before = art.pictures.lookup(good.artwork.items[0], good.artwork).texture;
+       const before = art.pictures.lookup(good.artwork.items[0], good).texture;
        const lose = gl.getExtension("WEBGL_lose_context");
        const restored = new Promise((res) => gl.canvas.addEventListener("webglcontextrestored", res, { once: true }));
        gl.canvas.addEventListener("webglcontextlost", (e) => e.preventDefault(), { once: true });
@@ -602,7 +602,7 @@ test("a separation that fails is an error and draws nothing; a context restored 
        await restored;
        await new Promise((res) => setTimeout(res, 0));
        await loaded();
-       const after = art.pictures.lookup(good.artwork.items[0], good.artwork);
+       const after = art.pictures.lookup(good.artwork.items[0], good);
        out.restored = { unhandled, changed: !!after && after.texture !== before, live: !!after && gl.isTexture(after.texture), errors: Object.values(art.pictures.errors()) };
        return out;
      })();`,
@@ -724,7 +724,7 @@ test("while new settings load, the last ready separation stays on screen: every 
        const pl = art.place(card(1));
        await loaded();
        await settle();
-       const first = art.pictures.lookup(pl.artwork.items[0], pl.artwork).texture;
+       const first = art.pictures.lookup(pl.artwork.items[0], pl).texture;
        // Loading takes 400 ms from here; a slider dragged: 0.8, then 0.6 before 0.8 is ready.
        const f = window.fetch;
        window.fetch = (...a) => new Promise((res) => setTimeout(res, 400)).then(() => f(...a));
@@ -868,7 +868,7 @@ test("posterize and channels print each drum's plate as the JS reference, to wit
        for (const c of ${JSON.stringify(CASES)}) {
          const pl = art5.place(doc5([{ type: "image", image: "p", x: 20, y: 10, w: 40, h: 30, fit: "stretch", separation: c.sep }], images));
          await settle5();
-         const s = art5.pictures.lookup(pl.artwork.items[0], pl.artwork);
+         const s = art5.pictures.lookup(pl.artwork.items[0], pl);
          const draws = art5.buildFrame().frame.draws.filter((d) => d.image);
          const plain = plates5();
          art5._own = true; art5.lastKey = ""; art5.draw();
@@ -938,7 +938,7 @@ test("a separation of five or six inks counts its two textures: past the limit, 
          await settle5();
          window.fetch = (...a) => new Promise((res) => setTimeout(res, 200)).then(() => f(...a));
          pl.set(card(ids, 0.3));
-         out[name] = { standing: pl.standby.size, textures: art5.pictures.lookup(pl.artwork.items[0], pl.artwork, pl.standby)?.packed ?? 0 };
+         out[name] = { standing: pl.standby.size, textures: art5.pictures.lookup(pl.artwork.items[0], pl)?.packed ?? 0 };
          await settle5();
          window.fetch = f;
          pl.remove();
@@ -948,4 +948,144 @@ test("a separation of five or six inks counts its two textures: past the limit, 
   );
   expect(r.three).toEqual({ standing: 1, textures: 1 });
   expect(r.five).toEqual({ standing: 0, textures: 0 });
+});
+
+// Ink on drum d inside a box x0, y0, x1, y1 of the canvas.
+const INKED = `
+  const inked = (plates, d, [x0, y0, x1, y1]) => {
+    let n = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (plates[d][y * art5.plates.width + x]) n++;
+    return n;
+  };
+`;
+
+test("the press's inks moving is a change of settings: the picture stays on screen, then follows its ink; one whose ink comes onto the press loads then", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(90, 40)}
+     ${FIVE}
+     ${INKED}
+     return (async () => {
+       const { src } = colour(20, 20);
+       const images = { p: { src, width: 20, height: 20 } };
+       Object.assign(swatches5, { rd: { inks: { red: 1 } }, tl: { inks: { teal: 1 } } });
+       const poster = (x, ink) => ({ type: "image", image: "p", x, y: 10, w: 20, h: 20, fit: "stretch", separation: { style: "posterize", bands: [{ from: 0, ink }] } });
+       const pl = art5.place(doc5([poster(10, "rd"), { type: "rect", x: 40, y: 10, w: 10, h: 10, swatch: "rd" }, poster(60, "tl")], images));
+       await settle5();
+       const A = [12, 12, 28, 28], R = [42, 12, 48, 18], T = [62, 12, 78, 28];
+       let pp = plates5();
+       const before = { d1: inked(pp, 1, A), d2: inked(pp, 2, A), rect: inked(pp, 2, R), teal: inked(pp, 3, T), separations: art5.pictures.count().separations };
+       // Red moves from drum 3 to drum 2, and teal comes onto the press in drum 4.
+       press5.drums[1].ink = "red";
+       press5.drums[2].ink = "blue";
+       press5.drums[3].ink = "teal";
+       const frames = [];
+       for (let i = 0; i < 400; i++) {
+         art5.draw();
+         pp = plates5();
+         frames.push(inked(pp, 1, A) + inked(pp, 2, A));
+         if (i > 3 && !art5.pictures.pending && !art5.stats.pending) break;
+         await new Promise((res) => setTimeout(res, 5));
+       }
+       pp = plates5();
+       const after = { d1: inked(pp, 1, A), d2: inked(pp, 2, A), rect: inked(pp, 1, R), teal: inked(pp, 3, T), separations: art5.pictures.count().separations };
+       art5.draw();
+       return { before, after, blank: frames.filter((n) => n === 0).length, frames: frames.length, idle: art5.stats.drawn };
+     })();`,
+  );
+  // Before: red is drum 3 (index 2); teal isn't on the press, so its picture isn't loaded.
+  expect(r.before.d2).toBeGreaterThan(200);
+  expect(r.before.d1).toBe(0);
+  expect(r.before.rect).toBeGreaterThan(20);
+  expect(r.before.teal).toBe(0);
+  expect(r.before.separations).toBe(1);
+  // Every frame shows the picture (the last ready separation stands in until the new one is made).
+  expect(r.blank).toBe(0);
+  // After: the picture, and the shape, on red's new drum; teal's picture loaded and printed.
+  expect(r.after.d1).toBeGreaterThan(200);
+  expect(r.after.d2).toBe(0);
+  expect(r.after.rect).toBeGreaterThan(20);
+  expect(r.after.teal).toBeGreaterThan(200);
+  expect(r.after.separations).toBe(2);
+  // Settled, a frame where nothing changed draws nothing.
+  expect(r.idle).toBe(false);
+});
+
+test("a separation that fails for its settings fails alone: the picture still draws with other settings, and a density map's inherited names aren't densities", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(90, 40)}
+     ${FIVE}
+     ${INKED}
+     return (async () => {
+       const { src } = colour(20, 20);
+       const images = { p: { src, width: 20, height: 20 } };
+       Object.assign(swatches5, { constructor: { inks: { 1: 1 } } });
+       const A = [12, 12, 28, 28];
+       const out = {};
+       // A swatch named "constructor", with a density map that leaves it out.
+       const named = art5.place(doc5([{ type: "image", image: "p", x: 10, y: 10, w: 20, h: 20, fit: "stretch", separation: { style: "posterize", bands: [{ from: 0, ink: "constructor" }], density: { k: 1 } } }], images));
+       await settle5();
+       out.named = { ink: inked(plates5(), 1, A), errors: Object.values(art5.pictures.errors()) };
+       named.remove();
+       await settle5();
+
+       // A separation whose framebuffer is refused fails; the same picture with other settings,
+       // made after, draws.
+       const check = gl.checkFramebufferStatus.bind(gl);
+       gl.checkFramebufferStatus = (t) => (gl.getParameter(gl.FRAMEBUFFER_BINDING) && t ? 0 : check(t));
+       const img = (x, sep) => ({ type: "image", image: "p", x, y: 10, w: 20, h: 20, fit: "stretch", separation: sep });
+       const bad = art5.place(doc5([img(10, { style: "posterize", bands: [{ from: 0, ink: "b" }] })], images));
+       while (art5.pictures.pending) await tick();
+       gl.checkFramebufferStatus = check;
+       await settle5();
+       out.failed = { ink: inked(plates5(), 1, A), errors: Object.values(art5.pictures.errors()).length };
+       const good = art5.place(doc5([img(50, { style: "posterize", bands: [{ from: 0, ink: "b" }], contrast: 0.1 })], images));
+       await settle5();
+       out.other = { ink: inked(plates5(), 1, [52, 12, 68, 28]), still: inked(plates5(), 1, A), errors: Object.values(art5.pictures.errors()).length };
+       return out;
+     })();`,
+  );
+  expect(r.named.errors).toEqual([]);
+  expect(r.named.ink).toBeGreaterThan(200);
+  expect(r.failed.ink).toBe(0);
+  expect(r.failed.errors).toBe(1);
+  expect(r.other.ink).toBeGreaterThan(200);
+  expect(r.other.still).toBe(0);
+  expect(r.other.errors).toBe(1);
+});
+
+test("a separation holds no texture nothing reads: drums past the press's aren't separated", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(60, 40)}
+     ${LOADED}
+     return (async () => {
+       // A press of one drum (PRELUDE); swatches on drums 0 and 5, and on 3 alone.
+       const src = png(20, 20, (x) => x * 12);
+       const images = { p: { src, width: 20, height: 20 } };
+       const d = (items) => ({ schema: "riso-artwork", version: 1, units: "px", swatches: { both: { inks: { 0: 1, 5: 1 } }, far: { inks: { 3: 1 } } }, images, items });
+       const img = (ink) => ({ type: "image", image: "p", x: 10, y: 10, w: 20, h: 20, separation: { style: "posterize", bands: [{ from: 0, ink }] } });
+       const a = art.place(d([img("both")]));
+       await loaded();
+       await settle();
+       const draws = () => art.buildFrame().frame.draws.filter((x) => x.image);
+       const out = { textures: draws().map((x) => x.packed), count: art.pictures.count().separations };
+       a.remove();
+       const b = art.place(d([img("far")]));
+       await loaded();
+       await settle();
+       out.far = { draws: draws().length, count: art.pictures.count().separations, pending: art.pictures.pending };
+       return out;
+     })();`,
+  );
+  expect(r.textures).toEqual([1]);
+  expect(r.count).toBe(1);
+  expect(r.far).toEqual({ draws: 0, count: 0, pending: false });
 });

@@ -36,7 +36,7 @@ export function frameBuilder(art) {
       text: (/** @type {any} */ o, /** @type {any} */ t, /** @type {any} */ emit, /** @type {any} */ env) =>
         art.type.emitText(o, t, emit, env),
       picture: (/** @type {any} */ o, /** @type {any} */ pl) =>
-        art._pictures ? art.pictures.lookup(o, pl.artwork, pl.standby) : null,
+        art._pictures ? art.pictures.lookup(o, pl) : null,
     };
     art.type.frame();
     const C = art.placed.length;

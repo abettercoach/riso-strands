@@ -66,6 +66,8 @@ export class Placed {
     this.limits = options.limits;
     /** The pictures it holds (pictures.js). @type {import("./pictures.js").Held} */
     this.held = [];
+    /** What it holds for each image object. @type {Map<any, import("./pictures.js").Held[number]>} */
+    this.heldOf = new Map();
     /** Separations standing in for pictures whose new settings are loading, by src. @type {Map<string, import("./pictures.js").Held[number]>} */
     this.standby = new Map();
     this.hold();
@@ -81,6 +83,7 @@ export class Placed {
     const before = this.held;
     // (Not where each drum is drawn in a pass of its own: that path draws no pictures.)
     this.held = this.art._plates ? P.hold(this.artwork, this.limits) : [];
+    this.heldOf = new Map(this.held.map((h) => [h.object, h]));
     /** @type {Map<string, import("./pictures.js").Held[number]>} */
     const standby = new Map();
     for (const h of this.held) {
@@ -110,7 +113,9 @@ export class Placed {
   /** Lets go of separations standing by whose replacements are ready (or failed). */
   settle() {
     for (const [src, s] of this.standby) {
-      const waiting = this.held.some((h) => h.picture.src === src && !h.separated.sep && !h.picture.error);
+      const waiting = this.held.some(
+        (h) => h.picture.src === src && !h.separated.sep && !h.separated.error && !h.picture.error,
+      );
       if (waiting) continue;
       this.standby.delete(src);
       this.art.pictures.release([s]);
@@ -239,7 +244,10 @@ export class Art {
       },
       (form) => this.preparePictures(form),
       (name) => this.press.drums.find((/** @type {any} */ d) => d.inkName === name)?.index ?? -1,
+      () => this.press.drums.length,
     );
+    /** The press's inks when the placements last held their pictures (named inks give drums). */
+    this.inksHeld = this.inkNames();
     /** @type {(() => void)[]} */
     this.waiting = [];
     /** The last draw finished everything, and nothing has changed since. */
@@ -416,12 +424,21 @@ export class Art {
         press.drumDensity(),
         darkest,
         press.drums.map((/** @type {any} */ d) => d.version),
+        // (A drum's ink changing doesn't draw into it: named inks move.)
+        this.inkNames(),
         this.inkSpread,
         this._plates,
       ]);
     if (key() === this.lastKey) {
       this.stats.drawn = false;
       return;
+    }
+    // The press's inks moved: pictures whose swatches name them are separated for their new
+    // drums, as for new settings (the last ready separation standing in meanwhile).
+    const inks = this.inkNames();
+    if (inks !== this.inksHeld) {
+      this.inksHeld = inks;
+      for (const pl of this.placed) pl.hold();
     }
     const r = this._plates ? this.drawPlates() : this.drawDrums(darkest);
     const pending = this.type.pending;
@@ -437,6 +454,11 @@ export class Art {
         for (const w of this.waiting.splice(0)) w();
       });
     }
+  }
+
+  /** The press's ink names, drum by drum. */
+  inkNames() {
+    return this.press.drums.map((/** @type {any} */ d) => d.inkName).join();
   }
 
   /** Every ink's plate in one pass; the press prints straight from the plates. */
