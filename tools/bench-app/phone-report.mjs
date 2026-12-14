@@ -25,7 +25,7 @@ function runFeatures(rec) {
   const a = rec.appRuns;
   const said = !a
     ? "the app's run features: not recorded (a recording from before appRuns)"
-    : `the app's run features: ${a.on ? (a.forced ? "on (forced by appruns=1)" : "on") : "off"}, board ${JSON.stringify(a.board)}, display.texture ${rec.display?.texture ?? "(none)"}`;
+    : `the app's run features: ${a.on ? (a.forced ? "on (forced by appruns=1)" : "on") : "off"}, board ${JSON.stringify(a.board)}${a.boardTakenOut ? " (taken out by the recorder: the engine rejects it)" : ""}, display.texture ${rec.display?.texture ?? "(none)"}`;
   /** @type {any[] | null} */
   let scene = null;
   const per = { frames: 0, run: 0, own: 0, fading: 0, inks: 0, screens: 0 };

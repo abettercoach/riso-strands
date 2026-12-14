@@ -1643,9 +1643,20 @@ void main() { o = texture(t, v); }`,
   };
 
   riso.artwork = Object.assign((/** @type {any[]} */ ...args) => {
-    const art = make(...args);
-    R.art = art;
     R.board = args[1]?.board ?? null;
+    /** @type {any} */
+    let art;
+    try {
+      art = make(...args);
+    } catch (e) {
+      // An engine without the board rejects it; the app passes it while its run features are on
+      // (it takes it out before taking such a release), so it's taken out here.
+      if (R.board === null || !/`board`/.test(String(e))) throw e;
+      const { board: _, ...rest } = args[1];
+      art = make(args[0], rest);
+      R.boardTakenOut = true;
+    }
+    R.art = art;
     if (QUALITY && art.press?.display) art.press.display.quality = QUALITY;
     load.created ||= Math.round(now());
     try {
@@ -2432,7 +2443,7 @@ void main() { o = texture(t, v); }`,
       display: { quality: d.quality, ppi: d.ppi, show: d.show, zoomedOut: d.zoomedOut, texture: d.texture },
       // The app's run features: on, and whether this page forced them on (appruns=1); the artwork's
       // board option; each drawn frame's scene carries every placement's run.
-      appRuns: { on: !!(/** @type {any} */ (globalThis).RISO_RUNS), forced: APPRUNS, board: R.board },
+      appRuns: { on: !!(/** @type {any} */ (globalThis).RISO_RUNS), forced: APPRUNS, board: R.board, boardTakenOut: !!R.boardTakenOut },
       inks: art.press.drums?.length,
       rate: 0.25,
       js: jsSpeed(),
