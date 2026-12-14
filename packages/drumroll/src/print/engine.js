@@ -590,6 +590,10 @@ export function createEngine(gl) {
     const n = o.config.inks;
     const clip = ask.clip !== false;
     const count = ask.draws === "count";
+    // Probes (a bench's variants, one difference each): every run with the press's rows or the
+    // press's table brick; run 0's program as one full-screen draw, no depth step; the depth step
+    // alone.
+    const probe = ask.probe ?? "";
     const vertex = DRAW_VERTEX;
     /** @type {Map<string, Prepared>} */
     const byKinds = new Map();
@@ -620,7 +624,7 @@ export function createEngine(gl) {
     // Each run's rows: the press's, or on its own sheet, with its own registration or its own
     // screens, as place.js makes them.
     const drumsOf = (/** @type {Run} */ r, /** @type {number} */ k) => {
-      if (k === 0) return st0.drums;
+      if (k === 0 || probe === "pressRows") return st0.drums;
       const mine = r.screens ?? null;
       const stk = placeOf(r, k, mine);
       const q =
@@ -676,7 +680,7 @@ export function createEngine(gl) {
                 data.set(q, at + 8 + j * 8);
                 data[at + 8 + j * 8 + 7] = 0;
               });
-            const [bx, by, bz] = tb.at[k];
+            const [bx, by, bz] = tb.at[probe === "pressTable" ? 0 : k];
             const info = at + up(drawBytes) / 4;
             data.set([bz, r.mask ?? 0, bx, by], info);
             drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
@@ -714,22 +718,25 @@ export function createEngine(gl) {
               gl.uniform1f(p.loc("uFlipY"), flip);
             };
             // The depth step.
-            gl.colorMask(false, false, false, false);
-            gl.depthMask(true);
-            gl.depthFunc(gl.ALWAYS);
-            use(prog(BASE_DEPTH_FRAGMENT, vertex));
-            range(0);
-            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-            const dp = prog(depthFragment, vertex);
-            use(dp);
-            gl.activeTexture(gl.TEXTURE0);
-            gl.bindTexture(gl.TEXTURE_2D, o.plates[run.plate]);
-            gl.bindSampler(0, null);
-            gl.uniform1i(dp.loc("uMarks"), 0);
-            for (let k = 1; k < runs.length; k++) {
-              range(k);
+            if (probe !== "one") {
+              gl.colorMask(false, false, false, false);
+              gl.depthMask(true);
+              gl.depthFunc(gl.ALWAYS);
+              use(prog(BASE_DEPTH_FRAGMENT, vertex));
+              range(0);
               gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-            }
+              const dp = prog(depthFragment, vertex);
+              use(dp);
+              gl.activeTexture(gl.TEXTURE0);
+              gl.bindTexture(gl.TEXTURE_2D, o.plates[run.plate]);
+              gl.bindSampler(0, null);
+              gl.uniform1i(dp.loc("uMarks"), 0);
+              for (let k = 1; k < runs.length; k++) {
+                range(k);
+                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+              }
+              if (probe === "depthOnly") return;
+            } else gl.disable(gl.DEPTH_TEST);
             // The print, a run at a time (those with the same kinds together).
             gl.colorMask(true, true, true, true);
             gl.depthMask(false);
@@ -748,15 +755,9 @@ export function createEngine(gl) {
               }
               return;
             }
-            const order = runs
-              .map((_, k) => k)
-              .sort((a, b) =>
-                preps[a].fragment < preps[b].fragment
-                  ? -1
-                  : preps[a].fragment > preps[b].fragment
-                    ? 1
-                    : a - b,
-              );
+            const order = (probe === "one" ? [0] : runs.map((_, k) => k)).sort((a, b) =>
+              preps[a].fragment < preps[b].fragment ? -1 : preps[a].fragment > preps[b].fragment ? 1 : a - b,
+            );
             /** @type {ReturnType<typeof program> | null} */
             let now = null;
             for (const k of order) {

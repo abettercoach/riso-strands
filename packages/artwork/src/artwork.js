@@ -217,6 +217,10 @@ export class Art {
     this._printDraws = true;
     /** With _printDraws, the clip reads only near a run's edges (false: everywhere, as one draw does). */
     this._printEdges = true;
+    /** A bench's probe of the print by run (drumroll's runSplit probe); "" none. */
+    this._printProbe = "";
+    /** With _printDraws, each run's own rows (false: the press's, the same program: a probe). */
+    this._printOwnRows = true;
     this._printRows = true;
     this._printBlock = true;
     this._printSheet = true;
@@ -394,10 +398,17 @@ export class Art {
           ? "read"
           : null;
     press._runSplit =
-      this._printDraws || rows || !this._printFold || !this._printClip || !this._printTable
+      this._printDraws ||
+      rows ||
+      !this._printFold ||
+      !this._printClip ||
+      !this._printTable ||
+      this._printProbe ||
+      !this._printOwnRows
         ? {
             ...(this._printDraws && { draws: this._printDraws }),
             ...(!this._printEdges && { edges: false }),
+            ...((this._printProbe || !this._printOwnRows) && { probe: this._printProbe || "pressRows" }),
             ...(rows && { rows }),
             ...(!this._printFold && { fold: true }),
             ...(!this._printClip && { clip: false }),
