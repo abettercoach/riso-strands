@@ -156,3 +156,5 @@ With the recorder in `tools/bench-app/` on `next/fresh` (newer than this branch'
 `.devdata/images-loop/ledger.md`, the contact sheets and example screenshots are in
 `.devdata/images-loop/look/`, and the read-out scripts are `.devdata/tools/phone-costs.py` and
 `phone-zoom.py`.
+
+Last full check: `just check` exit 0 on 2026-12-14 at a589888 (unit tests 37 + 4 + 26, browser tests 9 + 58 + 115).
