@@ -3,7 +3,19 @@
 // draws that put them on the plates.
 
 import { amountFor, batch } from "./render.js";
-import { buildScene, NO_CLIP, STRIDE } from "./scene.js";
+import { apply, buildScene, NO_CLIP, placementXf, STRIDE } from "./scene.js";
+
+/**
+ * A run the print reads, and where its placement is.
+ * @typedef {object} RunAt
+ * @property {import("./artwork.js").Run} run
+ * @property {[number, number]} corner Its artwork's origin on the canvas, CSS px.
+ * @property {number} turn Radians.
+ * @property {number} scale Its size on the canvas against the press's sheet's (its scale, times
+ *   the zoom unless it's pinned).
+ * @property {boolean} pinned
+ * @property {number} mask The drums it prints with, a bit each.
+ */
 
 /**
  * Whether the print reads a placement's run: anything but its tint (which pass 2 prints) set
@@ -22,7 +34,7 @@ function printsOwn(run, press) {
 /**
  * The frame of what an artwork has placed, from its scene.
  * @param {any} art An artwork (riso.artwork(press, …)).
- * @returns {() => {frame: import("drumroll/draw").Frame, batches: number, kept: number, allPinned: boolean, anyPinned: boolean, settled: number, runs: (import("./artwork.js").Run | null)[]}}
+ * @returns {() => {frame: import("drumroll/draw").Frame, batches: number, kept: number, allPinned: boolean, anyPinned: boolean, settled: number, runs: (RunAt | null)[]}}
  */
 export function frameBuilder(art) {
   const press = art.press;
@@ -131,7 +143,7 @@ export function frameBuilder(art) {
       return x1 > 0 && y1 > 0 && x0 < p.width && y0 < p.height;
     };
     // With runs, a placement's tint, and the run number of one whose run the print reads.
-    /** @type {(import("./artwork.js").Run | null)[]} */
+    /** @type {(RunAt | null)[]} */
     const runs = [null];
     const runOf = new Uint32Array(C);
     const tintOf = new Float32Array(C).fill(1);
@@ -151,12 +163,27 @@ export function frameBuilder(art) {
       // Only a paper carries a run onto the plates (pass 1), so a placement is numbered if it
       // has one on the canvas.
       const shows = new Uint8Array(C);
-      for (const it of items)
+      const mask = new Uint8Array(C);
+      for (const it of items) {
         if (!shows[it.placement] && isPaper(it) && onCanvas(it)) shows[it.placement] = 1;
+        it.ink.amounts.forEach((/** @type {number} */ a, /** @type {number} */ j) => {
+          if (a > 0) mask[it.placement] |= 1 << j;
+        });
+      }
       for (let c = C - 1; c >= 0; c--) {
-        if (!shows[c] || !printsOwn(art.placed[c].run, press)) continue;
+        const pl = art.placed[c];
+        if (!shows[c] || !printsOwn(pl.run, press)) continue;
         runOf[c] = runs.length;
-        runs.push(art.placed[c].run);
+        const { t, toCanvas } = placementXf(pl, ctx);
+        const corner = toCanvas(...apply(t, 0, 0));
+        runs.push({
+          run: pl.run,
+          corner,
+          turn: t.angle,
+          scale: pl.scale * (pl.pinned ? 1 : v.zoom),
+          pinned: !!pl.pinned,
+          mask: mask[c],
+        });
       }
     }
     // Floats an instance in `place`.

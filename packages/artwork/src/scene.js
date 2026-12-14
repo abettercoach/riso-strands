@@ -136,6 +136,40 @@ function child(
  */
 
 /**
+ * A placement's artwork → drawing transform, and drawing → canvas (CSS px).
+ * @param {Placement} pl
+ * @param {{W: number, H: number, k: number, units: string, view: {x: number, y: number, zoom: number}}} ctx
+ * @returns {{t: Xf, toCanvas: (x: number, y: number) => [number, number]}}
+ */
+export function placementXf(pl, ctx) {
+  const art = pl.artwork;
+  const pinned = pl.pinned;
+  const { W, H, k, view } = ctx;
+  const unitScale =
+    INCHES[/** @type {keyof typeof INCHES} */ (art.units ?? "px")] /
+    INCHES[/** @type {keyof typeof INCHES} */ (pinned ? "px" : ctx.units)];
+  const s = unitScale * pl.scale * (pinned ? 1 : k);
+  const ox = -W / 2 + pl.x * (pinned ? 1 : k);
+  const oy = -H / 2 + pl.y * (pinned ? 1 : k);
+  const toCanvas = pinned
+    ? (/** @type {number} */ x, /** @type {number} */ y) =>
+        /** @type {[number, number]} */ ([x + W / 2, y + H / 2])
+    : (/** @type {number} */ x, /** @type {number} */ y) =>
+        /** @type {[number, number]} */ ([
+          (x + W / 2 - view.x * k) * view.zoom,
+          (y + H / 2 - view.y * k) * view.zoom,
+        ]);
+  // Turns about the root frame's center (or the artwork's origin).
+  const root = art.items.length === 1 && art.items[0].type === "frame" ? art.items[0] : null;
+  const cx = root ? (root.x ?? 0) + root.w / 2 : 0;
+  const cy = root ? (root.y ?? 0) + root.h / 2 : 0;
+  const a = (pl.rotate ?? 0) * D2R;
+  const ca = Math.cos(a);
+  const sa = Math.sin(a);
+  return { t: xf(s, a, ox + s * (cx - (ca * cx - sa * cy)), oy + s * (cy - (sa * cx + ca * cy))), toCanvas };
+}
+
+/**
  * Builds the instances for a list of placements.
  * @param {Placement[]} placements
  * @param {SceneContext} ctx
@@ -280,29 +314,12 @@ export function buildScene(placements, ctx) {
    * @returns {Xf} Its artwork → drawing transform.
    */
   function begin(pl) {
-    const art = pl.artwork;
     pinned = pl.pinned;
-    const { W, H, k, view } = ctx;
-    const unitScale =
-      INCHES[/** @type {keyof typeof INCHES} */ (art.units ?? "px")] /
-      INCHES[/** @type {keyof typeof INCHES} */ (pinned ? "px" : ctx.units)];
-    const s = unitScale * pl.scale * (pinned ? 1 : k);
-    const ox = -W / 2 + pl.x * (pinned ? 1 : k);
-    const oy = -H / 2 + pl.y * (pinned ? 1 : k);
-    toCanvas = pinned
-      ? (x, y) => [x + W / 2, y + H / 2]
-      : (x, y) => [(x + W / 2 - view.x * k) * view.zoom, (y + H / 2 - view.y * k) * view.zoom];
-    // Turns about the root frame's center (or the artwork's origin).
-    const root = art.items.length === 1 && art.items[0].type === "frame" ? art.items[0] : null;
-    const cx = root ? (root.x ?? 0) + root.w / 2 : 0;
-    const cy = root ? (root.y ?? 0) + root.h / 2 : 0;
-    const a = (pl.rotate ?? 0) * D2R;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    const t = xf(s, a, ox + s * (cx - (ca * cx - sa * cy)), oy + s * (cy - (sa * cx + ca * cy)));
+    const m = placementXf(pl, ctx);
+    toCanvas = m.toCanvas;
     clip = [0, 0, NO_CLIP, NO_CLIP, 0, 0];
     mask = [0, 0];
-    return t;
+    return m.t;
   }
 
   // What hides type (ADR-0017): solid rects that clear every drum under them (paper, or knocked
