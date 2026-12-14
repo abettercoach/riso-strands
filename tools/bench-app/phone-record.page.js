@@ -40,6 +40,9 @@
   // on with `window.RISO_RUNS`, set from its own address before its engine loads (off under
   // engine=beta); this script runs after that and before the app's own scripts read it.
   const APPRUNS = new URLSearchParams(location.search).get("appruns") === "1";
+  // ?runsoff=1: the engine's run features off (art._runs false) from the start, whatever the app
+  // gives it.
+  const RUNSOFF = new URLSearchParams(location.search).get("runsoff") === "1";
   if (APPRUNS) /** @type {any} */ (globalThis).RISO_RUNS = true;
   // ?deck=made: the app's own deck, its values given their own inks and screens as its deck maker
   // allows (per drum an ink name or null, a screen { kind, lpi, angle } or null): every third value
@@ -1701,6 +1704,7 @@ void main() { o = texture(t, v); }`,
       R.boardTakenOut = true;
     }
     R.art = art;
+    if (RUNSOFF) art._runs = false;
     if (QUALITY && art.press?.display) art.press.display.quality = QUALITY;
     load.created ||= Math.round(now());
     try {
@@ -2168,7 +2172,7 @@ void main() { o = texture(t, v); }`,
   const RUNS_AB = /^runs(Tint|Number|Band|Print)?$/.test(AB ?? "");
   // ab=printRows, printBlock, printSheet, printClip or printTable: one part of the print's run
   // work (the engine's art._print<Part>; only the print changes, so nothing is emitted again).
-  const PRINT_AB = /^print(Rows|Block|Sheet|Fold|Clip|Table|Draws|Edges|OwnRows)$/.test(AB ?? "");
+  const PRINT_AB = /^print(Rows|Block|Sheet|Fold|Clip|Table|Draws|Edges|OwnRows|Twice|Flat|TableTex|TableMath|PinFetch|RunsProgram)$/.test(AB ?? "");
   // ab=same flips a flag nothing reads, with changed() as the run switches do: both halves do the
   // same work, so its on − off is the measure's own spread (an A/A).
   const SAME_AB = AB === "same";
@@ -2919,6 +2923,7 @@ void main() { o = texture(t, v); }`,
     }
     return calls;
   };
+  R.glCalls = glCalls;
   globalThis.__printBench = async (/** @type {any} */ opts) => {
     const art = R.art;
     const press = art.press;

@@ -56,6 +56,87 @@ const stat = (/** @type {number[]} */ v) => {
   return { m, ci: (t * sd) / Math.sqrt(v.length) };
 };
 
+if (opt.switches) {
+  // Each probe's switch, on and off (and on again): whether it flips, the print's bytes against
+  // on, the engine's prints a frame, the plate engine's GL calls against on's, the 3D table bound.
+  const res = await page.evaluate(async () => {
+    const R = globalThis.__phoneRecord;
+    const art = R.art;
+    const press = art.press;
+    const gl = art.p.drawingContext;
+    const engine = press.plateEngine();
+    const settle = async () => {
+      for (let i = 0; i < 30; i++) {
+        art.moved();
+        art.draw();
+        press.lastKey = "";
+        press.print();
+        await new Promise((ok) => setTimeout(ok, 15));
+      }
+    };
+    const look = async () => {
+      await settle();
+      const b0 = engine.stats.byRun;
+      art.moved();
+      art.draw();
+      press.lastKey = "";
+      const calls = R.glCalls(gl, engine, () => press.print());
+      const prints = engine.stats.byRun - b0;
+      const w = Math.floor(press.cache.width * press.cache.density);
+      const h = Math.floor(press.cache.height * press.cache.density);
+      const px = new Uint8Array(w * h * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, press.cache.framebuffer);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const names = calls.map(([n]) => n).join(",");
+      const t3 = calls.filter(([n, a]) => n === "bindTexture" && a[0] === gl.TEXTURE_3D && a[1]).map(([, a]) => a[1]);
+      return { px, prints, names, t3, n: calls.length, draws: calls.filter(([n]) => n === "drawArrays").length };
+    };
+    const diff = (/** @type {Uint8Array} */ a, /** @type {Uint8Array} */ b) => {
+      let d = 0;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d++;
+      return d;
+    };
+    const colours = (/** @type {Uint8Array} */ a) => {
+      const s = new Set();
+      for (let i = 0; i < a.length && s.size < 9; i += 4) s.add((a[i] << 16) | (a[i + 1] << 8) | a[i + 2]);
+      return s.size;
+    };
+    const out = [];
+    for (const [name, runs] of [["_printTwice", true], ["_printTwice", false], ["_printFlat", true], ["_printTableTex", true], ["_printTableMath", true], ["_printPinFetch", true], ["_printRunsProgram", true]]) {
+      const was = art[name];
+      art._runs = runs;
+      art.changed();
+      art[name] = true;
+      const on = await look();
+      art[name] = false;
+      const off = await look();
+      art[name] = true;
+      const again = await look();
+      art[name] = was;
+      out.push({
+        name: `${name}${runs ? "" : " (runs off)"}`,
+        bytesOffVsOn: diff(on.px, off.px),
+        bytesOnVsOn: diff(on.px, again.px),
+        printsOn: on.prints,
+        printsOff: off.prints,
+        drawsOn: on.draws,
+        drawsOff: off.draws,
+        sameCalls: on.names === off.names,
+        callsOn: on.n,
+        callsOff: off.n,
+        same3D: on.t3.length === off.t3.length && on.t3.every((t, i) => t === off.t3[i]),
+        coloursOff: colours(off.px),
+      });
+    }
+    art._runs = true;
+    art.changed();
+    return out;
+  });
+  for (const r of res) console.log(JSON.stringify(r));
+  await browser.close();
+  process.exit(0);
+}
 if (opt.getters) {
   // Each state read the print makes, timed just after the artwork is drawn (what the GPU process
   // still has to take in is waited for if the read goes to it) and again straight after.
