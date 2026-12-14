@@ -425,8 +425,6 @@ export class Art {
         press.drumDensity(),
         darkest,
         press.drums.map((/** @type {any} */ d) => d.version),
-        // (A drum's ink changing doesn't draw into it: named inks move.)
-        this.inkNames(),
         this.inkSpread,
         this._plates,
       ]);
