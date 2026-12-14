@@ -2421,6 +2421,10 @@ void main() { o = texture(t, v); }`,
           depth: g.getParameter(g.DEPTH_BITS),
           stencil: g.getParameter(g.STENCIL_BITS),
           platesRG: R.platesRG ?? 0,
+          // The limits that decide the artwork's one pass (an attachment an ink, and the marks).
+          drawBuffers: g.getParameter(g.MAX_DRAW_BUFFERS),
+          attachments: g.getParameter(g.MAX_COLOR_ATTACHMENTS),
+          textureUnits: g.getParameter(g.MAX_TEXTURE_IMAGE_UNITS),
           // The canvas's own pixels, and the print's.
           size: [g.drawingBufferWidth, g.drawingBufferHeight],
           print: art.press?.cache ? [art.press.cache.width * art.press.cache.density, art.press.cache.height * art.press.cache.density] : null,
