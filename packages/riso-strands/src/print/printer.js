@@ -47,7 +47,9 @@ export function createPrinter(p, config, state) {
 
   /** Bakes the still fields again when the view leaves the baked area or crosses a zoom step. */
   function bake(/** @type {number[]} */ size) {
-    const region = bakeRegion(state, size, baked);
+    // The baked fields are texture: anchored where the texture is (display.texture).
+    const at = { ...state, view: state.textureView ?? state.view };
+    const region = bakeRegion(at, size, baked);
     if (region !== baked) {
       state.bakeAt = { tu: region.tu, pu: region.pu };
       for (let k = 0; k < bakes.length; k++) {
@@ -57,7 +59,7 @@ export function createPrinter(p, config, state) {
       baked = region;
     }
     state.bake = bakes;
-    state.bakeAt = { ...state.bakeAt, ...bakeTransform(state, region) };
+    state.bakeAt = { ...state.bakeAt, ...bakeTransform(at, region) };
   }
 
   /** Frees the bake framebuffers. */
