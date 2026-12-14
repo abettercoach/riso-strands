@@ -136,6 +136,8 @@ export function frameBuilder(art) {
     const runOf = new Uint32Array(C);
     const tintOf = new Float32Array(C).fill(1);
     let withRuns = false;
+    // Parts of runs, each an internal switch for A/Bs (artwork.js).
+    const tintOn = art._runsTint !== false;
     if (art._runs) {
       for (let c = 0; c < C; c++) {
         const run = art.placed[c].run;
@@ -145,7 +147,7 @@ export function frameBuilder(art) {
         if (tintOf[c] !== 1 || printsOwn(run, press)) withRuns = true;
       }
     }
-    if (withRuns) {
+    if (withRuns && art._runsNumber !== false) {
       // Only a paper carries a run onto the plates (pass 1), so a placement is numbered if it
       // has one on the canvas.
       const shows = new Uint8Array(C);
@@ -219,7 +221,7 @@ export function frameBuilder(art) {
     const batches = batch(items, p.width, p.height);
     // With runs numbered, every paper again after the rest, for pass 1's second step.
     let rimCount = 0;
-    if (runs.length > 1) for (const it of items) if (isPaper(it)) rimCount++;
+    if (runs.length > 1 && art._runsBand !== false) for (const it of items) if (isPaper(it)) rimCount++;
     const instances = new Float32Array((count + rimCount) * STRIDE);
     const depth = new Float32Array((count + rimCount) * S);
     /** @type {import("drumroll/draw").Draw[]} */
@@ -308,6 +310,8 @@ export function frameBuilder(art) {
         instances,
         place: depth,
         runs: withRuns,
+        tint: withRuns && tintOn,
+        numbered: runs.length > 1,
         rims: rimCount ? { start: count, count: rimCount } : null,
         view: /** @type {[number, number, number]} */ ([v.x * k, v.y * k, v.zoom]),
         draws,

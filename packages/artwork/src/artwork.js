@@ -193,6 +193,15 @@ export class Art {
      * placement had a run, as before runs. Flip it with changed().
      */
     this._runs = true;
+    /**
+     * Parts of runs, for A/Bs of what each costs (each false: that part left out, the rest as it
+     * is; flip with changed()): the tint in pass 2, numbering runs, pass 1's second step (the band
+     * up to each paper's edge), and the print reading the run.
+     */
+    this._runsTint = true;
+    this._runsNumber = true;
+    this._runsBand = true;
+    this._runsPrint = true;
     /** Bumped by changed(): nothing emitted before is kept. */
     this.epoch = 0;
     /** @type {ReturnType<typeof createDrawing> | null} */
@@ -372,6 +381,10 @@ export class Art {
         this.inkSpread,
         this._plates,
         this._runs,
+        this._runsTint,
+        this._runsNumber,
+        this._runsBand,
+        this._runsPrint,
       ]);
     if (key() === this.lastKey) {
       this.stats.drawn = false;
@@ -409,7 +422,7 @@ export class Art {
     // The print reads the cut mark, and the pinned mark once anything is pinned.
     press.cutUsed = true;
     if (built.anyPinned) press.pinnedUsed = true;
-    press.setPlates(plates.textures, built.runs);
+    press.setPlates(plates.textures, this._runsPrint ? built.runs : [null]);
     if (old && old !== plates) old.remove();
     return {
       batches: built.batches,

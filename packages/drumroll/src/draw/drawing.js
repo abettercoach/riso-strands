@@ -54,7 +54,9 @@ export const MASK_ROW = 15;
  * @property {Float32Array} instances ROW floats per instance.
  * @property {Float32Array} place Per instance: its placement's depth (0 near to 1 far) and 1 if
  *   it's pinned (else it's under the view); with `runs`, then its run number and tint.
- * @property {boolean} [runs] Four floats an instance in `place`, and the passes' runs variants.
+ * @property {boolean} [runs] Four floats an instance in `place`.
+ * @property {boolean} [tint] Pass 2 multiplies each instance's ink by its tint (needs `runs`).
+ * @property {boolean} [numbered] Pass 1 writes run numbers in two bytes (the papers' `run`).
  * @property {{start: number, count: number} | null} [rims] With runs: instances (after those the
  *   draws use) that pass 1's second step draws, each a paper at its pass-1 depth, back to front.
  * @property {[number, number, number]} view The press's view: its corner in drawing px, its zoom.
@@ -279,8 +281,8 @@ export function createDrawing(gl) {
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LESS);
         gl.disable(gl.BLEND);
-        gl.colorMask(true, true, true, !!f.runs);
-        const pp = paperProgram(n, !!f.runs);
+        gl.colorMask(true, true, true, !!f.numbered);
+        const pp = paperProgram(n, !!f.numbered);
         gl.useProgram(pp.program);
         gl.uniform2f(pp.loc("uCss"), f.css[0], f.css[1]);
         gl.uniform1f(pp.loc("uFlipY"), flip);
@@ -316,7 +318,7 @@ export function createDrawing(gl) {
         gl.depthFunc(gl.LEQUAL);
         gl.depthMask(false);
         gl.enable(gl.BLEND);
-        const sp = shapeProgram(n, !!o.own, !!f.runs);
+        const sp = shapeProgram(n, !!o.own, !!f.tint);
         gl.useProgram(sp.program);
         gl.uniform2f(sp.loc("uCss"), f.css[0], f.css[1]);
         gl.uniform1f(sp.loc("uFlipY"), flip);
