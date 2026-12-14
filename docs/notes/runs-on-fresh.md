@@ -400,5 +400,19 @@ No limit on a card's run (the owner, 2026-12-14):
   group costs the artwork +0.10 ms and the print after it +0.10 (the app's 12 drag moments).
   Before, such a press drew each drum in a pass of its own, with no marks plate and so no runs.
 
-Cost, the Mac (the app's 12 drag moments, read-back): print on − off +0.19 ± 0.02 ms (rf-a3: +0.02),
+(d) screens (ba42d8f to 7012274, engine `rf-d`): a run's `screens` per drum; where the runs on
+screen use more than one kind on a drum the print chooses per pixel by the run's code (kept with
+its invert flag in its rows), else every source is as before (80 configurations without runs, 128
+with). A combination the print hasn't compiled is built in idle time (on the GPU's own thread where
+the browser has KHR_parallel_shader_compile) with the press's screens standing in, and the
+artwork's `stats.pending` is true meanwhile. #192 as there: bayer 0, its own screens 0 (the press's
+49), its neighbour 0, changed 55, overlapping 0 and 0, no rows made; the stand-in 0, then its own
+after 6 frames. The app's fixed scenes: rf-d = rf-c2 (no shipped value has screens).
+
+A made deck without changing the app: the recorder's `?deck=made` rewrites the deck file the app
+fetches, in the page: every third value the deck's, the others in one of two ink sets with two
+screen kind combinations (up to 2, 3 and 2 kinds on drums 0, 1 and 2). Mac, its recording, print on
+− off +0.36 ± 0.04 ms, against +0.17 ± 0.03 for the shipped deck.
+
+, read-back): print on − off +0.19 ± 0.02 ms (rf-a3: +0.02),
 the artwork's unchanged. The phone: plan `rf-c`, guess in the runs-loop ledger.
