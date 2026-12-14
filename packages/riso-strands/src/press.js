@@ -131,6 +131,9 @@ function makeView(display, start = {}) {
  * @property {number} scale Its size against the press's sheet at this zoom.
  * @property {boolean} pinned
  * @property {number} mask The drums it prints with, a bit each.
+ * @property {number[]} [box] For the print by run: a box holding its run's pixels, target pixels.
+ * @property {number[][]} [edges] Its papers' edges and those of cards over it, target pixels.
+ * @property {number} [margin] How far past its box those were looked for, target pixels.
  * @typedef {"print" | number | string} ViewShow
  * @typedef {object} PressView Where you're looking (ADR-0009, ADR-0013).
  * @property {number} x The sheet position at the canvas's left edge, in the press's units.
@@ -322,10 +325,10 @@ export class Press {
      * buffers: `versions` is each drum's version when they were drawn, `unpacked` whether the
      * drums' buffers have them yet, `runs` what their run numbers stand for. Internal: see
      * setPlates().
-     * @type {{textures: WebGLTexture[], versions: number[], unpacked: boolean, runs: (PlateRun | null)[]} | null}
+     * @type {{textures: WebGLTexture[], versions: number[], unpacked: boolean, runs: (PlateRun | null)[], depth?: {renderbuffer: WebGLRenderbuffer, width: number, height: number}} | null}
      */
     this.plates = null;
-    /** Internal, for A/Bs: which parts of the print's run work to leave out (drumroll runSplit, set by the artwork). @type {object | null} */
+    /** Internal, for A/Bs: which parts of the print's run work to leave out (drumroll runSplit, set by the artwork). @type {any} */
     this._runSplit = null;
     /** The last print with runs' own screens printed the press's while their print compiles. */
     this._screensPending = false;
@@ -439,8 +442,10 @@ export class Press {
    * @param {WebGLTexture[]} textures
    * @param {(PlateRun | null)[]} [runs] By run number, what the marks plate's run numbers stand
    *   for (null: the press's own, as run 0 always is).
+   * @param {{renderbuffer: WebGLRenderbuffer, width: number, height: number}} [depth] The plates'
+   *   depth buffer, which the print may use after them (drumroll's print by run).
    */
-  setPlates(textures, runs = [null]) {
+  setPlates(textures, runs = [null], depth = undefined) {
     for (const d of this.drums) {
       d.writes = [];
       d.fresh = false;
@@ -451,6 +456,7 @@ export class Press {
       versions: this.drums.map((d) => d.version),
       unpacked: false,
       runs: runs.length ? runs : [null],
+      depth,
     };
   }
 
@@ -791,6 +797,7 @@ export class Press {
           state: this.state,
           runs: this.plateRuns(plates.runs, k, pd, jitter),
           plates: plates.textures,
+          ...(this._runSplit?.draws && plates.depth && { depth: plates.depth }),
           target: {
             fb: this.cache.framebuffer,
             width: Math.floor(this.cache.width * this.cache.density),
@@ -885,6 +892,7 @@ export class Press {
           turn: e.turn,
           scale: e.scale,
           pinned: e.pinned,
+          ...(e.box && { box: e.box, edges: e.edges, margin: e.margin }),
         },
         ownSheet: !!run.ownSheet,
         pivot: !!reg,

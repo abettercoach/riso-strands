@@ -15,7 +15,14 @@ import { apply, buildScene, NO_CLIP, placementXf, STRIDE } from "./scene.js";
  *   the zoom unless it's pinned).
  * @property {boolean} pinned
  * @property {number} mask The drums it prints with, a bit each.
+ * @property {number[]} [box] For the print by run (drumroll's RunFrame): a box holding every pixel
+ *   of its run, target pixels.
+ * @property {number[][]} [edges] Its papers' edges and those of cards over it near its box.
+ * @property {number} [margin] How far past its box those were looked for, target pixels.
  */
+
+/** How far past a run's box the print by run looks for cards over it, CSS px. */
+const EDGE_MARGIN = 24;
 
 /**
  * Whether the print reads a placement's run: anything but its tint (which pass 2 prints) set
@@ -179,12 +186,73 @@ export function frameBuilder(art) {
           if (a > 0) mask[it.placement] |= 1 << j;
         });
       }
+      // Each owned item where it lands, target pixels: a rounded rect (centre, half sizes, cos
+      // and sin of its turn, corner radius), and its clip's where it has one (what it owns is
+      // inside both, so a pixel far from both edges is far from its own), and its box, as
+      // onCanvas puts it there.
+      const pd = press.density();
+      /** @type {{e: number[][], box: number[]}[][]} */
+      const rects = Array.from({ length: C }, () => []);
+      for (const it of items) {
+        if (!art._printDraws || !owns(it)) continue;
+        const o = it.start * STRIDE;
+        const pinned = art.placed[it.placement].pinned;
+        const zoom = (pinned ? 1 : v.zoom) * pd;
+        const vx = pinned ? 0 : v.x * ctx.k;
+        const vy = pinned ? 0 : v.y * ctx.k;
+        const cs = Math.cos(flat[o + 12]);
+        const sn = Math.sin(flat[o + 12]);
+        const [cx, cy, w, h] = [flat[o + 13], flat[o + 14], flat[o + 3], flat[o + 4]];
+        const lx = flat[o + 1] + w / 2 - cx;
+        const ly = flat[o + 2] + h / 2 - cy;
+        const X = (cx + cs * lx - sn * ly + p.width / 2 - vx) * zoom;
+        const Y = (cy + sn * lx + cs * ly + p.height / 2 - vy) * zoom;
+        const [hx, hy] = [(w / 2) * zoom, (h / 2) * zoom];
+        const ex = Math.abs(cs) * hx + Math.abs(sn) * hy;
+        const ey = Math.abs(sn) * hx + Math.abs(cs) * hy;
+        const e = [[X, Y, hx, hy, cs, sn, Math.min(flat[o + 5], 0.5 * Math.min(w, h)) * zoom]];
+        if (flat[o + 29] < NO_CLIP || flat[o + 30] < NO_CLIP) {
+          const [qx, qy, qw, qh, qa, qr] = flat.subarray(o + 27, o + 33);
+          const q = [
+            (qx + p.width / 2 - vx) * zoom,
+            (qy + p.height / 2 - vy) * zoom,
+            Math.min(qw, 1e6) * zoom,
+            Math.min(qh, 1e6) * zoom,
+            Math.cos(qa),
+            Math.sin(qa),
+            Math.min(qr, qw, qh) * zoom,
+          ];
+          // A frame's clip is often its paper: then one edge.
+          if (q.some((v, j) => Math.abs(v - e[0][j]) > 0.01)) e.push(q);
+        }
+        rects[it.placement].push({ e, box: [X - ex, Y - ey, X + ex, Y + ey] });
+      }
+      const margin = EDGE_MARGIN * pd;
       for (let c = C - 1; c >= 0; c--) {
         const pl = art.placed[c];
         if (!shows[c] || !printsOwn(pl.run, press)) continue;
         runOf[c] = runs.length;
         const { t, toCanvas } = placementXf(pl, ctx);
         const corner = toCanvas(...apply(t, 0, 0));
+        // Its box, a pixel over for the edges' antialiasing; its own edges, and those of the
+        // cards over it that come near.
+        const box = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const q of rects[c]) {
+          box[0] = Math.min(box[0], q.box[0] - 2);
+          box[1] = Math.min(box[1], q.box[1] - 2);
+          box[2] = Math.max(box[2], q.box[2] + 2);
+          box[3] = Math.max(box[3], q.box[3] + 2);
+        }
+        const edges = rects[c].flatMap((q) => q.e);
+        for (let d = c + 1; d < C; d++)
+          for (const q of rects[d])
+            if (
+              q.box[0] < box[2] + margin &&
+              q.box[2] > box[0] - margin &&
+              q.box[1] < box[3] + margin &&
+              q.box[3] > box[1] - margin
+            )
+              edges.push(...q.e);
         runs.push({
           run: pl.run,
           corner,
@@ -192,6 +260,7 @@ export function frameBuilder(art) {
           scale: pl.scale * (pl.pinned ? 1 : v.zoom),
           pinned: !!pl.pinned,
           mask: mask[c],
+          ...(rects[c].length && { box, margin, edges }),
         });
       }
     }

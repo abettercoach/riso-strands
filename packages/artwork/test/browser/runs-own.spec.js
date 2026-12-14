@@ -728,6 +728,8 @@ test("the print's run-work switches: each compiles; the runs texture prints as t
        { type: "ellipse", x: 10, y: 10, w: 100, h: 100, inks: { 0: 0.5, 2: 0.3 } },
        { type: "rect", x: 20, y: 40, w: 80, h: 60, inks: { 1: 0.6 } } ] }] };
      const art = riso.artwork(press);
+     // The switches are of the print that reads each pixel's run.
+     art._printDraws = false;
      art.place(card, { x: 20, y: 30, pinned: true, run: { ownSheet: true } });
      art.place(card, { x: 170, y: 40, pinned: true, rotate: 12, run: { ownSheet: true, inks: ["teal", null, null], registration: [{ offset: [2, 1] }] } });
      // Its own screens on its own sheet: drum 0 a line among the press's dots, drum 2 its own ruling.
@@ -783,6 +785,7 @@ test("past what the uniform block holds the runs move to the runs texture mid-se
        { type: "rect", x: 0, y: 0, w: 10, h: 10, swatch: "paper", knockout: true },
        { type: "rect", x: 2, y: 2, w: 6, h: 6, inks: { 0: 0.4 } } ] }] };
      const art = riso.artwork(press);
+     art._printDraws = false;
      art.place(big, { x: 10, y: 10, pinned: true, rotate: 8, run: { ownSheet: true, inks: ["blue", null] } });
      // Small cards on their own sheets, away from the big one: 3 vec4s each.
      const slots = [];
@@ -813,4 +816,83 @@ test("past what the uniform block holds the runs move to the runs texture mid-se
   expect(r.textureAfter).toBe(1);
   expect(r.waited).toBe(0);
   expect(r.most).toBeLessThanOrEqual(1);
+});
+
+test("the print by run: each pixel printed once, by the run the marks plate gives it, and as the print that reads each pixel's run", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(420, 320);
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const W = p.width, H = p.height;
+     const gl = p.drawingContext;
+     const read = (fb, w, h) => { const was = gl.getParameter(gl.FRAMEBUFFER_BINDING); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); const a = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a); gl.bindFramebuffer(gl.FRAMEBUFFER, was); return a; };
+     const readTex = (t, w, h) => { const fb = gl.createFramebuffer(); const was = gl.getParameter(gl.FRAMEBUFFER_BINDING); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, was); const a = read(fb, w, h); gl.deleteFramebuffer(fb); return a; };
+     // The press's misregistration and every effect stay (they carry ink across the edges the
+     // clip guards); the boil doesn't move.
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue"], screens: ["dot", "line", "dot"], units: "px", seed: 5 });
+     press.boil.rate = 0; press.boil.registration = 0;
+     const eng = press.plateEngine();
+     const card = (w, h) => ({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w, h, corner: 8, clip: false, items: [
+       { type: "rect", x: 0, y: 0, w, h, swatch: "paper", knockout: true },
+       { type: "rect", x: 0, y: 0, w: w * 0.6, h: h * 0.7, inks: { 0: 0.8 } },
+       { type: "ellipse", x: w * 0.2, y: h * 0.3, w: w * 0.8, h: h * 0.7, inks: { 1: 0.7, 2: 0.4 } } ] }] });
+     // Prints until the print asked for is the one done (the draws by run wait for their programs).
+     const shot = async (art, mode) => {
+       art._printDraws = mode;
+       for (let i = 0; i < 300; i++) {
+         art.lastKey = ""; art.draw(); const b = eng.stats.byRun; press.print(); await tick();
+         if (i >= 2 && !art.stats.pending && (eng.stats.byRun > b) === !!mode) break;
+       }
+       return mode === "count" ? read(press.cache.framebuffer, W, H) : read(null, W, H);
+     };
+     const check = async (art) => {
+       const by = eng.stats.byRun;
+       const count = await shot(art, "count");
+       const marks = readTex(art.plates.textures[press.drums.length], art.plates.width, art.plates.height);
+       let twice = 0, none = 0, other = 0;
+       for (let i = 0; i < W * H; i++) {
+         const c = count[4 * i];
+         if (c === 0) none++; else if (c > 1) twice++;
+         else if (count[4 * i + 1] + 256 * count[4 * i + 2] !== marks[4 * i + 2] + 256 * marks[4 * i + 3]) other++;
+       }
+       const a = await shot(art, true), b = await shot(art, false);
+       let bytes = 0, most = 0, sum = 0;
+       for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); sum += d; if (d > 1) bytes++; most = Math.max(most, d); }
+       return { runs: art.stats.runs, twice, none, other, mean: sum / a.length, bytes, most, byRun: eng.stats.byRun > by };
+     };
+     return (async () => {
+       const out = {};
+       // A pile: rotated cards in runs of their own (inks, sheet, registration, screens), a card
+       // without a run over them and one under, part of one off the canvas, under a zoomed view.
+       let art = riso.artwork(press);
+       art.place(card(160, 120), { x: 30, y: 40, rotate: 4 });
+       art.place(card(160, 120), { x: 60, y: 60, rotate: -6, run: { ownSheet: true, inks: ["teal", null, null] } });
+       art.place(card(150, 110), { x: 140, y: 90, rotate: 9, run: { ownSheet: true, registration: [{ offset: [3, -2] }, null, { rotation: 0.4 }] } });
+       art.place(card(120, 100), { x: 120, y: 30, rotate: 0, run: { screens: [{ kind: "line", lpi: 30, angle: 20 }, null, null] } });
+       art.place(card(140, 100), { x: 200, y: 150, rotate: -3 });
+       art.place(card(140, 120), { x: 330, y: 200, rotate: 15, run: { ownSheet: true, inks: [null, "yellow", null] } });
+       art.place(card(90, 70), { x: 10, y: 220, pinned: true, rotate: 30, run: { ownSheet: true, screens: [null, null, { kind: "bayer", lpi: 20 }] } });
+       press.view = { x: -10, y: 5, zoom: 0.9 };
+       out.pile = await check(art);
+       art.remove();
+       // Many small cards on their own sheets: more runs than the per-pixel print's block holds.
+       press.view = { x: 0, y: 0, zoom: 1 };
+       art = riso.artwork(press);
+       for (let y = 0; y < 300; y += 14) for (let x = 0; x < 400; x += 14) art.place(card(12, 12), { x: x + 2, y: y + 2, rotate: (x + y) % 7, run: { ownSheet: true } });
+       out.many = await check(art);
+       return out;
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  for (const s of [r.pile, r.many]) {
+    expect(s.byRun).toBe(true);
+    expect(s.twice).toBe(0);
+    expect(s.none).toBe(0);
+    expect(s.other).toBe(0);
+    expect(s.mean).toBeLessThan(0.05);
+  }
+  expect(r.pile.runs).toBe(5);
+  expect(r.many.runs).toBeGreaterThan(400);
 });

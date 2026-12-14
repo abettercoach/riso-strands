@@ -209,8 +209,14 @@ export class Art {
      * the runs in the uniform block while they fit (false: in the runs texture however few), an
      * own sheet's rows worked out per pixel (false: read, five vec4s an ink, as place.js makes
      * them; _printFold false: folded on the CPU, two vec4s an ink), the clip reads, and the run's
-     * own overprint table (false: run 0's).
+     * own overprint table (false: run 0's). _printDraws: the print drawn once per run, every run's
+     * values uniform in its draw, each pixel printed by the run the marks plate gives it (the depth
+     * test against each run's depth); false: one draw, each pixel reading its run's (the rows,
+     * block, sheet and fold switches are of that).
      */
+    this._printDraws = true;
+    /** With _printDraws, the clip reads only near a run's edges (false: everywhere, as one draw does). */
+    this._printEdges = true;
     this._printRows = true;
     this._printBlock = true;
     this._printSheet = true;
@@ -388,8 +394,10 @@ export class Art {
           ? "read"
           : null;
     press._runSplit =
-      rows || !this._printFold || !this._printClip || !this._printTable
+      this._printDraws || rows || !this._printFold || !this._printClip || !this._printTable
         ? {
+            ...(this._printDraws && { draws: this._printDraws }),
+            ...(!this._printEdges && { edges: false }),
             ...(rows && { rows }),
             ...(!this._printFold && { fold: true }),
             ...(!this._printClip && { clip: false }),
@@ -461,7 +469,11 @@ export class Art {
     // The print reads the cut mark, and the pinned mark once anything is pinned.
     press.cutUsed = true;
     if (built.anyPinned) press.pinnedUsed = true;
-    press.setPlates(plates.textures, this._runsPrint ? built.runs : [null]);
+    press.setPlates(plates.textures, this._runsPrint ? built.runs : [null], {
+      renderbuffer: plates.depth,
+      width: plates.width,
+      height: plates.height,
+    });
     if (old && old !== plates) old.remove();
     return {
       batches: built.batches,
