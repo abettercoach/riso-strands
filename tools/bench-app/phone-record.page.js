@@ -1718,6 +1718,11 @@ void main() { o = texture(t, v); }`,
   //   &deck=made       the app's deck with values in their own inks and screens (see MADE above)
   //   &ab=runs         (with appruns=1) every run feature on and off in turn; ab=runsTint,
   //                    runsNumber, runsBand, runsPrint one part of them (the rest on).
+  //   &ab=printRows    (with appruns=1) one part of the print's run work, all else on: each ink's
+  //                    rows at the pixel's run (off: the press's, from the uniform block); ab=
+  //                    printTexture those rows from the runs texture (off: the same rows from the
+  //                    uniform block, the same print); printFetch read at the pixel's run (off: as
+  //                    many reads at run 0's); printClip the clip reads; printTable the run's table.
   //   &ab=same         a switch that changes nothing (each flip as above): the A/A.
   //   &runs=4&alt=canvas:plain  plays it four times, the alternative on every second run
   //                    (alt=port:8098 takes turns with the recorder on that port); the Mac compares
@@ -2110,6 +2115,9 @@ void main() { o = texture(t, v); }`,
   // ab=runs flips every run feature; ab=runsTint, runsNumber, runsBand or runsPrint one part of
   // them, the rest on (the engine's art._runs<Part>).
   const RUNS_AB = /^runs(Tint|Number|Band|Print)?$/.test(AB ?? "");
+  // ab=printRows, printTexture, printFetch, printClip or printTable: one part of the print's run
+  // work (the engine's art._print<Part>; only the print changes, so nothing is emitted again).
+  const PRINT_AB = /^print(Rows|Texture|Fetch|Clip|Table)$/.test(AB ?? "");
   // ab=same flips a flag nothing reads, with changed() as the run switches do: both halves do the
   // same work, so its on − off is the measure's own spread (an A/A).
   const SAME_AB = AB === "same";
@@ -2540,6 +2548,22 @@ void main() { o = texture(t, v); }`,
     if (AB === "pictures" && R.art && !("_pictures" in R.art)) rec.errors.push("ab=pictures: not a switch of this engine");
     if (RUNS_AB && R.art && !(`_${AB}` in R.art)) rec.errors.push(`ab=${AB}: not a switch of this engine`);
     if (RUNS_AB && !(/** @type {any} */ (globalThis).RISO_RUNS)) rec.errors.push(`ab=${AB} with the app's run features off: add appruns=1`);
+    // A print switch: both prints compiled before the clock starts.
+    if (PRINT_AB && R.art) {
+      if (!(`_${AB}` in R.art)) rec.errors.push(`ab=${AB}: not a switch of this engine`);
+      else if (!(/** @type {any} */ (globalThis).RISO_RUNS)) rec.errors.push(`ab=${AB} with the app's run features off: add appruns=1`);
+      else
+        try {
+          for (const on of [false, true]) {
+            R.art[`_${AB}`] = on;
+            R.art.draw();
+            R.art.press.print();
+          }
+          rec.printSwitch = { blockFull: R.art.press.plateEngine?.().stats.blockFull ?? null };
+        } catch (e) {
+          rec.errors.push(`${AB}: ${e}`);
+        }
+    }
     if (PICTURES) {
       try {
         rec.pictures = picturesNow(true);
@@ -2584,6 +2608,8 @@ void main() { o = texture(t, v); }`,
       }
     }
     copyCheck(rec);
+    // printTexture: prints whose runs didn't fit the uniform block (read from the texture both halves).
+    if (PRINT_AB && rec.printSwitch) rec.printSwitch.blockFull = (R.art?.press.plateEngine?.().stats.blockFull ?? 0) - (rec.printSwitch.blockFull ?? 0);
     leanCheck(rec);
     printCheck(rec);
     platesCheck(rec);
