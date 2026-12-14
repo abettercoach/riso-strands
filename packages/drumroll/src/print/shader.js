@@ -16,6 +16,7 @@
 // tile noise texture, moved each pull (spike 05).
 
 import { NOISE_TILE, SIMPLEX } from "./noise.js";
+import { MIN_CELL } from "./place.js";
 import { LUT_SIZE, SCREENS, STRETCH } from "./screens.js";
 
 /** Texture effects; the ones a print uses are compiled in. */
@@ -43,14 +44,15 @@ export const EFFECTS = /** @type {const} */ ([
  *   anchored to the canvas (ADR-0009).
  * @property {boolean} [cut] The plates carry cut coverage per ink (ADR-0016).
  * @property {number} [runs] Above 1, the plates carry a run number (perInk: 16 bits) and each
- *   pixel reads its run's row of the runs texture (one source for any number). Default 1.
- * @property {boolean} [runRows] With runs, each ink's rows are read at the pixel's run (its own
- *   screens and registration); else at run 0's, the press's, in the Runs block. Default false.
- * @property {{rows?: "block" | "first", clip?: false, table?: false}} [runSplit] Internal, for
- *   A/Bs of what the print's run work costs (each the wrong picture but "block"): the rows read
- *   from the Runs block holding every run (up to blockRuns(inks) runs), or the runs texture's
- *   at run 0 (as many reads, none depending on the run); no clip reads; every pixel's colour
- *   from run 0's table.
+ *   pixel reads its run's RUN_VEC4 vec4s (one source for any number): in the Runs block after
+ *   its header, or with runTexture in the runs texture. Default 1.
+ * @property {boolean} [runRows] With runs, some run's rows aren't the press's: each pixel works
+ *   out its run's (an own sheet), or reads them (its extras). Else every ink's rows are the
+ *   press's, in the Runs block. Default false.
+ * @property {boolean} [runTexture] With runs, the runs are in the runs texture: more than the
+ *   Runs block holds (blockHolds). Default false.
+ * @property {{clip?: false, table?: false}} [runSplit] Internal, for A/Bs of what the print's run
+ *   work costs (each the wrong picture): no clip reads; every pixel's colour from run 0's table.
  * @property {boolean} [still] The effects' fields don't move from pull to pull (nothing boils), so
  *   they're baked with the still fields: the print reads one texture per four fields instead of the
  *   noise texture per field. Pinned pixels still read the noise texture.
@@ -67,17 +69,29 @@ export const EFFECTS = /** @type {const} */ ([
 /** vec4s per run per ink in the Runs block: misregister, phase, phase pinned, cells, angle and flags. */
 export const RUN_INK_VEC4 = 5;
 /**
- * Runs a row of the runs texture holds: at six inks 64 × 31 texels wide, inside the 2048 every
- * WebGL2 texture may be. A run is texel `(run % 64) * (1 + inks * RUN_INK_VEC4)` of row `run / 64`:
- * its (table depth, tint, table x, table y), then its rows per ink as in the Runs block.
+ * vec4s per run, with runs: (table depth, the drums it prints with, table x, table y); (its
+ * placement's corner in target pixels, cos and sin of its turn); (its size against the press's
+ * sheet, how its rows are made: 0 the press's, 1 worked out on its own sheet, 2 read; 1 + where
+ * its extras start, 0). Extras: on its own sheet with its own screens, per ink (cell in sheet
+ * pixels, cos and sin of the angle, invert + 2 × the kind's place); read, per ink the RUN_INK_VEC4
+ * rows of the Runs block.
  */
-export const RUN_ROW = 64;
+export const RUN_VEC4 = 3;
+/** The Runs block with runs: 16 KiB, the least a WebGL2 uniform block may be. */
+export const BLOCK_VEC4 = 1024;
+/** Texels a row of the runs texture holds (index i at (i % 2048, i / 2048)). */
+export const RUN_TEX_WIDTH = 2048;
 /**
- * Runs the Runs block holds with runSplit.rows "block": 16 KiB, the least a WebGL2 uniform block
- * may be.
+ * The Runs block's header with runs: run 0's info and rows (the press's), then (coarsen, fade,
+ * 0, 0) and each drum's cell in sheet pixels, four a vec4.
  * @param {number} inks
  */
-export const blockRuns = (inks) => Math.floor(1024 / (inks * RUN_INK_VEC4 + 1));
+export const runHeader = (inks) => inks * RUN_INK_VEC4 + 2 + Math.ceil(inks / 4);
+/**
+ * vec4s of runs and extras the Runs block holds after its header; past that, the runs texture.
+ * @param {number} inks
+ */
+export const blockHolds = (inks) => BLOCK_VEC4 - runHeader(inks);
 /** Run numbers the plates can carry: two bytes. */
 export const RUN_NUMBERS = 65536;
 
@@ -288,7 +302,12 @@ export function printFragment(config) {
   const cut = !!config.cut;
   const split = config.runSplit ?? {};
   const layout = plateLayout(config);
-  const block = !!layout.run && split.rows === "block";
+  const tex = !!layout.run && !!config.runTexture;
+  /** The run data's i-th vec4 (an int expression): after the Runs block's header, or in the texture. */
+  const R = (/** @type {string} */ i) =>
+    tex
+      ? `texelFetch(uRuns, ivec2((${i}) & ${RUN_TEX_WIDTH - 1}, (${i}) >> ${Math.log2(RUN_TEX_WIDTH)}), 0)`
+      : `runData[${runHeader(n)} + ${i}]`;
   const sheet = fx.has("tooth") || fx.has("paperTexture");
   const fields = bakedFields(config);
   const bakes = Math.ceil(fields.length / 3);
@@ -341,14 +360,14 @@ struct Anchor {
 };
 uniform Anchor uS;
 ${pinned ? "uniform Anchor uP;\n#define A(f) (uS.f * (1.0 - pin) + uP.f * pin)\n" : "#define A(f) (uS.f)\n"}
-layout(std140) uniform Runs { vec4 runData[${block ? blockRuns(n) * (n * RUN_INK_VEC4 + 1) : n * RUN_INK_VEC4 + 1}]; };
+layout(std140) uniform Runs { vec4 runData[${!layout.run ? n * RUN_INK_VEC4 + 1 : tex ? runHeader(n) : BLOCK_VEC4}]; };
 uniform vec2 uSize;
 uniform float uFlipY;
 uniform float uSpread;
 uniform float uYN;
 uniform highp sampler3D uTable;
 uniform float uTableDepth;
-${layout.run ? `${block ? "" : "uniform highp sampler2D uRuns;\n"}uniform vec2 uTableSize;\n` : ""}`;
+${layout.run ? `${tex ? "uniform highp sampler2D uRuns;\n" : ""}uniform vec2 uTableSize;\n` : ""}`;
   for (let k = 0; k < layout.plates; k++) s += `uniform sampler2D uPlate${k};\n`;
   if (live) s += "uniform sampler2D uNoise;\n";
   for (let k = 0; k < bakes; k++) s += `uniform sampler2D uBake${k};\n`;
@@ -374,15 +393,16 @@ void main() {
     const { comp, hi } = /** @type {{comp: string, hi?: string}} */ (layout.run);
     s += `  vec4 mk = texelFetch(${t}, ivec2(px * vec2(textureSize(${t}, 0)) / size), 0);
   int run = int(mk.${comp} * 255.0 + 0.5)${hi ? ` + (int(mk.${hi} * 255.0 + 0.5) << 8)` : ""};
-${
-  block
-    ? `  int rb = run * ${n * RUN_INK_VEC4 + 1};
-  vec4 runInfo = runData[rb];`
-    : `  ivec2 rt = ivec2((run % ${RUN_ROW}) * ${n * RUN_INK_VEC4 + 1}, run / ${RUN_ROW});
-  vec4 runInfo = texelFetch(uRuns, rt, 0);`
-}
+  int re = run * ${RUN_VEC4};
+  vec4 runInfo = ${R("re")};
   int inks = int(runInfo.y + 0.5);
   ivec2 marks = textureSize(${t}, 0);
+`;
+    if (config.runRows)
+      s += `  vec4 rs1 = ${R("re + 1")};
+  vec4 rs2 = ${R("re + 2")};
+  int rmode = int(rs2.y + 0.5);
+  int roff = int(rs2.z + 0.5) - 1;
 `;
   } else
     s += `  const int run = 0;
@@ -406,17 +426,26 @@ ${
   // in the noise is multiplied by it: where nothing shows, every pixel reads the same texel.
   const lean = config.lean !== false && fx.has("edges");
   if (lean) s += "  float won = sign(A(fxWobble));\n  float ron = sign(A(fxEdges));\n";
-  // Each ink's rows: run 0's in the Runs block, or with runRows the pixel's run's in the texture.
-  const row =
-    !layout.run || block
-      ? (/** @type {number} */ k) => `runData[rb + ${k}]`
-      : config.runRows
-        ? split.rows === "first"
-          ? (/** @type {number} */ k) => `texelFetch(uRuns, ivec2(${k}, 0), 0)`
-          : (/** @type {number} */ k) => `texelFetch(uRuns, rt + ivec2(${k}, 0), 0)`
-        : (/** @type {number} */ k) => `runData[${k}]`;
+  // Each ink's rows: the press's in the Runs block; with runRows, the pixel's run's over them.
+  const row = !layout.run
+    ? (/** @type {number} */ k) => `runData[rb + ${k}]`
+    : (/** @type {number} */ k) => `runData[${k}]`;
+  const own = layout.run && config.runRows ? { R, head: n * RUN_INK_VEC4 + 1 } : null;
   for (let i = 0; i < n; i++)
-    s += inkSource(i, screens[i], fx, baked, layout, pinned, cut, stillAt, lean, row, split.clip !== false);
+    s += inkSource(
+      i,
+      screens[i],
+      fx,
+      baked,
+      layout,
+      pinned,
+      cut,
+      stillAt,
+      lean,
+      row,
+      split.clip !== false,
+      own,
+    );
   s += mixSource(n, !!layout.run, split.table !== false);
   if (fx.has("paperTexture")) {
     const ph = boilsSheet ? `${nz("pu * 0.05 + A(oSheetPh)", "r")} * 0.4 + fine * 0.6` : baked.get("ph");
@@ -459,6 +488,72 @@ function mixSource(n, runs, own = true) {
   return s;
 }
 
+/**
+ * An ink's rows at the pixel's run, over the press's: read from its extras (mode 2), or on its own
+ * sheet worked out as place.js onItsSheet does (mode 1): the cell times its size, the angle less
+ * its turn, the screen's phase from its corner, the screen shown by the cell. Grain and solid
+ * keep their rows there (only the kind's place changes).
+ * @param {number} i
+ * @param {(typeof SCREENS)[number][]} kinds
+ * @param {{R: (i: string) => string, head: number}} own
+ * @param {(k: number) => string} P
+ */
+function ownRows(i, kinds, own, P) {
+  const { R, head } = own;
+  const flat = (/** @type {string} */ k) => k === "grain" || k === "solid";
+  const phase = (/** @type {string} */ k) =>
+    k === "line"
+      ? `vec4(fract(si${i} * q${i}.x + co${i} * q${i}.y), 0.0, 0.0, 0.0)`
+      : k === "bayer"
+        ? `vec4(fract(q${i}), mod(floor(q${i}), 8.0))`
+        : flat(k)
+          ? `p1${i}`
+          : `vec4(fract(co${i} * q${i}.x - si${i} * q${i}.y), fract(si${i} * q${i}.x + co${i} * q${i}.y), 0.0, 0.0)`;
+  let s = `  vec4 p1${i} = ${P(1)};
+  vec4 p2${i} = ${P(2)};
+  if (rmode == 2) {
+    int rb${i} = roff + ${i * RUN_INK_VEC4};
+    mr${i} = ${R(`rb${i}`)};
+    p1${i} = ${R(`rb${i} + 1`)};
+    p2${i} = ${R(`rb${i} + 2`)};
+    cs${i} = ${R(`rb${i} + 3`)};
+    fl${i} = ${R(`rb${i} + 4`)};
+  } else if (rmode == 1) {
+    vec4 sc${i} = roff >= 0 ? ${R(`roff + ${i}`)} : vec4(runData[${head + 1 + (i >> 2)}].${"xyzw"[i & 3]}, fl${i}.xyw);
+`;
+  if (kinds.every(flat))
+    return `${s}    fl${i}.w = sc${i}.w;
+  }
+`;
+  s += `    float cr${i} = sc${i}.x * rs2.x;
+    if (runData[${head}].x > 0.5 && cr${i} < ${lit(MIN_CELL)}) cr${i} *= exp2(ceil(log2(${lit(MIN_CELL)} / cr${i})));
+    float co${i} = sc${i}.y * rs1.z + sc${i}.z * rs1.w;
+    float si${i} = sc${i}.z * rs1.z - sc${i}.y * rs1.w;
+    float sh${i} = runData[${head}].y > 0.5 ? smoothstep(${lit(MIN_CELL * 0.55)}, ${lit(MIN_CELL * 1.1)}, cr${i}) : 1.0;
+    vec2 q${i} = -rs1.xy / cr${i};
+`;
+  if (kinds.length === 1)
+    s += `    vec4 pd${i} = ${phase(kinds[0])};
+`;
+  else {
+    s += `    int kd${i} = int(sc${i}.w * 0.5);
+    vec4 pd${i} = ${kinds
+      .map((k, c) => (c < kinds.length - 1 ? `kd${i} == ${c} ? ${phase(k)} : ` : phase(k)))
+      .join("")};
+`;
+    const g = kinds.indexOf("grain");
+    if (g >= 0)
+      s += `    if (kd${i} == ${g}) sh${i} = 1.0;
+`;
+  }
+  return `${s}    cs${i} = vec4(cr${i}, cr${i}, sh${i}, sh${i});
+    fl${i} = vec4(co${i}, si${i}, fl${i}.z, sc${i}.w);
+    p1${i} = pd${i};
+    p2${i} = pd${i};
+  }
+`;
+}
+
 // Part of the edges effect: edges wander by a size on the paper (ADR-0013). The separation is read a
 // little off from the pixel, by a noise field in texture units. `fxWobble` is the edges' strength
 // times how much of the wander this view shows.
@@ -478,8 +573,10 @@ const WOBBLE_AMP = 0.6;
  * @param {boolean} lean The edges' fields are read at one point where they don't show.
  * @param {(k: number) => string} row The run's k-th vec4.
  * @param {boolean} [clip] Ink stays on its run's paper (false: a runSplit A/B).
+ * @param {{R: (i: string) => string, head: number} | null} [own] With runRows: the pixel's run's
+ *   rows over the press's (R reads the run data, head is where the header's flags are).
  */
-function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, row, clip = true) {
+function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, row, clip = true, own = null) {
   const kinds = Array.isArray(screen) ? screen : [screen];
   // Several kinds: the run's code rides on its invert flag (invert + 2 · the kind's place).
   const many = kinds.length > 1;
@@ -497,7 +594,7 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, row
   vec4 mr${i} = ${P(0)};
   vec4 cs${i} = ${P(3)};
   vec4 fl${i} = ${P(4)};
-  float scr${i} = ${pick(`cs${i}.z`, `cs${i}.w`)};${
+${own ? ownRows(i, kinds, own, P) : ""}  float scr${i} = ${pick(`cs${i}.z`, `cs${i}.w`)};${
     many
       ? `
   int kc${i} = int(fl${i}.w * 0.5);
@@ -505,7 +602,7 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, row
       : ""
   }
   float cell${i} = ${pick(`cs${i}.x`, `cs${i}.y`)};
-  vec4 ph${i} = ${pick(P(1), P(2))};
+  vec4 ph${i} = ${own ? pick(`p1${i}`, `p2${i}`) : pick(P(1), P(2))};
   // Misregistration: this pass's sheet turned about the sheet's centre and shifted; outside the
   // sheet it keeps the shift it has at the edge.
   vec2 mq${i} = clamp(A(sheetQ) + px / zoom, -A(sheetH), A(sheetH));

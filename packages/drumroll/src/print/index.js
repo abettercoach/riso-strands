@@ -32,7 +32,8 @@ export {
   printFragment,
   RUN_INK_VEC4,
   RUN_NUMBERS,
-  RUN_ROW,
+  RUN_TEX_WIDTH,
+  RUN_VEC4,
 } from "./shader.js";
 
 /** @typedef {import("./place.js").DrumState} DrumState */

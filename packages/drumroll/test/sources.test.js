@@ -42,9 +42,19 @@ test("the runs variants are other sources", () => {
   );
   assert.ok(runs.includes("int run = int(mk.b * 255.0 + 0.5) + (int(mk.a * 255.0 + 0.5) << 8);"));
   assert.ok(runs.includes("float pin = step(0.5, mk.g);"));
-  assert.equal(runs.split("texelFetch(uRuns, ").length, 2);
-  // Each ink's rows are the press's (run 0's, in the Runs block) until the runs have rows of their own.
+  // The run's info is in the Runs block after its header; past what the block holds, in the runs
+  // texture.
+  const head = print.runHeader(3);
+  assert.ok(runs.includes(`vec4 runInfo = runData[${head} + re];`));
+  assert.ok(!runs.includes("uRuns"));
+  const tex = print.printFragment({ ...config, runs: 2, runTexture: true });
+  assert.equal(tex.split("texelFetch(uRuns, ").length, 2);
+  // Each ink's rows are the press's (run 0's, at the block's fixed index) until the runs have rows of
+  // their own; then two more vec4s a pixel, and an ink's five rows only where its run's are read.
   assert.ok(!/runData\[rb/.test(runs));
   const rows = print.printFragment({ ...config, runs: 2, runRows: true });
-  assert.equal(rows.split("texelFetch(uRuns, ").length, 2 + 3 * 5);
+  assert.equal(rows.split(`runData[${head} + re`).length, 4);
+  assert.equal(rows.split("if (rmode == 2) {").length, 4);
+  const rowsTex = print.printFragment({ ...config, runs: 2, runRows: true, runTexture: true });
+  assert.equal(rowsTex.split("texelFetch(uRuns, ").length, 4 + 3 * 6);
 });
