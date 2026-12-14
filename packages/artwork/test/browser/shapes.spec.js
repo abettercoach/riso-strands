@@ -709,3 +709,34 @@ test("a drum's ink changing draws again what names inks: a shape follows its ink
   expect(r.after).toEqual({ red1: 0, red2: 255, num1: 255, drawn: true });
   expect(r.again).toBe(false);
 });
+
+test("setting a drum's ink to the ink it has changes nothing: no new version, no draw", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP('["black", "red"]')}
+     art.place(doc([{ type: "rect", x: 10, y: 10, w: 20, h: 20, inks: { red: 1 } }]));
+     art.draw();
+     const d = press.drum(1);
+     const v = () => d.version;
+     const out = {};
+     const v0 = v();
+     d.ink = "red";
+     out.byName = v() - v0;
+     art.draw();
+     out.drawn = art.stats.drawn;
+     // By value: the first loses the name (what names red no longer finds it); then the same
+     // object, and an equal copy, change nothing.
+     const ink = JSON.parse(JSON.stringify(d.ink));
+     d.ink = ink;
+     out.byValue = v() - v0;
+     d.ink = ink;
+     out.sameObject = v() - v0;
+     d.ink = JSON.parse(JSON.stringify(ink));
+     out.equalCopy = v() - v0;
+     // The control: another ink.
+     d.ink = "blue";
+     out.other = v() - v0;
+     return out;`,
+  );
+  expect(r).toEqual({ byName: 0, drawn: false, byValue: 1, sameObject: 1, equalCopy: 1, other: 2 });
+});
