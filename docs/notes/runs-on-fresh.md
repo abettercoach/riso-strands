@@ -1,0 +1,335 @@
+# Runs on fresh (R0: research and design)
+
+Working note, not a decision. The run features of the side line (`next/runs`, releases runs.1 to
+runs.13: a run's `tint`, `inks`, `screens`, `registration`, `paper`, `ownSheet`, and the press's
+`display.texture`) rebuilt on the fresh line as data the existing passes read, not as extra
+passes. The owner, 2026-12-14: this is a must before the repo goes public; the budget is all run
+features together at most about 1.5 ms a frame at the usual zoom, on the iPhone, with the app's run
+features on. Nothing here is built yet. Sources: `spikes/17-card-prints/README.md` and
+`docs/decisions/NNNN-cards-printed-as-separate-runs.md` (both on `next/runs`), the runs line's code
+at runs.13 (3d095f2) and its pull requests #181 to #202, the fresh code at b7f33b4, an app's code and
+decks (read only), and recordings of the app's sessions.
+
+## 1. What an app uses
+
+**Screen kinds never differ between cards in the app's shipped decks, nor in any recorded
+session.** Neither do inks, rulings, angles, registration or paper: no value in either shipped
+deck (12 and 11 values; four drums each, dot, line, grain and line at 28, 28, 28 and 29 lpi, 45°,
+15°, 0° and 29°) names its own inks or screens, and no recording has a run with `inks`, `screens`,
+`registration` or `paper`. The risk is not removed, only confined: the app's deck maker lets each
+value set, per drum, its own screen kind (dot, square, elliptical, line, grain, bayer or solid),
+ruling (6 to 80 lpi), angle and ink, and a deck may hold 300 values. A made deck can therefore put
+as many screen combinations on screen as cards.
+
+What the app asks of the engine with its run features on (it turns them on for any engine but the
+one it is given with `engine=beta`, which is how every fresh number so far was taken):
+- every card: `run: { tint, ownSheet: true }`, plus `inks` and `screens` when its value has them
+  (only the deck's four drums: the landing's own fifth drum stays the press's). `tint` is the
+  card's fade, held at 1 while it is turned over or its corner is lifted;
+- every note: `run: { ownSheet: true }`; a lifted corner's flap: `run: { inks, screens }` when the
+  value has them, else no run fields;
+- `press.display.texture = "canvas"`, `press.display.zoomedOut = "coarsen"` (also without runs);
+- `riso.artwork(press, { board: true })` (or `{ exact: false }` with an address option);
+- with the run features off, a fade makes a new artwork every 1/40 of ink.
+
+Per drawn frame, the scripted `drag` session (iPhone-sized page, played on the Mac on both engines
+with the run features on; both follow the script at 29 of 30 checks):
+
+| | runs.13 | fresh.5, run features forced on |
+|---|---|---|
+| placements | 21 (max 28) | 21 (max 28) |
+| with a run | 11.9 (max 12) | 11.9 (max 12) |
+| on their own sheet | all of them | all of them |
+| fading (tint under 1) | 2.9 | 2.8 |
+| own ink sets, screen combinations, registration, paper | 0 | 0 |
+| tint changes | 384 in 29 s, all in 32 frames | 384 in 29 s, all in 32 frames |
+
+The fades are one burst: the landing's black lifting, 12 cards stepping their tint together for
+about half a second. Otherwise tints hold (0 under the landing, 1 after; 0.5 for other players'
+cards in a hand session). With the features off the same session makes 165 fade artworks (5.7 a
+second). A hand session on runs.13 on the iPhone (12 Dec) had 30 placements and 19.6 runs a frame
+(max 23), all on their own sheet. The recorder kept each run as a live object until now, so earlier
+runs.13 traces show only each run's last tint: fixed with this note (section 6).
+
+So for the shipped decks the work is: **one run per card (its own sheet), up to about 25 on screen,
+one ink set, one screen combination, tints that change in bursts.**
+
+## 2. Behaviour to rebuild (the runs line, with the fixes that define the edge cases)
+
+From `packages/artwork/src/artwork.js`, `board.js` and the print source on `next/runs`.
+- **Run options** (names approved 2026-12-08; rule 11 reasons are in the runs draft): `place(art,
+  { run })` and `placed.move({ run })`; fields given replace those set, the rest stay. Changing any
+  of them makes nothing new (no new separations or rows).
+- **`tint`** 0 to 1 (#181): every ink amount multiplied, gradients too, as printing with less ink;
+  an ink tinted down stays an ink, never paper or a knockout; tint 0 prints paper. With the board
+  the composite multiplied that placement's own separation, so only its own ink fades.
+- **`inks`** (#188): `inks[i]` on drum i by name, the press's where it names none; overprints from
+  the measured model for that set. Where placements meet, a pixel prints in the inks of its owner.
+- **`paper`** (#194): a paper name or [r, g, b]; part of the set's overprint colours (colour 0 is
+  the paper), so it shows where the card's paper, knockouts and the gaps between dots are.
+- **`screens`** (#192): per drum `{ kind, lpi, angle }`, the press's where none; each kind
+  combination is a print variant, compiled when first needed; since runs.12 compiled in idle time
+  with the press's screens standing in until it's ready (`pending` true meanwhile).
+- **`registration`** (#190): per drum `{ offset, rotation }` (press units, degrees), the press's
+  drum's where none; the turn pivots on the placement's corner, not the sheet's centre.
+- **Ink stays on its own paper** (#190, #197): a drum the pixel's owner prints with is read only
+  where the misregistered spot it comes from has the same owner, so a card's shifted ink doesn't
+  spill past its edge and the card under it doesn't bleed in; drums the owner doesn't print with
+  (a veil, the landing's drum) are never clipped. Test numbers: just past a card's edge, paper
+  (237.7) where an ordinary print spills black (117); a veil leaves 60 of 3,902 edge pixels
+  undarkened (744 before the fix).
+- **`ownSheet`** (#184): the screens sit on the card: computed in its frame (turned back by its
+  turn, no phase, the cell scaled by its size on screen), coarsened or faded by that size as the
+  press's display says; grain screens, the texture and misregistration stay the press's.
+- **Ownership** (#184, #186, #199): a pixel's owner is the top placement covering at least half of
+  it **with paper or a knockout on every drum**; a placement in some inks only (a veil, a label, a
+  cover's ink edge) leaves the pixel to the card under it. A deck cover with no run over a card in
+  its own inks prints the cover's inks (#199: mean difference 0, against 12.1 before).
+- **`display.texture`** (#183): `"sheet"` (default) or `"canvas"`: the texture (tooth, paper
+  texture, mottle, streaks, edges, pinholes, the baked fields) is anchored to a view that zooms
+  about the canvas's centre and never pans; screens, the grain screen and misregistration keep the
+  sheet's; pinned drawing keeps its own anchor.
+- **The darkest drum** (the trap's) stays the press's for every card; the app overrides
+  `art.darkest()` so the landing's drum is never it.
+- **`board`**: the runs line's composite of cached separations. Fresh draws everything exactly
+  every frame, so it has nothing to switch; it accepts and ignores the option today (unvalidated).
+
+## 3. What fresh already has, and where runs go
+
+Fresh was designed for runs as data (`docs/notes/fresh-architecture.md` §4, the drumroll draft), and
+part of it is written but unused: the press passes one run (`packages/riso-strands/src/press.js:755`)
+and no test prints more than one.
+- **Pass 1** (`packages/drumroll/src/draw/drawing.js:249`) draws each paper's inset (the rect shrunk
+  by its corner radius on every side, `glsl.js:53`) into depth and writes `uRun` into the marks
+  plate's blue; the artwork always gives run 0 (`packages/artwork/src/frame.js:169`). Pass 2 never
+  writes that channel (`drawing.js:314`), so a run written in pass 1 survives it.
+- **The print** (`packages/drumroll/src/print/shader.js`): with more than one run it reads the run
+  at each pixel (`:340`) and indexes a `Runs` uniform block (`engine.js:356`): per run (table
+  index, tint), then per ink five vec4s (misregistration, phase, pinned phase, cells and how much
+  screen shows, the screen angle's cos and sin with visible and invert). The overprint tables of
+  all runs are stacked in one 3D texture (`engine.js:287`); the table read takes the run's block
+  (`shader.js:382`); tint multiplies each ink's value (`:474`). `MAX_RUNS` is 16 (`engine.js:24`).
+  With one run the run is the constant 0, so every read is at a fixed index.
+- **Per-instance data**: each instance's placement depth and pinned flag are rebuilt every frame
+  (`frame.js:72`); the scene's rows are kept per placement while it doesn't change (`_reuse`).
+- **The view** is folded into the print's uniforms on the CPU (`place.js:144`, `anchor()`): the
+  screen phases and the texture's offsets from the same view.
+- **Placements** keep `x, y, scale, rotate, pinned, frame`; `move()` ignores anything else
+  (`artwork.js:70`), so run options are dropped silently today.
+
+Where each piece goes:
+1. **The run number.** Each frame the artwork gives a number (1 to 255) to each placement whose run
+   needs the print (own sheet, inks, paper, screens, registration; tint alone doesn't), in order.
+   Pass 1 writes it inside the inset as now. A second step of pass 1 writes it over the rest of the
+   paper (section 4.2). It stays one byte a pixel in the marks plate's blue.
+2. **Tint** goes into the per-instance data (depth, pinned, run, tint: 4 floats, in the runs
+   variant only), and pass 2 multiplies the ink it writes by it (not the cut mark). A tint change
+   rebuilds that buffer, which happens every frame anyway; the placement's rows stay kept (its
+   `rev` must not change, only the artwork's version so it draws again).
+3. **The runs table** keeps the `Runs` block. Per run: the ink set's table index, flags (own sheet,
+   own screens, own registration), the drums it prints with (a bit each, for the clip), then the
+   per-ink rows. Tables are stacked per distinct ink set and paper, not per run (today a list of
+   12 runs with the same inks would stack 12 copies and rebuild when the list changes).
+4. **Own sheet** is the per-ink rows filled on the CPU, exactly: in the card's frame the shader's
+   `R(α)·sp/cell + phase` becomes `R(α − θ)·sp/(cell·s) + phase'` with `phase' = −R(α − θ)·o/(cell·s)`
+   wrapped to [0, 1) in double precision, the coarsening or fade worked out from `cell·s` (o the
+   card's corner on the canvas, θ its turn, s its device pixels per sheet pixel). No shader change.
+5. **Own registration** likewise: the pivot moves into the offset, `offset' = offset + (R − I)·(the
+   card's corner in sheet units)`; equal to the runs line's wherever the sheet's clamp doesn't
+   apply.
+6. **Inks and paper**: a table index. No shader change.
+7. **`display.texture = "canvas"`**: `anchor()` computes the texture's offsets and the bake's
+   transform from a view that keeps the canvas centre at a fixed sheet point (the zoom kept, the pan
+   dropped) while the screens' phases and misregistration keep the real view. CPU only; a pan then
+   moves no bake.
+8. **Screens of other kinds**: a print variant with the kinds in use per drum, choosing per pixel
+   from the run's kind code, only while more than one kind per drum is on screen; compiled in idle
+   time with the press's screens standing in, as runs.12 does.
+
+What the print does per pixel with runs: read the marks texel once (the pinned mark and the run
+together), the run's first row, then per ink its rows (fixed index where nothing varies per run,
+the run's index where it does), misregistration, the clip read where the ink has coverage, the
+screen, the effects, and the table read at the run's ink set. With no runs every shader source
+stays character for character as now: the runs path is a separate variant of pass 2's vertex and
+fragment sources and of the print.
+
+## 4. Where the approach needs changing
+
+The approach (runs as data the passes read; source equality without runs; table reads free; the
+risk in per-card kinds) holds. Five details don't:
+1. **Tint can't be a multiplier in the print by owner.** An owner is the top paper at a pixel. A
+   veil, label or flap drawn over a fading card would fade with it, and the card's own ink outside
+   its paper (its border line where it crosses the card under it, its corners) would not. The runs
+   line multiplied only that placement's separation. Tint per instance in pass 2 gives that, at no
+   cost, and re-emits nothing.
+2. **Pass 1 owns only the inset.** The app's cards have a corner radius of 15 units, so a band 15
+   units wide along every edge (about 17 device px at the usual zoom, 50 zoomed in) has no run, and a
+   card in its own inks or on its own sheet would print that band, its border line included, in
+   the press's inks and screens. Needed: a second step of pass 1 that draws every paper's full
+   rounded rect back to front into the run channel only, depth-tested (less) against pass 1, so the
+   top paper wins by pixel centre (the GPU's own coverage rule) and a nearer card's inset keeps its
+   run. One instanced draw from a small buffer of the papers' rows, not one call per paper.
+   Ownership is then by paper rects pass 1 accepts (solid, unclipped, 40 × 40 px or more); the runs
+   line counted any shape that knocks out every drum. Owner's call if a case appears.
+3. **16 runs is too few.** The drag session puts 12 on screen, a hand session 23, and a deck may
+   deal 300. At five drums a run takes 26 vec4s, so a 16 KB block holds 39; a smaller row holds more.
+   Runs are numbered for placements that can show (their box on the canvas); past the limit the
+   rest print as the press's run, counted in the stats.
+4. **The clip is a read, not a table field.** "Ink stays on its own paper" reads the run at each
+   ink's misregistered spot: one more texel read per ink where it has coverage. With every card a
+   run (own sheet) and the press misregistered, it applies at every card edge in the app.
+5. **The run read assumes the plates are the canvas's size.** `texelFetch(…, ivec2(px))` reads the
+   wrong texel when the drums are drawn lighter than the print (`display.masterDensity`); it must
+   scale by the plate's size, as the pinned mark's read does.
+
+## 5. Cost model and predictions
+
+Terms: P pixels on the canvas (the owner's iPhone: 1179 × 2085, 2.46 M), D drums (5 in the app),
+C placements (21), K papers (12), R runs on screen (12 here; tint-only placements aren't runs),
+I ink sets with paper (1), S screen kind combinations (1), F frames with tint changes (32 in 30 s).
+
+New work a frame:
+- CPU: numbering runs and the per-instance data, O(C) and 4 floats an instance (800 instances:
+  12.8 KB); the runs table, R × (1 + 5D) vec4 (5 KB); the papers' rows for the second step (K × 36
+  floats). Fades stop making artworks, so the 32 fade frames get cheaper (not measured).
+- Pass 1's second step: one draw; fragments ≈ the papers' bands, Σ 4·side·band ≈ 0.37 M at the
+  usual zoom (15% of P) with trivial shading.
+- The print, per pixel: the run read (no extra read where the pinned mark is read, as in the app),
+  the run's first row (1 vec4 from the block at a varying index), the own-sheet rows (3 vec4 per ink:
+  15 at five drums), the clip (D × the share of pixels each ink covers, texel reads next to the
+  pixel). Inks and paper add nothing per pixel (the table read is there already).
+
+Prices, from traces:
+- A frame moves by about a third of what the print's GPU wait moves at the usual zoom (perf loop,
+  cycles 2 and 3: pnoise −1.4 ms of print wait gave −0.46 ms a frame); up to all of it when the GPU
+  is the bound.
+- A uniform read at an index that varies per pixel: about 0.02 ms of GPU at P (spike 17 on the
+  phone: per-card inks from a uniform array, 32 such reads, +0.75 ms at 3.0 M pixels). A stand-in,
+  so 0.01 to 0.04.
+- A texel read next to the pixel: 0.02 to 0.05 ms at P (the overprint table's four reads cost a
+  frame nothing measurable; the noise tile's scattered reads about 0.1 ms of wait each).
+
+Predictions for the phone, a frame against fresh.5 with the features off (17.2 ms), guesses:
+
+| step | usual zoom | zoomed in | the reasoning |
+|---|---|---|---|
+| (a) ownership, run number, tint | +0.05 to +0.25 (+0.1) | the same | second step, upload, first row read; fade frames faster |
+| (b) inks | 0 ± 0.05 for the shipped decks; up to +0.1 with own inks | the same | table index only |
+| (c) own sheet, registration, paper, `display.texture` | +0.1 to +0.45 (+0.2) | +0.1 to +0.5 | 15 row reads and the clip; registration and paper unused by the app; texture CPU only |
+| (d) screens | 0 for the shipped decks (no variant) | 0 | made decks only: +0.2 to +0.7 with two kinds per drum on screen; with own inks too, spike 17 saw +73% of a print (up to about +1.5) |
+
+All features for the shipped decks: **+0.15 to +0.7 ms (+0.3)** at the usual zoom, inside the 1.5
+ms budget: about 17.5 ms a frame (57 fps), against runs.13 with its features on at 36.3 to 38.4 ms
+(26 to 27.5 fps). If (c) lands near its top, the own-sheet rows go compact: per run the corner, turn
+and size (2 vec4) and per ink the precomputed cell and screen shown, with the angle composed in the
+shader: about 5 reads instead of 15, guessed −0.1 ms. The risk worth testing early is (d) with own
+inks, on a made deck, before it is built for the app.
+
+## 6. Measurement plan
+
+**The recorder** (`tools/bench-app/phone-record.page.js`, committed with this note):
+- `?appruns=1` sets the app's `window.RISO_RUNS` before its scripts read it (the page sets it from
+  its address before the engine loads, and the recorder runs at the end of the engine's script), so
+  the app gives its run options to any engine, fresh included;
+- every recording says which run features were on (`appRuns`: on, forced, the `board` option;
+  `display.texture` was already recorded), and its summary prints a line with the runs a frame
+  (with a run, own sheet, fading, ink sets, screen combinations);
+- each frame's scene keeps every placement's run, also for an engine that drops them (the options
+  given to `place()` and `move()`), and copies it (an engine that keeps the run changes it in place);
+- `?ab=runs` flips the engine's `art._runs` each second with `art.changed()`, as `ab=pictures`
+  does; the engine gets that switch in step (a). Without `appruns=1` under `engine=beta` the
+  recording says it measured nothing.
+
+**Every feature is measured inside one recording**, the app's run features forced on in both
+halves (`appruns=1&ab=runs`): the app sets the same placements and run options either way, and only
+whether the engine honours them changes, second by second. The summary compares the same seconds.
+Each step's recording switches every run feature built so far; a step's own cost is its on-minus-off
+less the previous step's (or `_runs` takes the list of features to honour, so one recording can
+switch only the newest). Plan: `rf-switch` (needs an engine with `_runs`).
+
+**Outside reference points** (iPhone, scripted drag, `canvas=set`; the controller's ledger,
+`.devdata/runs-loop/ledger.md`): runs.13 with its features on, 36.3 and 38.4 ms between frames;
+fresh.5 with them off, 17.1 to 17.3 ms in four runs. One more, ready and not queued:
+`rf-forced`, fresh.5 with the features off and forced on in turn in one series (`alt=appruns:1`,
+four runs): what the app's run options do to an engine that ignores them (the fades stop making
+artworks, and tints are ignored, so cards print at full ink under the landing). Rehearsed on the
+Mac through a server of its own: four runs, the script followed at 29 and 30 of 30 checks; there
+the halves don't differ (median 0.00 ms a frame: the Mac draws at the display's 60 fps).
+
+**Why runs.13 didn't follow the script on the phone** (9 of 30 checks; fresh 29): speed, not the run
+features. On the Mac, runs.13 with its features on follows the script at 29 of 30 checks, and so
+does fresh.5 with them forced on. fresh.5 with them **off**, with the Mac's CPU slowed 25 times to
+22 frames a second, follows it at 7 of 30, leaving it the way runs.13 did on the phone (fewer
+placements from the first to the sixth second, more at 17 to 19 s). The app's landing and the
+pile's lift step per frame (`intro += 0.14·d`, `pileUp += 0.2·d` each frame), so at half the frame
+rate the recorded touches meet another state and the session parts from the script. Any build near
+55 to 60 fps follows it; runs.13 at 27 fps can't, so its figure is the app with its features on
+doing about the same thing, not the same frames. The switch inside one recording plays the same
+touches both ways; a script recorded with the features on isn't needed.
+
+**Rules, set before measuring:** a recording is valid with the JavaScript speed reading in the
+band the ledger accepts (1.7 to 1.8 ns so far; 1.2 to 1.3 was put back) and the script followed at
+27 of 30 checks or more. A step passes with its on-minus-off a
+frame inside its share of the budget in two thirds of the seconds at the usual zoom (shares: (a)
+0.3 ms, (b) 0.1, (c) 0.6, (d) 0.5 on a made deck), and the whole set at most 1.5 ms. Not passing
+means looking at the step again, not dropping a feature: dropping one is the owner's call.
+
+## 7. Build order and acceptance
+
+Each step on `feat/runs-on-fresh`, `just check` green, then the phone. "Bytes" are the Mac's GPU
+(Chromium on Metal) at fixed scenes.
+
+**Parity, and why it is measured within fresh.** Fresh and runs.13 print by different code (an
+overprint table, a noise tile, every shape drawn exact against cached tiles), so their pictures
+differ even with no runs: a direct comparison is a look check for the owner, side by side on fixed
+scenes, not bytes. Parity is the runs line's own tests, which compare a run against the same thing
+printed by a press set that way, re-run on fresh with their thresholds (mean channel difference out
+of 255): what passed there must pass here. Inside fresh, a feature against its equivalent press is 0
+bytes where the arithmetic is the same (tint, inks, paper) and within 1/255 where the CPU fold
+rounds differently (own sheet, registration), with the pixels off counted.
+
+(a) **Ownership, run number, tint.** `run` kept and merged by `move()`; `art._runs` (internal);
+runs numbered per frame; the second step of pass 1; tint per instance in pass 2; the print's runs
+variant reading the run (scaled, merged with the pinned mark) with per-ink rows still at the fixed
+index; `MAX_RUNS` raised with numbering by what can show. Accept: with no runs, every shader
+source equal to fresh.5's (listed and compared in a test) and 0 bytes on the app's fixed scenes;
+tint 0.4 prints as 0.4 × the ink and tint 0 as paper (#181); a tint change keeps every row (kept =
+placements); the corner band carries the card's run (a card's ring of pixels, run read back); the
+phone switch inside one recording within 0.3 ms.
+
+(b) **Inks.** Per-run ink sets through the press's measured model, tables per distinct set, the
+landing's drum the press's. Accept: #188 (a card in blue and yellow on a black and pink press as the
+same card on a blue and yellow press: 0; its neighbour: 0; changing inks: no rows made); #199 (a
+cover with no run over a card in its own inks: 0, nothing far off); #197 (a veil over cards: edge
+pixels undarkened ≤ 60 of 3,902); phone, a made deck with two ink sets, within 0.1 ms.
+
+(c) **Own sheet, registration, paper, `display.texture`.** The per-ink rows per run, the clip, the
+paper in the table, the canvas anchor. Accept: #184 (moved by odd amounts 0.24 against 60; at 2× as
+the card at 1× with half the ruling, 0; turned a quarter, 0.49); #190 (drums shifted: inside as the
+shifted press 0, its neighbour 0, just past its edge paper); #194 (kraft: 0, 0, 0); #183 (blank paper
+on the canvas unchanged by a 16-px pan, changed by a zoom; screens still pan); phone with the app's
+features (own sheet on every card) within 0.6 ms; the owner's look at the app's fixed scenes.
+
+(d) **Screens.** Variants by the kinds in use, chosen per pixel only while more than one is on
+screen, compiled in idle time with a stand-in. Accept: #192 (line and elliptical on a dot press: 0;
+its neighbour 0; overlapping, no seam: 0, 0; switching to bayer: no rows made, 0); the stand-in
+first, then its own screens; phone on a made deck with two kind combinations, with and without own
+inks, within 0.5 ms (the spike's +73% case is the one to watch).
+
+## 8. For the owner (rule 8)
+
+- `board` on fresh: keep accepting it with no effect (documented as such), or drop it. Nothing for
+  the app either way; today it is silently ignored.
+- Past the run limit, the rest of the placements print as the press's run: right, or another
+  fallback?
+- Ownership by paper rects (fresh's pass 1) rather than any shape knocking out every drum.
+- The names stay as approved on 2026-12-08 (`run`, `tint`, `inks`, `screens` with `kind`, `lpi`,
+  `angle`, `registration` with `offset`, `rotation`, `paper`, `ownSheet`, `display.texture`
+  "sheet" | "canvas"). `_runs` is an internal switch, not public.
+
+## 9. Not done
+
+No engine code. No phone run (the plans `rf-forced` and `rf-switch` are in `.devdata/phone/plans/`,
+not queued, and need this commit's page script in the checkout the phone's server serves). The cost
+of a fade artwork on the phone with the features off (the gain of tint) isn't measured. Which
+knockouts in the app's artwork aren't paper rects isn't counted.
