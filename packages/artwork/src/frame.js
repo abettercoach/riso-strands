@@ -95,21 +95,30 @@ export function frameBuilder(art) {
     const scene = buildScene(art.placed, keeping ? { ...ctx, keep, noting: art.type.noting } : ctx);
     const { items, count } = scene;
     const flat = scene.data;
-    // A paper for pass 1: one rect of some size that clears every drum, and all of itself: full
-    // coverage, a solid fill, no clip, no mask, its edge not held back past its corners. Pass 1
-    // draws it inset by its corner radius, and whatever is behind is hidden wherever that lands,
-    // so a paper that clears less than that isn't one (pass 2 alone draws it, in order).
-    const isPaper = (/** @type {import("./scene.js").Item} */ it) => {
+    // A card's paper for its run: one rect that clears every drum, a solid fill, no mask, of any
+    // size and clipped or not. It owns the pixels it covers (inside its clip) for its placement's
+    // run: pass 1's second step writes the run of every one.
+    const owns = (/** @type {import("./scene.js").Item} */ it) => {
       const o = it.start * STRIDE;
       return (
         it.ink.knockout &&
         !it.ink.amounts.some((/** @type {number} */ a) => a > 0) &&
         it.count === 1 &&
         flat[o] === 0 &&
-        flat[o + 3] * flat[o + 4] >= 1600 &&
         flat[o + 7] === 1 &&
         flat[o + 15] === 0 &&
-        flat[o + 34] === 0 &&
+        flat[o + 34] === 0
+      );
+    };
+    // A paper for pass 1: one of those of some size, and all of itself: full coverage, no clip, its
+    // edge not held back past its corners. Pass 1 draws it inset by its corner radius, and whatever
+    // is behind is hidden wherever that lands, so a paper that clears less than that isn't one
+    // (pass 2 alone draws it, in order).
+    const isPaper = (/** @type {import("./scene.js").Item} */ it) => {
+      const o = it.start * STRIDE;
+      return (
+        owns(it) &&
+        flat[o + 3] * flat[o + 4] >= 1600 &&
         flat[o + 29] >= NO_CLIP &&
         flat[o + 30] >= NO_CLIP &&
         Math.min(flat[o + 5], 0.5 * Math.min(flat[o + 3], flat[o + 4])) >= (it.ink.overlap || 0)
@@ -160,12 +169,12 @@ export function frameBuilder(art) {
       }
     }
     if (withRuns && art._runsNumber !== false) {
-      // Only a paper carries a run onto the plates (pass 1), so a placement is numbered if it
-      // has one on the canvas.
+      // Only a paper carries a run onto the plates, so a placement is numbered if it has one on
+      // the canvas.
       const shows = new Uint8Array(C);
       const mask = new Uint8Array(C);
       for (const it of items) {
-        if (!shows[it.placement] && isPaper(it) && onCanvas(it)) shows[it.placement] = 1;
+        if (!shows[it.placement] && owns(it) && onCanvas(it)) shows[it.placement] = 1;
         it.ink.amounts.forEach((/** @type {number} */ a, /** @type {number} */ j) => {
           if (a > 0) mask[it.placement] |= 1 << j;
         });
@@ -248,7 +257,10 @@ export function frameBuilder(art) {
     const batches = batch(items, p.width, p.height);
     // With runs numbered, every paper again after the rest, for pass 1's second step.
     let rimCount = 0;
-    if (runs.length > 1 && art._runsBand !== false) for (const it of items) if (isPaper(it)) rimCount++;
+    if (runs.length > 1 && art._runsBand !== false) for (const it of items) if (owns(it)) rimCount++;
+    /** The second step's papers, back to front: where each is, and pass 1's depth if it drew it. */
+    /** @type {{instance: number, depth?: number}[]} */
+    const rims = [];
     const instances = new Float32Array((count + rimCount) * STRIDE);
     const depth = new Float32Array((count + rimCount) * S);
     /** @type {import("drumroll/draw").Draw[]} */
@@ -279,7 +291,8 @@ export function frameBuilder(art) {
           if (first === it) papers.push({ instance: w, run, depth: far, pin: z[S * it.start + 1] });
           else if (first) papers.push({ instance: w, run, depth: far + 2 * step });
           else papers.push({ instance: w, run });
-        }
+          if (rimCount) rims.push(papers[papers.length - 1]);
+        } else if (rimCount && owns(it)) rims.push({ instance: w });
         w += it.count;
       }
       const ink = b.ink;
@@ -323,7 +336,7 @@ export function frameBuilder(art) {
     // The second step's papers, back to front, each at the depth pass 1 drew it at.
     if (rimCount) {
       let r = count;
-      for (const q of papers) {
+      for (const q of rims) {
         instances.copyWithin(r * STRIDE, q.instance * STRIDE, (q.instance + 1) * STRIDE);
         depth.copyWithin(r * S, q.instance * S, (q.instance + 1) * S);
         if (q.depth !== undefined) depth[r * S] = q.depth;
