@@ -10,6 +10,7 @@ import { bakeRegion, bakeTransform, onItsSheet, place, wrap } from "./place.js";
 import { bayerMatrix, ellipticalTable, LUT_SIZE, SCREENS } from "./screens.js";
 import {
   bakeFragments,
+  blockRuns,
   FULLSCREEN_VERTEX,
   plateLayout,
   printFragment,
@@ -61,7 +62,7 @@ const BAKES_KEPT = 3;
 export function createEngine(gl) {
   const vao = gl.createVertexArray();
   /** Work done beyond the print itself, counted (for benches). */
-  const stats = { bakes: 0, tables: 0, compiles: 0 };
+  const stats = { bakes: 0, tables: 0, compiles: 0, blockFull: 0 };
   /** `pending`: a print with runs' own screens waits for its program, the press's screens standing in. */
   const status = { pending: false };
   /** Programs being built in idle time, by fragment. @type {Map<string, ReturnType<typeof programLater>>} */
@@ -451,7 +452,10 @@ export function createEngine(gl) {
     ]);
     const wanted = use.map((u) => (u.length > 1 ? u : u[0]));
     const several = use.some((u) => u.length > 1);
-    const base = { ...o.config, runs: runs.length > 1 ? 2 : 1 };
+    // runSplit (an A/B's): "press" rows are run 0's from the Runs block, as without own rows;
+    // "block" only while the runs fit it.
+    const { runSplit: ask, ...asked } = /** @type {any} */ (o.config);
+    const base = { ...asked, runs: runs.length > 1 ? 2 : 1 };
     const own = !several || made(prepared({ ...base, screens: wanted, runRows: true }).fragment);
     status.pending = !own;
     /** @type {Map<Run["drums"], Map<string, any>>} */
@@ -478,11 +482,20 @@ export function createEngine(gl) {
     });
     // Any number of runs above one compiles the same source (each pixel reads its run's texels);
     // each ink's rows are the pixel's run's once a run's differ from the press's.
+    const rowsAsk = ask?.rows === "block" && runs.length > blockRuns(n) ? undefined : ask?.rows;
+    const split = ask && {
+      ...(rowsAsk && rowsAsk !== "press" && { rows: rowsAsk }),
+      ...(ask.clip === false && { clip: false }),
+      ...(ask.table === false && { table: false }),
+    };
+    if (ask?.rows === "block" && rowsAsk !== "block") stats.blockFull++;
     const config = {
       ...base,
       screens: own ? wanted : press,
-      runRows: runs.length > 1 && placed.some((q) => q.drums !== placed[0].drums),
+      runRows: rowsAsk !== "press" && runs.length > 1 && placed.some((q) => q.drums !== placed[0].drums),
+      ...(split && Object.keys(split).length > 0 && { runSplit: split }),
     };
+    const block = config.runSplit?.rows === "block" && runs.length > 1;
     // A drum with several kinds: each run's place in the list, with its invert flag.
     const code = (/** @type {number} */ k, /** @type {number} */ i) =>
       own && use[i].length > 1 ? 2 * use[i].indexOf(kinds[k][i]) : 0;
@@ -520,8 +533,14 @@ export function createEngine(gl) {
           });
         });
         gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
-        gl.bufferData(gl.UNIFORM_BUFFER, many ? data.subarray(0, stride * 4) : data, gl.DYNAMIC_DRAW);
-        if (many) uploadRuns(data, runs.length, stride);
+        if (block) {
+          const all = new Float32Array(blockRuns(n) * stride * 4);
+          all.set(data.subarray(0, runs.length * stride * 4));
+          gl.bufferData(gl.UNIFORM_BUFFER, all, gl.DYNAMIC_DRAW);
+        } else {
+          gl.bufferData(gl.UNIFORM_BUFFER, many ? data.subarray(0, stride * 4) : data, gl.DYNAMIC_DRAW);
+          if (many) uploadRuns(data, runs.length, stride);
+        }
 
         // Make every texture first: making one runs its own program.
         const fixed = {
