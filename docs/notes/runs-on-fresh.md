@@ -369,7 +369,8 @@ knockouts in the app's artwork aren't paper rects isn't counted.
 ## 10. Built
 
 On `feat/runs-on-fresh`, `just check` green at each step. (a) c53f3bf and before; (b) and (c)
-c403c38 to c4366ec, engine `rf-c` (0.3.0-fresh.6-rf.c).
+c403c38 to c4366ec, engine `rf-c` (0.3.0-fresh.6-rf.c); no limits ada9ede to 279f44c, engine
+`rf-c2`.
 
 (b) and (c) against §7, on the Mac (mean channel difference out of 255): #188 0 and 0 (as the press
 41), no rows made, one colour set; #194 0, 0, 0 (as the press 60); #184 moved 0.25 (the press's
@@ -381,11 +382,23 @@ With no runs, the print's source is the same for 80 configurations, and the app'
 
 Where it differs from the runs line:
 - #197's count of pixels darkened by under 30 (60 of 3,902 there) is 84 of 3,870 here, 27 with no
-  runs: dark pixels the veil darkens by its share (0.86) fall under 30 too. Logged, not tested.
-- A paper is a run's only if its frame doesn't clip (pass 1): a run on a clipped card prints as the
-  press. The app's cards are all unclipped (1,159 of 1,159 recorded frames); the tests' cards are too.
-- The plates take a draw buffer an ink and one for the marks: where a GPU has 6 (the test
-  browser), a six-drum press prints its runs as the press. The texture-units test is five drums.
+  runs: dark pixels (RGB summing 200 to 229) the veil darkens by its share there (0.86 to 0.91, as
+  every ring pixel that bright: 0.80 to 0.91). Logged beside the test's own count, darkened by
+  under 5%: 0.
+
+No limit on a card's run (the owner, 2026-12-14):
+- Every paper rect carries its card's run, whatever its size or clip: pass 1 still settles in depth
+  only the papers it can (40 × 40 px or more, unclipped), and its second step writes the run of
+  every one, inside its clip. Before (rf-c), 1,417 of the 21,135 cards drawn in an app's session
+  (6.7%, scale-in animations) printed on the press's sheet while under 40 × 40 px.
+- Six drums and the marks plate need seven outputs a draw, with runs or without (the marks plate
+  holds the cut's pinned mark and the run; an ink plate is (ink, cut, 0, coverage), blended by its
+  coverage, so neither has room for the other). Where a GPU takes fewer (WebGL2 promises 4; the
+  test browser takes 6), the plates are drawn in groups on one depth buffer: the marks with the
+  first inks (passes 1 and 2), then the rest of the inks (pass 2 again, for the draws that reach
+  them). The same bytes as one pass (a test, at 3 and 2 outputs); on the Mac, one ink in a second
+  group costs the artwork +0.10 ms and the print after it +0.10 (the app's 12 drag moments).
+  Before, such a press drew each drum in a pass of its own, with no marks plate and so no runs.
 
 Cost, the Mac (the app's 12 drag moments, read-back): print on − off +0.19 ± 0.02 ms (rf-a3: +0.02),
 the artwork's unchanged. The phone: plan `rf-c`, guess in the runs-loop ledger.
