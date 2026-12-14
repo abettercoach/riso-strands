@@ -167,7 +167,6 @@ export class Art {
     this.lastKey = "";
     /** Stats from the last draw. */
     this.stats = { batches: 0, instances: 0, drawn: false, pending: false };
-    const gl = /** @type {WebGL2RenderingContext} */ (this.p.drawingContext);
     /**
      * Draw every ink's plate in one pass (the drumroll ADR), in groups where the GPU has too few
      * draw buffers for an ink each and the marks (drumroll's plates()). An internal switch, for
@@ -390,12 +389,14 @@ export class Art {
       ]);
     if (key() === this.lastKey) {
       this.stats.drawn = false;
+      this.stats.pending = !!press._screensPending;
       return;
     }
     const r = this._plates ? this.drawPlates() : this.drawDrums(darkest);
     const pending = this.type.pending;
     this.settled = !pending;
-    this.stats = { ...r, drawn: true, pending };
+    // Pending too while runs' own screens compile, the press's standing in (press.js).
+    this.stats = { ...r, drawn: true, pending: pending || !!press._screensPending };
     // Type still waiting for the atlas: draw again next frame.
     this.lastKey = pending ? "" : key();
     if (!pending && this.waiting.length) {

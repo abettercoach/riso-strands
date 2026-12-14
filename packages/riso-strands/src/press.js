@@ -125,7 +125,7 @@ function makeView(display, start = {}) {
  * @typedef {(typeof SCREENS)[number]} ScreenType
  * @typedef {object} PlateRun A run the artwork drew into the plates (its own inks, paper, sheet or
  *   registration), and where its placement is.
- * @property {{inks?: (string | null | undefined)[], paper?: string | number[], ownSheet?: boolean, registration?: {offset?: number[], rotation?: number}[]}} run
+ * @property {{inks?: (string | null | undefined)[], paper?: string | number[], ownSheet?: boolean, registration?: {offset?: number[], rotation?: number}[], screens?: ({kind?: string, lpi?: number, angle?: number} | null | undefined)[]}} run
  * @property {number[]} corner Its artwork's origin on the canvas, canvas px.
  * @property {number} turn Radians.
  * @property {number} scale Its size against the press's sheet at this zoom.
@@ -325,6 +325,8 @@ export class Press {
      * @type {{textures: WebGLTexture[], versions: number[], unpacked: boolean, runs: (PlateRun | null)[]} | null}
      */
     this.plates = null;
+    /** The last print with runs' own screens printed the press's while their print compiles. */
+    this._screensPending = false;
     /** Overlap colors of runs' own ink sets and papers, by set. @type {Map<string, number[][]>} */
     this.runSets = new Map();
     /**
@@ -766,7 +768,7 @@ export class Press {
         d.uniforms.invert,
       ]),
     ]);
-    if (key !== this.lastKey) {
+    if (key !== this.lastKey || this._screensPending) {
       this.lastKey = key;
       if (plates) {
         this.plateEngine().print({
@@ -791,6 +793,7 @@ export class Press {
             height: Math.floor(this.cache.height * this.cache.density),
           },
         });
+        this._screensPending = this.plateEngine().status.pending;
       } else {
         /** @type {NonNullable<Press["printer"]>} */ (this.printer).draw(this.cache);
       }
@@ -837,6 +840,23 @@ export class Press {
       const ownInks = named.some((n, i) => n && n !== (this.drums[i]?.inkName ?? null));
       const ownPaper = run.paper !== undefined && JSON.stringify(run.paper) !== JSON.stringify(this.paper);
       const reg = Array.isArray(run.registration) && run.registration.length > 0 ? run.registration : null;
+      // Its own screens: per drum where it names one, the press's drum's kind, ruling and angle
+      // where it leaves one out (cell and angle as a drum's are set).
+      const screens =
+        Array.isArray(run.screens) && run.screens.length > 0
+          ? this.drums.map((d, i) => {
+              const sc = run.screens?.[i];
+              if (!sc) return null;
+              const kind = sc.kind ?? this.screens[i];
+              if (!SCREENS.includes(/** @type {any} */ (kind)))
+                throw new Error(
+                  `riso: a run's screens[${i}].kind is one of ${SCREENS.join(", ")}, got "${kind}"`,
+                );
+              const lpi = sc.lpi ?? d.screen.lpi;
+              if (!(lpi > 0)) throw new Error(`riso: a run's screens[${i}].lpi must be above 0, got ${lpi}`);
+              return { kind, cell: (this.display.ppi * pd) / lpi, angle: (sc.angle ?? d.screen.angle) * rad };
+            })
+          : undefined;
       return {
         primaries:
           (ownInks || ownPaper) && this.display.show === "print"
@@ -865,6 +885,7 @@ export class Press {
         ownSheet: !!run.ownSheet,
         pivot: !!reg,
         mask: e.mask,
+        screens,
       };
     });
   }
