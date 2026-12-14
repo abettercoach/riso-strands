@@ -400,6 +400,21 @@ No limit on a card's run (the owner, 2026-12-14):
   group costs the artwork +0.10 ms and the print after it +0.10 (the app's 12 drag moments).
   Before, such a press drew each drum in a pass of its own, with no marks plate and so no runs.
 
+Cost, the Mac (the app's 12 drag moments, read-back): print on − off +0.19 ± 0.02 ms (rf-a3: +0.02),
+the artwork's unchanged. The phone (mxndewt9, rf-c2): moved-card seconds +1.31 ms, the GPU's wait
+after the print +2.26: about 12 times the Mac's, and a fail of the rule ahead.
+
+Where the print's time goes (engine `rf-c3`: internal switches, the artwork's `_print<Part>`, each
+leaving one part out; all on is rf-c2 to the byte). Mac read-back, print on − off: each ink's rows
+at the pixel's run +0.17, those rows from the runs texture rather than a uniform block indexed by
+the run +0.17, read at the pixel's run rather than at run 0's +0.00, the clip reads +0.11, the
+run's table +0.04. So on the Mac the cost is the 26 float-texture reads a pixel (5 inks × 5 rows
+and the run's info, 416 bytes), not that they depend on the run. The phone's split: plans
+`rf-c3-rows`, `rf-c3-texture`, `rf-c3-clip`, guesses in the runs-loop ledger. The cut it points
+to: compact rows (per run 3 vec4 in the uniform block, each ink's press rows uniform, the run's
+cell, angle, phase and offset worked out per pixel), or, if the block's reads alone are enough on
+the phone, the rows as they are from the block up to 39 runs.
+
 (d) screens (ba42d8f to 7012274, engine `rf-d`): a run's `screens` per drum; where the runs on
 screen use more than one kind on a drum the print chooses per pixel by the run's code (kept with
 its invert flag in its rows), else every source is as before (80 configurations without runs, 128
@@ -414,5 +429,3 @@ fetches, in the page: every third value the deck's, the others in one of two ink
 screen kind combinations (up to 2, 3 and 2 kinds on drums 0, 1 and 2). Mac, its recording, print on
 − off +0.36 ± 0.04 ms, against +0.17 ± 0.03 for the shipped deck.
 
-, read-back): print on − off +0.19 ± 0.02 ms (rf-a3: +0.02),
-the artwork's unchanged. The phone: plan `rf-c`, guess in the runs-loop ledger.
