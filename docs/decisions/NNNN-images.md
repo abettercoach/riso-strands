@@ -91,6 +91,24 @@ per image with a pyramid; the neighbour term is this design's stand-in and is un
 as for the colour model: the Python reference in `tools/color-data` first, fixtures, then the JS port
 tested against them. Approximate by nature: a match is the closest the chosen inks can print.
 
+The reference (`tools/color-data/best_match.py`) tested the neighbour term. A penalty toward solved
+neighbours was not enough on its own. With five inks (yellow, fluorescent pink, teal, blue, black) it
+still left jumps of a whole ink between neighbours, where teal and blue + yellow print near-equal
+greens. Two changes made it hold:
+- **Coarse to fine (Stollnitz's pyramid, on the table):** the 3-point grid is solved from several
+  starts, and each finer grid (5, 9, 17, 33) starts from the one before. It is pulled toward that
+  start (λ = 10 ΔE76² an amount²) and toward its neighbours (2 passes).
+- **A robust colour loss** (Cauchy, scale 2 ΔE76): out of gamut, the colour no longer flips between
+  near-equal answers.
+
+Five inks, against solving each point alone:
+- jumps over 0.2: 4.5% → 0.18% of neighbour pairs;
+- largest jump: 1.0 → 0.42;
+- ΔE2000 in gamut: mean 0.07 → 0.10, 95th percentile 0.65 → 0.74.
+
+Targets are media-relative (white is the paper). Equal answers, such as five black drums, resolve one
+way: a 0.001 preference for less ink on later drums.
+
 ## Loading and limits (proposed)
 - Decode off the frame (`createImageBitmap` with resize, iOS 15 and later), shrink at import to what
   the print can show (a cap on the long side; the original kept only for 600 dpi export, not built
