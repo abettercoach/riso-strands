@@ -40,7 +40,10 @@ export const EFFECTS = /** @type {const} */ ([
  * @property {boolean} [pinned] The plates carry a pinned mark: those pixels' screen and texture are
  *   anchored to the canvas (ADR-0009).
  * @property {boolean} [cut] The plates carry cut coverage per ink (ADR-0016).
- * @property {number} [runs] Runs the Runs block holds; above 1 the plates carry a run id. Default 1.
+ * @property {number} [runs] Above 1, the plates carry a run number and the Runs block holds
+ *   MAX_RUNS runs (one source for any number on screen). Default 1.
+ * @property {boolean} [runRows] With runs, each ink's rows are read at the pixel's run (its own
+ *   screens and registration); else at run 0's, the press's. Default false.
  * @property {boolean} [still] The effects' fields don't move from pull to pull (nothing boils), so
  *   they're baked with the still fields: the print reads one texture per four fields instead of the
  *   noise texture per field. Pinned pixels still read the noise texture.
@@ -56,6 +59,11 @@ export const EFFECTS = /** @type {const} */ ([
 
 /** vec4s per run per ink in the Runs block: misregister, phase, phase pinned, cells, angle and flags. */
 export const RUN_INK_VEC4 = 5;
+/**
+ * Most runs one print holds: the Runs block at six inks, 32 × 31 vec4s, inside the 16 KB a
+ * uniform block may always hold.
+ */
+export const MAX_RUNS = 32;
 
 /** @param {number} x */
 const lit = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(x));
@@ -312,7 +320,7 @@ struct Anchor {
 };
 uniform Anchor uS;
 ${pinned ? "uniform Anchor uP;\n#define A(f) (uS.f * (1.0 - pin) + uP.f * pin)\n" : "#define A(f) (uS.f)\n"}
-layout(std140) uniform Runs { vec4 runData[${runs * (n * RUN_INK_VEC4 + 1)}]; };
+layout(std140) uniform Runs { vec4 runData[${(runs > 1 ? MAX_RUNS : 1) * (n * RUN_INK_VEC4 + 1)}]; };
 uniform vec2 uSize;
 uniform float uFlipY;
 uniform float uSpread;
@@ -336,13 +344,22 @@ void main() {
   // Pixel centres, local to the target, from its top-left.
   vec2 px = vec2(gl_FragCoord.x, mix(gl_FragCoord.y, size.y - gl_FragCoord.y, uFlipY));
 `;
-  if (layout.run)
-    s += `  int run = int(texelFetch(uPlate${layout.run.plate}, ivec2(px), 0).${layout.run.comp} * 255.0 + 0.5);\n`;
-  else s += "  const int run = 0;\n";
+  // The run and the pinned mark from one read of the marks plate's texel (the plates may be
+  // drawn smaller than the print).
+  const mark = layout.run && layout.pin?.plate === layout.run.plate;
+  if (layout.run) {
+    const t = `uPlate${layout.run.plate}`;
+    s += `  vec4 mk = texelFetch(${t}, ivec2(px * vec2(textureSize(${t}, 0)) / size), 0);
+  int run = int(mk.${layout.run.comp} * 255.0 + 0.5);
+`;
+  } else s += "  const int run = 0;\n";
   s += `  int rb = run * ${n * RUN_INK_VEC4 + 1};
   vec4 runInfo = runData[rb];
 `;
-  if (pinned) s += `  float pin = step(0.5, ${ch(/** @type {any} */ (layout.pin), "px / size")});\n`;
+  if (pinned)
+    s += mark
+      ? `  float pin = step(0.5, mk.${/** @type {any} */ (layout.pin).comp});\n`
+      : `  float pin = step(0.5, ${ch(/** @type {any} */ (layout.pin), "px / size")});\n`;
   if (bakes > 0) s += "  vec2 buv = (px * uBakeXf.x + uBakeXf.yz) / uBakeSize;\n";
   for (let k = 0; k < bakes; k++) s += `  vec4 bk${k} = texture(uBake${k}, buv);\n`;
   if (sheet && (boilsSheet || pinned)) s += "  vec2 pu = px / A(tu);\n";
@@ -356,7 +373,9 @@ void main() {
   // in the noise is multiplied by it: where nothing shows, every pixel reads the same texel.
   const lean = config.lean !== false && fx.has("edges");
   if (lean) s += "  float won = sign(A(fxWobble));\n  float ron = sign(A(fxEdges));\n";
-  for (let i = 0; i < n; i++) s += inkSource(i, screens[i], fx, baked, layout, pinned, cut, stillAt, lean);
+  const rowAt = runs > 1 && !config.runRows ? "" : "rb + ";
+  for (let i = 0; i < n; i++)
+    s += inkSource(i, screens[i], fx, baked, layout, pinned, cut, stillAt, lean, rowAt);
   s += mixSource(n);
   if (fx.has("paperTexture")) {
     const ph = boilsSheet ? `${nz("pu * 0.05 + A(oSheetPh)", "r")} * 0.4 + fine * 0.6` : baked.get("ph");
@@ -406,11 +425,12 @@ const WOBBLE_AMP = 0.6;
  * @param {boolean} cut
  * @param {Map<string, {t: number, c: string}>} stillAt
  * @param {boolean} lean The edges' fields are read at one point where they don't show.
+ * @param {string} rowAt "rb + " to read the ink's rows at the pixel's run, "" at run 0's.
  */
-function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean) {
+function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, rowAt) {
   const tu = fx.size > 0 || screen === "grain";
   const solid = fx.has("mottle");
-  const P = (/** @type {number} */ k) => `runData[rb + ${1 + i * RUN_INK_VEC4 + k}]`;
+  const P = (/** @type {number} */ k) => `runData[${rowAt}${1 + i * RUN_INK_VEC4 + k}]`;
   const plate = layout.ink[i];
   const tex = (/** @type {string} */ uv) => `texture(uPlate${plate.plate}, ${uv}).${plate.comp}`;
   // runData per ink: 0 misregister (cos − 1, sin, offset); 1 phase; 2 phase pinned; 3 (cell, cell

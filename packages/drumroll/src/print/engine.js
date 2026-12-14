@@ -11,6 +11,7 @@ import { bayerMatrix, ellipticalTable, LUT_SIZE } from "./screens.js";
 import {
   bakeFragments,
   FULLSCREEN_VERTEX,
+  MAX_RUNS,
   plateLayout,
   printFragment,
   RUN_INK_VEC4,
@@ -20,8 +21,8 @@ import {
   stillGroups,
 } from "./shader.js";
 
-/** Most runs one print can hold (the Runs block's size; a phone's uniform blocks hold 16 KB). */
-export const MAX_RUNS = 16;
+export { MAX_RUNS };
+
 /** Overprint tables kept, so switching between a few ink sets doesn't rebuild one. */
 const TABLES_KEPT = 4;
 /** Sets of baked fields kept, one per shader configuration. */
@@ -37,10 +38,12 @@ const BAKES_KEPT = 3;
 /**
  * @typedef {object} PrintOptions
  * @property {import("./shader.js").ShaderConfig} config What to compile: inks, screens, effects,
- *   what boils, pinned, cut. `runs` is taken from `runs.length`.
+ *   what boils, pinned, cut. `runs` is taken from `runs.length` (any number above 1 compiles the
+ *   same source).
  * @property {Omit<import("./place.js").PrintState, "drums" | "P">} state The view, sheet, texture
  *   units, effect strengths and this pull's fields.
- * @property {Run[]} runs At least one.
+ * @property {Run[]} runs At least one, at most MAX_RUNS; the plates' run numbers index them. A run
+ *   given more than once (the same object) is placed once.
  * @property {WebGLTexture[]} plates RGBA textures, channels as plateLayout(config) says, top row first.
  * @property {{fb: WebGLFramebuffer | null, width: number, height: number, flipY?: boolean}} target
  *   `fb` null is the canvas (bottom row first, so flipped).
@@ -283,28 +286,47 @@ export function createEngine(gl) {
     return { entry, ...bakeTransform(state, region) };
   }
 
-  /** The overprint tables of every run, stacked along z: one 3D texture. */
+  /**
+   * The overprint tables of the runs' ink sets, each once, stacked along z: one 3D texture, and
+   * each run's place in it (many runs share the press's inks).
+   */
   function tables(/** @type {Run[]} */ runs, /** @type {number} */ yn) {
-    const flat = runs.map((r) =>
-      Array.isArray(r.primaries[0])
+    /** @type {Map<string, number>} */
+    const sets = new Map();
+    /** @type {number[][]} */
+    const flat = [];
+    /** @type {Map<Run["primaries"], number>} */
+    const known = new Map();
+    const at = runs.map((r) => {
+      const was = known.get(r.primaries);
+      if (was !== undefined) return was;
+      const f = Array.isArray(r.primaries[0])
         ? /** @type {number[][]} */ (r.primaries).flat()
-        : Array.from(/** @type {ArrayLike<number>} */ (r.primaries)),
-    );
-    const key = `${yn}|${flat.map((f) => f.join(",")).join("|")}`;
+        : Array.from(/** @type {ArrayLike<number>} */ (r.primaries));
+      const k = f.join(",");
+      if (!sets.has(k)) {
+        sets.set(k, flat.length);
+        flat.push(f);
+      }
+      const i = /** @type {number} */ (sets.get(k));
+      known.set(r.primaries, i);
+      return i;
+    });
+    const key = `${yn}|${[...sets.keys()].join("|")}`;
     let t = tableCache.get(key);
     if (t) {
       // Most recently used last.
       tableCache.delete(key);
       tableCache.set(key, t);
-      return t;
+      return { ...t, at };
     }
     const parts = flat.map((p) => overprintTable(p, yn));
     const depth = parts.reduce((s, t) => s + 2 * t.blocks, 0);
     const data = new Float32Array(depth * 4 * 4);
-    let at = 0;
+    let off = 0;
     for (const t of parts) {
-      data.set(t.data, at);
-      at += t.data.length;
+      data.set(t.data, off);
+      off += t.data.length;
     }
     const texture = /** @type {WebGLTexture} */ (gl.createTexture());
     gl.bindTexture(gl.TEXTURE_3D, texture);
@@ -323,7 +345,7 @@ export function createEngine(gl) {
       tableCache.delete(oldest);
     }
     stats.tables++;
-    return t;
+    return { ...t, at };
   }
 
   /**
@@ -334,7 +356,8 @@ export function createEngine(gl) {
     const runs = o.runs;
     if (runs.length < 1 || runs.length > MAX_RUNS)
       throw new Error(`drumroll: 1 to ${MAX_RUNS} runs, got ${runs.length}`);
-    const config = { ...o.config, runs: runs.length };
+    // Any number of runs above one compiles the same source (the block holds MAX_RUNS).
+    const config = { ...o.config, runs: runs.length > 1 ? MAX_RUNS : 1 };
     const n = config.inks;
     const size = [o.target.width, o.target.height];
     const prep = prepared(config);
@@ -344,23 +367,27 @@ export function createEngine(gl) {
       gl,
       () => {
         // Where the print sits, per run (screens and registration are the run's; the view is shared).
+        /** @type {Map<Run, any>} */
+        const seen = new Map();
         const placed = runs.map((r) => {
-          const st = /** @type {any} */ ({ ...o.state, drums: r.drums.map((d) => ({ ...d })) });
+          let st = seen.get(r);
+          if (st) return st;
+          st = /** @type {any} */ ({ ...o.state, drums: r.drums.map((d) => ({ ...d })) });
           place(st, { drums: n, screens: config.screens, pinned: config.pinned }, size);
+          seen.set(r, st);
           return st;
         });
         const st = placed[0];
         const baked = bake(config, o.state, size);
         const tb = tables(runs, o.state.yn ?? 1.6);
 
-        // The Runs block: per run, (table index, tint), then per ink five vec4s.
+        // The Runs block: per run, (table index, tint), then per ink five vec4s; as big as the
+        // shader declares it.
         const stride = n * RUN_INK_VEC4 + 1;
-        const data = new Float32Array(runs.length * stride * 4);
-        let tableAt = 0;
+        const data = new Float32Array(config.runs * stride * 4);
         runs.forEach((r, k) => {
           const base = k * stride * 4;
-          data.set([tableAt, r.tint ?? 1, 0, 0], base);
-          tableAt += 1;
+          data.set([tb.at[k], r.tint ?? 1, 0, 0], base);
           placed[k].drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
             const at = base + (1 + i * RUN_INK_VEC4) * 4;
             data.set(d.misregister, at);
@@ -373,6 +400,8 @@ export function createEngine(gl) {
             data.set([Math.cos(d.angle), Math.sin(d.angle), d.visible, d.invert], at + 16);
           });
         });
+        // Rows past the runs given print as the first (the press's).
+        for (let k = runs.length; k < config.runs; k++) data.copyWithin(k * stride * 4, 0, stride * 4);
         gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
         gl.bufferData(gl.UNIFORM_BUFFER, data, gl.DYNAMIC_DRAW);
 
