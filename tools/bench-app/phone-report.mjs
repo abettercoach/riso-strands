@@ -45,14 +45,34 @@ function runFeatures(rec) {
   return `  ${said}; a drawn frame on average: ${m(per.run)} placements with a run (${m(per.own)} on their own sheet, ${m(per.fading)} fading), ${m(per.inks)} ink sets and ${m(per.screens)} screen combinations of their own`;
 }
 
+/**
+ * The frames and animation-frame starts outside ?hold's holds (the held frames are reported apart).
+ * @param {any} rec
+ */
+function unheld(rec) {
+  /** @type {number[][]} */
+  const spans = [];
+  for (const f of rec.frames) {
+    const k = f[17];
+    if (!(k >= 0)) continue;
+    const s = (spans[k] ??= [f[0], f[0]]);
+    s[1] = Math.max(s[1], f[0] + 50);
+  }
+  if (!spans.length) return { frames: rec.frames, ticks: rec.ticks, seconds: rec.seconds };
+  const out = (/** @type {number} */ t) => !spans.some((s) => s && t >= s[0] && t <= s[1]);
+  const held = spans.reduce((a, s) => a + (s ? s[1] - s[0] : 0), 0) / 1000;
+  return { frames: rec.frames.filter((/** @type {number[]} */ f) => !(f[17] >= 0)), ticks: rec.ticks.filter(out), seconds: rec.seconds - held };
+}
+
 export function report(rec) {
-  const F = rec.frames.map((/** @type {number[]} */ f) => {
+  const kept = unheld(rec);
+  const F = kept.frames.map((/** @type {number[]} */ f) => {
     const [t, whole, art, print, artGpu, printGpu, endGpu, own, sync, what, artCalls, printCalls, before, ran, bakes, compiles] = f;
     const script = whole - artGpu - printGpu - own;
     return { t, script, art, print, rest: script - art - print, artGpu, printGpu, endGpu, gpu: artGpu + printGpu + endGpu, sync: !!sync, what, drawn: what > 0, artCalls, printCalls, before, ran: ran ?? -1, bakes: bakes ?? 0, compiles: compiles ?? 0, length16: f.length > 14 };
   });
   // Each animation frame's length (its start to the next one's), and whether a frame was drawn in it.
-  const T = rec.ticks;
+  const T = kept.ticks;
   /** @type {{ms: number, busy: boolean, sync: boolean}[]} */
   const iv = [];
   for (let i = 0; i + 1 < T.length; i++) iv.push({ ms: T[i + 1] - T[i], busy: false, sync: false });
@@ -97,13 +117,13 @@ export function report(rec) {
     out.push(`GPU wait check (ms waited after ${[0, 4, 8, 16].map((n) => n * x).join(", ")} heavy draws; issuing them took ${[0, 4, 8, 16].map((n) => f1(q(c[n].issue, 0.5))).join(", ")}):`);
     out.push(`  ${[0, 4, 8, 16].map((n) => `${n * x}: ${c[n].wait.join("/")}`).join("   ")}   → ${grows ? "the wait grows with the work: the GPU times below are valid" : "the wait does NOT clearly grow with the work: don't trust the GPU times below"}`);
   } else out.push(`GPU wait check failed: ${JSON.stringify(rec.syncCheck)}`);
-  out.push(`Animation frames: ${all.length} (${f1(all.length / rec.seconds)} a second)`);
+  out.push(`Animation frames: ${all.length} (${f1(all.length / kept.seconds)} a second)`);
   out.push(line("all, ms", stat(all)));
   out.push(line("nothing drawn", stat(idle)));
   out.push(line("a frame drawn, untouched", stat(free)));
   out.push(`  ${"".padEnd(34)} over 20 ms ${share(free, 20)}, over 25 ms ${share(free, 25)}, over 42 ms ${share(free, 42)}`);
   out.push(line("a frame drawn, GPU waited for", stat(waited)));
-  out.push(`Frames drawn by the app: ${F.length} (${f1(F.length / rec.seconds)} a second); the artwork redrawn in ${D.length}; draw calls per frame ${f1(mean(F.map((f) => f.artCalls)))}, prints ${f1(mean(F.map((f) => f.printCalls)))}`);
+  out.push(`Frames drawn by the app: ${F.length} (${f1(F.length / kept.seconds)} a second); the artwork redrawn in ${D.length}; draw calls per frame ${f1(mean(F.map((f) => f.artCalls)))}, prints ${f1(mean(F.map((f) => f.printCalls)))}`);
   // By what the frame had to redraw. The GPU's time is the wait for the browser's GPU process and
   // the GPU itself to finish what the script issued.
   const KINDS = ["nothing redrawn (print only)", "redrawn, same scene", "the view moved", "placements changed"];
@@ -148,7 +168,7 @@ export function report(rec) {
   out.push(line("GPU", stat(S.map((f) => f.gpu))));
   out.push(line("script + GPU", stat(S.map((f) => f.script + f.gpu))));
   const sum = (/** @type {number[]} */ a) => a.reduce((x, y) => x + y, 0);
-  const ms = rec.seconds * 1000;
+  const ms = kept.seconds * 1000;
   out.push(`Share of the recording's time: script ${f1((100 * sum(F.map((f) => f.script))) / ms)}% (artwork draw ${f1((100 * sum(F.map((f) => f.art))) / ms)}%, print ${f1((100 * sum(F.map((f) => f.print))) / ms)}%, app ${f1((100 * sum(F.map((f) => f.rest))) / ms)}%)`);
   if (rec.outside.art || rec.outside.print) out.push(`Outside the sketch's draw: artwork draw ${f1(rec.outside.art)} ms, print ${f1(rec.outside.print)} ms`);
   if (rec.profile) {
@@ -157,6 +177,11 @@ export function report(rec) {
     for (const [k, n, ms] of P.rows.slice(0, 40)) out.push(`  ${String(k).padEnd(44)} ${f1(n / P.draws).padStart(9)} calls ${(ms / P.draws).toFixed(2).padStart(8)} ms  ${f1((100 * ms) / P.ms).padStart(5)}%`);
   }
   if (rec.errors?.length) out.push(`Errors: ${[...new Set(rec.errors)].slice(0, 5).join("; ")}`);
+  if (rec.holds?.length) {
+    out.push(`Held (?hold; its frames are left out of everything above): the same scene drawn again every frame, the GPU waited for in each, art._${rec.ab?.name ?? new URL(rec.href).searchParams.get("ab")} set per block of 8 frames, on off off on; a frame's work is the script and every GPU wait one after the other:`);
+    for (const h of rec.holds)
+      out.push(`  at ${h.at} s (zoom ${h.zoom}): ${h.frames} frames, ${h.total.n} pairs; work ${h.on} ms on, ${h.off} off; on − off ${h.total.mean} ± ${h.total.ci} (95%); GPU after the print ${h.print.mean} ± ${h.print.ci}, after the artwork ${h.art.mean} ± ${h.art.ci}, script ${h.script.mean} ± ${h.script.ci}`);
+  }
   return out.join("\n");
 }
 
@@ -166,7 +191,7 @@ export function report(rec) {
  * @param {any} rec
  */
 export function runStats(rec) {
-  const F = rec.frames;
+  const F = unheld(rec).frames;
   const g = rec.staged ?? {};
   const n = Math.max(1, Math.ceil(g.seconds ?? rec.seconds));
   /** @type {number[][]} */

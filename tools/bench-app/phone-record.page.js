@@ -9,7 +9,17 @@
 (() => {
   const riso = globalThis.riso;
   if (!riso?.artwork || globalThis.__phoneRecord) return;
-  const now = () => performance.now();
+  // The recorder's clock. With ?hold (below) the app's clock (performance.now, Date.now) stands
+  // still while the session is held, so the scene does; this one doesn't.
+  const realNow = performance.now.bind(performance);
+  const now = () => realNow();
+  const held = { total: 0, since: -1 };
+  const appShift = () => held.total + (held.since >= 0 ? realNow() - held.since : 0);
+  if (new URLSearchParams(location.search).get("hold")) {
+    const realDate = Date.now.bind(Date);
+    performance.now = () => realNow() - appShift();
+    Date.now = () => realDate() - appShift();
+  }
   const r1 = (/** @type {number} */ v) => Math.round(v * 10) / 10;
   /** A seeded random number generator (mulberry32). */
   const mulberry = (/** @type {number} */ a) => () => {
@@ -400,6 +410,8 @@
       press.print = (/** @type {any[]} */ ...args) => {
         const f = R.frame;
         if (!R.rec) return print(...args);
+        // Held, a frame the app prints without drawing the artwork (nothing moving) draws it too.
+        if (f && hold.k >= 0 && !f.artCalls) R.art?.draw();
         const renders = press.renders;
         const t = now();
         let out;
@@ -447,7 +459,9 @@
         }
         const f = { art: 0, print: 0, artGpu: 0, printGpu: 0, own: 0, artCalls: 0, printCalls: 0, what: 0 };
         const ab = abSet(rec);
-        const sync = !!R.sync && dice() < rec.rate;
+        const inHold = hold.k >= 0;
+        if (inHold) R.art?.moved();
+        const sync = !!R.sync && (inHold || dice() < rec.rate);
         // What the GPU still had to do from the frame before, waited for first, so it isn't
         // counted as this frame's.
         let before = 0;
@@ -481,7 +495,8 @@
           // 1 the same scene, 2 the view moved, 3 placements changed), draw calls, print calls,
           // GPU left from the frame before, what the new passes ran (1 the artwork passes, 2 the
           // print; -1 without them), times the new print baked its textures, shaders it compiled,
-          // how ?ab's switch stood (1 on, 0 off; -1 without it)]
+          // how ?ab's switch stood (1 on, 0 off; -1 without it), the hold it was in (-1 none), its
+          // frame in that hold]
           rec.frames.push([
             r1(t - rec.t0),
             r1(t1 - t),
@@ -500,6 +515,8 @@
             (told?.bakes ?? 0) - bakes,
             (told?.compiles ?? 0) - compiles,
             ab,
+            inHold ? hold.k : -1,
+            inHold ? hold.frame++ : -1,
           ]);
         }
       };
@@ -1744,6 +1761,21 @@ void main() { o = texture(t, v); }`,
   /** The page's session since it began to load: what a script is made from. @type {any} */
   const session = { storage: {}, events: [], draws: [[]], marks: [], presses: 0, down: new Map(), full: false };
   /** A captured or played session. @type {any} */
+  // ?hold=8.8,13.5,17 (seconds into the recording) &holdfor=15: at each, a played session stops
+  // feeding touches and the app's clock stands still: the same scene, drawn again every frame as
+  // when a card moves (art.moved()), the GPU waited for in every frame, and ?ab's switch set per
+  // block of HOLD_FLIP frames, on off off on (so a drift, and what a flip leaves in the block after
+  // it, fall on both settings alike; on the whole outside the holds). Then the session goes on
+  // where it stood. The report pairs blocks 2j and 2j + 1: the switch's cost on one scene.
+  const HOLDS = (Q.get("hold") || "")
+    .split(",")
+    .filter(Boolean)
+    .map(Number)
+    .filter((v) => v >= 0)
+    .sort((a, b) => a - b);
+  const HOLD_MS = (Number(Q.get("holdfor")) || 15) * 1000;
+  const HOLD_FLIP = 8;
+  const hold = { k: -1, next: 0, frame: 0, start: 0, zooms: /** @type {number[]} */ ([]) };
   const stage = { start: 8000, seconds: Number(Q.get("seconds")) || 30, series: Q.get("series") || Date.now().toString(36), on: false, begun: false, over: !STAGED, late: false, hold: 0, next: 0, fired: 0, missed: 0, drawn: 0, seeded: 0, want: null, against: "", marks: [], script: null, failed: "", after: null, said: "" };
 
   // The app's random numbers: logged as they are drawn, by the press they followed. A played
@@ -2070,6 +2102,15 @@ void main() { o = texture(t, v); }`,
     if (stage.ending) return; // saving
     const sc = stage.script;
     const run = RUNS > 1 ? `Run ${RUN + 1} of ${RUNS} · ` : "";
+    if (hold.k >= 0) {
+      const d = now() - hold.start;
+      if (d < HOLD_MS) return stageSay(`${run}Held at ${HOLDS[hold.k]} s, hands off · ${Math.ceil((HOLD_MS - d) / 1000)} s`);
+      // The session and the app's clock go on from where they stood.
+      stage.hold += d;
+      held.total += d;
+      held.since = -1;
+      hold.k = -1;
+    }
     const begins = sc.from - sc.pre;
     if (!stage.begun) {
       // The script waits for the page (its type sharp) before its first touch and before recording.
@@ -2083,6 +2124,14 @@ void main() { o = texture(t, v); }`,
       }
     }
     const at = now() - stage.hold;
+    if (stage.on && hold.next < HOLDS.length && at - begins >= HOLDS[hold.next] * 1000) {
+      hold.k = hold.next++;
+      hold.start = now();
+      hold.frame = 0;
+      held.since = hold.start;
+      hold.zooms[hold.k] = R.art?.press?.view?.zoom ?? 0;
+      return;
+    }
     while (stage.next < sc.events.length && sc.events[stage.next].t <= at) fire(sc.events[stage.next++]);
     // Where everything is, at the moments the script's own session noted it (or each second).
     while (stage.want ? stage.marks.length < stage.want.length && stage.want[stage.marks.length][0] <= at : (stage.marks.length + 1) * 1000 <= Math.min(at, sc.to)) stage.marks.push(mark(stage.want ? stage.want[stage.marks.length][0] : (stage.marks.length + 1) * 1000));
@@ -2125,7 +2174,11 @@ void main() { o = texture(t, v); }`,
     const art = R.art;
     if (SAME_AB && art && !("_same" in art)) art._same = true;
     if (!AB || !art || !(`_${AB}` in art)) return -1;
-    const on = (1 + AB_FLIP + Math.floor((now() - rec.t0) / AB_BLOCK)) % 2;
+    const on = HOLDS.length
+      ? hold.k >= 0
+        ? (1 + AB_FLIP + Math.floor(hold.frame / HOLD_FLIP) + Math.floor(hold.frame / HOLD_FLIP / 2)) % 2
+        : 1
+      : (1 + AB_FLIP + Math.floor((now() - rec.t0) / AB_BLOCK)) % 2;
     const was = art[`_${AB}`];
     art[`_${AB}`] = !!on;
     // Pictures drawn or not, run options honoured or ignored (with appruns=1 the app gives them in
@@ -2425,6 +2478,61 @@ void main() { o = texture(t, v); }`,
     note({ kind: "ab", text, js: rec.js, ...rec.ab, ua: navigator.userAgent });
   };
 
+  // ?hold: per hold, blocks of HOLD_FLIP frames (the first 2 of each, which may still carry the
+  // other setting's work, and the first two blocks, the hold settling, left out; frames that
+  // compiled or baked too), and blocks 2j and 2j + 1 paired: on − off of a frame's whole work, every wait on
+  // the GPU in it (the frame before's, after the artwork, after the print, after the rest) and its
+  // script. A frame here is the GPU's and the script's work one after the other, not the overlap
+  // a frame that isn't waited for gets.
+  const holdReport = (/** @type {any} */ rec) => {
+    if (!HOLDS.length) return;
+    const F = rec.frames;
+    const mean = (/** @type {number[]} */ v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : Number.NaN);
+    const stat = (/** @type {number[]} */ v) => {
+      const n = v.length;
+      const m = mean(v);
+      const sd = n > 1 ? Math.sqrt(v.reduce((x, y) => x + (y - m) ** 2, 0) / (n - 1)) : Number.NaN;
+      return { n, mean: +m.toFixed(3), ci: +(((1.96 + 2.5 / Math.max(n, 1)) * sd) / Math.sqrt(n)).toFixed(3) };
+    };
+    const parts = /** @type {const} */ (["total", "print", "art", "script"]);
+    rec.holds = HOLDS.map((at, k) => {
+      /** @type {Map<number, any>} */
+      const blocks = new Map();
+      let frames = 0;
+      for (const f of F) {
+        if (f[17] !== k) continue;
+        frames++;
+        const n = f[18];
+        const b = Math.floor(n / HOLD_FLIP);
+        if (n % HOLD_FLIP < 2 || b < 2 || f[14] > 0 || f[15] > 0 || !f[8] || f[16] < 0) continue;
+        const o = blocks.get(b) ?? { on: f[16], total: [], print: [], art: [], script: [] };
+        o.total.push(f[12] + f[1] + f[6]);
+        o.print.push(f[5]);
+        o.art.push(f[4]);
+        o.script.push(f[1] - f[4] - f[5]);
+        blocks.set(b, o);
+      }
+      /** @type {Record<string, number[]>} */
+      const d = { total: [], print: [], art: [], script: [] };
+      const ms = { on: /** @type {number[]} */ ([]), off: /** @type {number[]} */ ([]) };
+      for (const [b, o] of blocks) {
+        const q = blocks.get(b + 1);
+        if (b % 2 || !q || o.on === q.on) continue;
+        for (const x of parts) d[x].push((o.on ? 1 : -1) * (mean(o[x]) - mean(q[x])));
+        (o.on ? ms.on : ms.off).push(mean(o.total));
+        (q.on ? ms.on : ms.off).push(mean(q.total));
+      }
+      return { at, zoom: +(hold.zooms[k] ?? 0).toFixed(3), frames, on: +mean(ms.on).toFixed(2), off: +mean(ms.off).toFixed(2), ...Object.fromEntries(parts.map((x) => [x, stat(d[x])])) };
+    });
+    const text = rec.holds
+      .map(
+        (/** @type {any} */ h) =>
+          `held at ${h.at} s (zoom ${h.zoom}), ${h.frames} frames, ${h.total.n} pairs of blocks: a frame's work ${h.on} ms on, ${h.off} off; on − off ${h.total.mean} ± ${h.total.ci} (95%), of it GPU after the print ${h.print.mean} ± ${h.print.ci}, after the artwork ${h.art.mean} ± ${h.art.ci}, script ${h.script.mean} ± ${h.script.ci}`,
+      )
+      .join("\n");
+    note({ kind: "hold", text: `art._${AB}, ${location.href}, engine ${riso.VERSION}\n${text}`, holds: rec.holds, js: rec.js, ua: navigator.userAgent });
+  };
+
   const save = (/** @type {any} */ rec) => {
     say("Saving…");
     fetch("/__phone-record", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(rec) })
@@ -2600,6 +2708,7 @@ void main() { o = texture(t, v); }`,
     // What a script of this session needs (a played session isn't made a script again).
     if (!SCRIPT) rec.session = sessionOf(rec);
     abReport(rec);
+    holdReport(rec);
     if (rec.pictures) {
       try {
         rec.pictures.end = picturesNow(true);
