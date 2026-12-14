@@ -182,6 +182,36 @@ test("posterize picks the same band on the GPU as the reference for every grey, 
   }
 });
 
+test("a float texture's values past 0–1 are clamped before posterizing, as the reference does", async ({
+  page,
+}) => {
+  const r = await inPage(
+    page,
+    `const W = 8;
+     // Greys past both ends, and colours whose luma lands in another band unclamped.
+     const vals = [[-0.5, -0.5, -0.5], [2.5, 2.5, 2.5], [0.3, 0.3, 0.3], [3, 0, 0], [0, 0.9, 4], [1.6, 0.2, 0.2], [0.2, 0.8, -3], [0, 0.65, 0]];
+     const data = new Float32Array(W * 4);
+     vals.forEach((v, x) => data.set([...v, 1], x * 4));
+     const t = gl.createTexture();
+     gl.bindTexture(gl.TEXTURE_2D, t);
+     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, W, 1, 0, gl.RGBA, gl.FLOAT, data);
+     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+     // Bands that tell under-black and over-white from black and white.
+     const settings = { style: "posterize", bands: [{ from: 0, ink: 0 }, { from: 0.5, ink: 1 }], contrast: 0.5 };
+     const sep = d.createSeparation(gl);
+     sep.update({ texture: t, width: W, height: 1 }, settings, { inks: 2 });
+     const got = read(sep.textures[0], W, 1);
+     const out = [];
+     for (let x = 0; x < W; x++) {
+       const ref = d.separatePixel([...vals[x], 1], settings, 2).map((a) => Math.round(a * 255));
+       out.push({ v: vals[x].join(), got: [got[x * 4], got[x * 4 + 1]], ref });
+     }
+     return out;`,
+  );
+  for (const c of r) expect(c.got, c.v).toEqual(c.ref);
+});
+
 test("the picture's top is the separation's first row, from a canvas and from a texture", async ({
   page,
 }) => {

@@ -94,7 +94,7 @@ void main() {
 `;
   if (style === "posterize") {
     s += `  // The exact luma, in whole numbers (settings.js exactLuma()), against each band's edge.
-  ivec4 q = ivec4(floor(c * 255.0 + 0.5));
+  ivec4 q = ivec4(floor(clamp(c, 0.0, 1.0) * 255.0 + 0.5));
   int l = q.a * (2126 * q.r + 7152 * q.g + 722 * q.b) + (255 - q.a) * 2550000;
   bool inverted = uTone.z > 0.5;
   int b = 0;

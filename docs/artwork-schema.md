@@ -191,7 +191,15 @@ A posterized picture's band edges are the same on every device (provisional rule
 taken exactly, as a whole number, from its 8-bit channels (2126 r + 7152 g + 722 b, put over white
 by its 8-bit alpha); each band's `from` becomes the first such number whose tone, worked out in
 double precision, reaches it; pixels are compared with it as whole numbers, in the reference and
-on the GPU alike.
+on the GPU alike. What isn't the same everywhere is the 8-bit picture itself: browsers decode JPEG
+differently, and a picture shrunk on loading (`imageSide`) is resized by the browser's own
+high-quality filter, so the same picture's layers can still differ by device where its pixels do.
+
+While a picture's new separation is made (new settings, or the press's inks moved), the last ready
+one stays on screen, also when the new one fails to load or separate, until something replaces
+it. A separation of several inks standing by prints nothing on a drum whose ink has moved since it
+was made (an ink named by drum number prints on). Past an artwork's separation limits, run time
+holds no more: the image objects past them draw nothing, and `pictures.errors()` says why.
 
 ## Limits for untrusted artwork
 Parsing with `{ untrusted: true }` rejects artwork that breaks these, or clamps where noted:
