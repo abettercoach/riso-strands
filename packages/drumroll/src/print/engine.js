@@ -4,10 +4,10 @@
 
 import { overprintTable } from "../color/table.js";
 import { BLUE_NOISE } from "./blue-noise.js";
-import { preserving, program, target, texture2D } from "./gl.js";
+import { preserving, program, programLater, target, texture2D } from "./gl.js";
 import { NOISE_SIZE, NOISE_TILE, TILE_NOISE_FRAGMENT } from "./noise.js";
 import { bakeRegion, bakeTransform, onItsSheet, place, wrap } from "./place.js";
-import { bayerMatrix, ellipticalTable, LUT_SIZE } from "./screens.js";
+import { bayerMatrix, ellipticalTable, LUT_SIZE, SCREENS } from "./screens.js";
 import {
   bakeFragments,
   FULLSCREEN_VERTEX,
@@ -38,6 +38,9 @@ const BAKES_KEPT = 3;
  * @property {boolean} [pivot] Its drums turn about its placement's corner.
  * @property {number} [mask] The drums it prints with, a bit each: where it owns a pixel, such a
  *   drum is read only where the misregistered spot it comes from is its own too.
+ * @property {({kind?: (typeof import("./screens.js").SCREENS)[number], cell: number, angle: number} | null | undefined)[]} [screens]
+ *   Its own screens, per drum where it has one (sheet pixels, radians; the press's kind where it
+ *   names none). A kind the print hasn't compiled with prints the press's screens until it has.
  */
 
 /**
@@ -59,6 +62,28 @@ export function createEngine(gl) {
   const vao = gl.createVertexArray();
   /** Work done beyond the print itself, counted (for benches). */
   const stats = { bakes: 0, tables: 0, compiles: 0 };
+  /** `pending`: a print with runs' own screens waits for its program, the press's screens standing in. */
+  const status = { pending: false };
+  /** Programs being built in idle time, by fragment. @type {Map<string, ReturnType<typeof programLater>>} */
+  const later = new Map();
+  const idle = (/** @type {() => void} */ f) =>
+    typeof requestIdleCallback === "function" ? requestIdleCallback(f, { timeout: 200 }) : setTimeout(f, 0);
+  /** Whether a fragment's program is made; if not, it's started in idle time. */
+  const made = (/** @type {string} */ fragment) => {
+    if (programs.has(fragment)) return true;
+    const l = later.get(fragment);
+    if (!l) {
+      const lp = programLater(gl, FULLSCREEN_VERTEX, fragment);
+      later.set(fragment, lp);
+      idle(() => lp.start());
+      return false;
+    }
+    if (!l.ready()) return false;
+    later.delete(fragment);
+    programs.set(fragment, l.finish());
+    stats.compiles++;
+    return true;
+  };
   /** @type {Map<string, ReturnType<typeof program>>} */
   const programs = new Map();
   const prog = (/** @type {string} */ fragment) => {
@@ -415,25 +440,52 @@ export function createEngine(gl) {
     const size = [o.target.width, o.target.height];
     // Where the print sits, per set of drums (screens and registration; the view is shared), then
     // per run where its placement is.
-    const at = { drums: n, screens: o.config.screens, pinned: o.config.pinned };
-    /** @type {Map<Run["drums"], any>} */
+    const press = /** @type {(typeof import("./screens.js").SCREENS)[number][]} */ (o.config.screens);
+    // Runs' own screens: per drum the kinds in use (the press's first), several only where runs on
+    // screen differ. Until that print's program is made (in idle time), the press's stand in.
+    const kindsOf = (/** @type {Run} */ r) => press.map((k, i) => r.screens?.[i]?.kind ?? k);
+    const kinds = runs.length > 1 ? runs.map(kindsOf) : [press];
+    const use = press.map((k, i) => [
+      k,
+      ...SCREENS.filter((s) => s !== k && kinds.some((ks) => ks[i] === s)),
+    ]);
+    const wanted = use.map((u) => (u.length > 1 ? u : u[0]));
+    const several = use.some((u) => u.length > 1);
+    const base = { ...o.config, runs: runs.length > 1 ? 2 : 1 };
+    const own = !several || made(prepared({ ...base, screens: wanted, runRows: true }).fragment);
+    status.pending = !own;
+    /** @type {Map<Run["drums"], Map<string, any>>} */
     const seen = new Map();
-    const placed = runs.map((r) => {
-      let st = seen.get(r.drums);
+    const placed = runs.map((r, k) => {
+      const mine = own && r.screens ? r.screens : null;
+      const key = mine ? JSON.stringify(mine) : "";
+      let by = seen.get(r.drums);
+      if (!by) {
+        by = new Map();
+        seen.set(r.drums, by);
+      }
+      const at = { drums: n, screens: mine ? kinds[k] : press, pinned: o.config.pinned };
+      let st = by.get(key);
       if (!st) {
-        st = /** @type {any} */ ({ ...o.state, drums: r.drums.map((d) => ({ ...d })) });
+        const drums = r.drums.map((d, i) =>
+          mine?.[i] ? { ...d, cell: mine[i].cell, angle: mine[i].angle } : { ...d },
+        );
+        st = /** @type {any} */ ({ ...o.state, drums });
         place(st, at, size);
-        seen.set(r.drums, st);
+        by.set(key, st);
       }
       return r.frame && (r.ownSheet || r.pivot) ? onItsSheet(st, at, r.frame, r) : st;
     });
     // Any number of runs above one compiles the same source (each pixel reads its run's texels);
     // each ink's rows are the pixel's run's once a run's differ from the press's.
     const config = {
-      ...o.config,
-      runs: runs.length > 1 ? 2 : 1,
+      ...base,
+      screens: own ? wanted : press,
       runRows: runs.length > 1 && placed.some((q) => q.drums !== placed[0].drums),
     };
+    // A drum with several kinds: each run's place in the list, with its invert flag.
+    const code = (/** @type {number} */ k, /** @type {number} */ i) =>
+      own && use[i].length > 1 ? 2 * use[i].indexOf(kinds[k][i]) : 0;
     const prep = prepared(config);
     const p = prog(prep.fragment);
     prep.units ??= samplers(p.program);
@@ -464,7 +516,7 @@ export function createEngine(gl) {
               [d.cellShown, d.cellPin ?? d.cellShown, d.screenShown, d.screenPin ?? d.screenShown],
               at + 12,
             );
-            data.set([Math.cos(d.angle), Math.sin(d.angle), d.visible, d.invert], at + 16);
+            data.set([Math.cos(d.angle), Math.sin(d.angle), d.visible, d.invert + code(k, i)], at + 16);
           });
         });
         gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
@@ -684,5 +736,5 @@ void main() {
     gl.deleteVertexArray(vao);
   }
 
-  return { print, pack, unpack, remove, stats };
+  return { print, pack, unpack, remove, stats, status };
 }

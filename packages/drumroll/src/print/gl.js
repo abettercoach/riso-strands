@@ -161,3 +161,55 @@ export function preserving(gl, fn, unitsUsed = UNITS) {
     gl.activeTexture(active);
   }
 }
+
+/**
+ * A program built without waiting on it: compiled and linked when start() is called (in idle time,
+ * by whoever calls it); where the GPU compiles on its own thread (KHR_parallel_shader_compile)
+ * ready() turns true once it has, else at once. finish() then checks it and gives the program.
+ * @param {WebGL2RenderingContext} gl
+ * @param {string} vertex
+ * @param {string} fragment
+ */
+export function programLater(gl, vertex, fragment) {
+  const ext = gl.getExtension("KHR_parallel_shader_compile");
+  /** @type {WebGLProgram | null} */
+  let prog = null;
+  return {
+    start() {
+      if (prog) return;
+      prog = /** @type {WebGLProgram} */ (gl.createProgram());
+      for (const [type, src] of /** @type {[number, string][]} */ ([
+        [gl.VERTEX_SHADER, vertex],
+        [gl.FRAGMENT_SHADER, fragment],
+      ])) {
+        const sh = /** @type {WebGLShader} */ (gl.createShader(type));
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        gl.attachShader(prog, sh);
+        gl.deleteShader(sh);
+      }
+      gl.linkProgram(prog);
+    },
+    ready() {
+      return !!prog && (!ext || !!gl.getProgramParameter(prog, ext.COMPLETION_STATUS_KHR));
+    },
+    finish() {
+      const p = /** @type {WebGLProgram} */ (prog);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        const log = gl.getProgramInfoLog(p);
+        gl.deleteProgram(p);
+        // The same as program() reports, with the shaders' own logs.
+        program(gl, vertex, fragment);
+        throw new Error(`drumroll: program didn't link: ${log}`);
+      }
+      /** @type {Map<string, WebGLUniformLocation | null>} */
+      const locations = new Map();
+      /** @param {string} name */
+      const loc = (name) => {
+        if (!locations.has(name)) locations.set(name, gl.getUniformLocation(p, name));
+        return locations.get(name) ?? null;
+      };
+      return { program: p, loc };
+    },
+  };
+}
