@@ -5,7 +5,7 @@ runs.13: a run's `tint`, `inks`, `screens`, `registration`, `paper`, `ownSheet`,
 `display.texture`) rebuilt on the fresh line as data the existing passes read, not as extra
 passes. The owner, 2026-12-14: this is a must before the repo goes public; the budget is all run
 features together at most about 1.5 ms a frame at the usual zoom, on the iPhone, with the app's run
-features on. Nothing here is built yet. Sources: `spikes/17-card-prints/README.md` and
+features on. Steps (a) to (c) are built (§10). Sources: `spikes/17-card-prints/README.md` and
 `docs/decisions/NNNN-cards-printed-as-separate-runs.md` (both on `next/runs`), the runs line's code
 at runs.13 (3d095f2) and its pull requests #181 to #202, the fresh code at b7f33b4, an app's code and
 decks (read only), and recordings of the app's sessions.
@@ -361,7 +361,31 @@ Answered 2026-12-14 13:00 UTC.
 
 ## 9. Not done
 
-No engine code. No phone run (the plans `rf-forced` and `rf-switch` are in `.devdata/phone/plans/`,
+No phone run of (b) or (c) yet (the plans `rf-forced` and `rf-switch` are in `.devdata/phone/plans/`,
 not queued, and need this commit's page script in the checkout the phone's server serves). The cost
 of a fade artwork on the phone with the features off (the gain of tint) isn't measured. Which
 knockouts in the app's artwork aren't paper rects isn't counted.
+
+## 10. Built
+
+On `feat/runs-on-fresh`, `just check` green at each step. (a) c53f3bf and before; (b) and (c)
+c403c38 to c4366ec, engine `rf-c` (0.3.0-fresh.6-rf.c).
+
+(b) and (c) against §7, on the Mac (mean channel difference out of 255): #188 0 and 0 (as the press
+41), no rows made, one colour set; #194 0, 0, 0 (as the press 60); #184 moved 0.25 (the press's
+sheet 60), at 2× 0, turned 0.50; #190 inside 0, its neighbour 0, past its edge paper; #183 as there;
+#197 bleed 0, edge pixels the veil leaves undarkened (by under 5%) 0 of 3,870; #199 0, none far off.
+With every drum shifted 2.5 px, #197's bleed is 81 pixels without runs and 15 with them (the clip).
+With no runs, the print's source is the same for 80 configurations, and the app's fixed scenes are
+0 bytes from rf-a3 (and with tint-only runs); with the app's own-sheet runs they change, as meant.
+
+Where it differs from the runs line:
+- #197's count of pixels darkened by under 30 (60 of 3,902 there) is 84 of 3,870 here, 27 with no
+  runs: dark pixels the veil darkens by its share (0.86) fall under 30 too. Logged, not tested.
+- A paper is a run's only if its frame doesn't clip (pass 1): a run on a clipped card prints as the
+  press. The app's cards are all unclipped (1,159 of 1,159 recorded frames); the tests' cards are too.
+- The plates take a draw buffer an ink and one for the marks: where a GPU has 6 (the test
+  browser), a six-drum press prints its runs as the press. The texture-units test is five drums.
+
+Cost, the Mac (the app's 12 drag moments, read-back): print on − off +0.19 ± 0.02 ms (rf-a3: +0.02),
+the artwork's unchanged. The phone: plan `rf-c`, guess in the runs-loop ledger.
