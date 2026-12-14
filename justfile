@@ -50,11 +50,12 @@ typecheck:
     cd {{lib}} && pnpm exec tsc -p tsconfig.json --noEmit
     cd {{art}} && pnpm exec tsc -p tsconfig.json --noEmit
 
-# Regenerate generated data: the ink table and color-model fixtures (Python reference), and the
-# grain screen's blue noise
+# Regenerate generated data: the ink table, the color-model and best-match fixtures (Python
+# reference), and the grain screen's blue noise
 fixtures:
-    cd tools/color-data && uv run --frozen python gen.py
+    cd tools/color-data && uv run --frozen python gen.py && uv run --frozen python best_match.py
     node tools/blue-noise.mjs
+    pnpm exec biome format --write {{core}}/src/color/data.js {{core}}/src/print/blue-noise.js {{core}}/test/fixtures
 
 # Build and pack the release files into release/riso-strands-<version>.zip (for apps to vendor)
 pack: check
