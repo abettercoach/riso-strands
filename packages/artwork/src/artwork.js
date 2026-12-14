@@ -110,12 +110,13 @@ export class Placed {
     this.standby = standby;
   }
 
-  /** Lets go of separations standing by whose replacements are ready (or failed). */
+  /**
+   * Lets go of separations standing by whose replacements are ready. One whose replacement failed
+   * stays, as on a slow load, until something replaces it (new settings, or the placement going).
+   */
   settle() {
     for (const [src, s] of this.standby) {
-      const waiting = this.held.some(
-        (h) => h.picture.src === src && !h.separated.sep && !h.separated.error && !h.picture.error,
-      );
+      const waiting = this.held.some((h) => h.picture.src === src && !h.separated.sep);
       if (waiting) continue;
       this.standby.delete(src);
       this.art.pictures.release([s]);

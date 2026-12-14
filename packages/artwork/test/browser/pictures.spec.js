@@ -1130,3 +1130,60 @@ test("a picture's draws never fade a knockout with a gradient (alphaRamp): its r
   // The control: a knockout shape in the same gradient swatch fades.
   expect(r.shapeRamped).toBeGreaterThan(0);
 });
+
+test("no row ever binds a deleted texture: new settings whose load or separation fails leave the last ready separation on screen", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(120, 60)}
+     return (async () => {
+       // Every texture bound, checked against those deleted. (isTexture() is false for a texture
+       // made and not yet bound, so it can't tell.)
+       const gone = new WeakSet();
+       const del = gl.deleteTexture.bind(gl);
+       gl.deleteTexture = (t) => { if (t) gone.add(t); return del(t); };
+       let deleted = 0;
+       const bind = gl.bindTexture.bind(gl);
+       gl.bindTexture = (target, t) => { if (t && gone.has(t)) deleted++; return bind(target, t); };
+       const src = png(20, 20, () => 0);
+       const images = { p: { src, width: 20, height: 20 } };
+       const card = (brightness) => doc([{ type: "image", image: "p", x: 10, y: 10, w: 20, h: 20, separation: { ...ink, brightness } }], images);
+       const out = {};
+       const f = window.fetch;
+       const check = gl.checkFramebufferStatus.bind(gl);
+       for (const how of ["load", "separation"]) {
+         const pl = art.place(card(0));
+         const other = art.place(doc([{ type: "rect", x: 60, y: 10, w: 10, h: 10, inks: { 0: 1 } }]));
+         await settle();
+         deleted = 0;
+         gl.getError();
+         if (how === "load") window.fetch = () => new Promise((res) => setTimeout(res, 100)).then(() => Promise.reject(new TypeError("offline")));
+         else gl.checkFramebufferStatus = (t) => (gl.getParameter(gl.FRAMEBUFFER_BINDING) && t ? 0 : check(t));
+         pl.set(card(0.3));
+         // Frames while it loads: rows recorded with the separation standing by.
+         let x = 0;
+         const frame = () => { other.move({ x: ++x % 2 }); art.draw(); };
+         frame();
+         frame();
+         while (art.pictures.pending) { frame(); await new Promise((res) => setTimeout(res, 10)); }
+         window.fetch = f;
+         gl.checkFramebufferStatus = check;
+         for (let i = 0; i < 4; i++) { frame(); await new Promise((res) => setTimeout(res, 10)); }
+         out[how] = { deleted, glError: gl.getError(), ink: plate()[20 * W + 20], errors: Object.keys(art.pictures.errors()).length, standing: pl.standby.size };
+         pl.remove();
+         other.remove();
+         await settle();
+       }
+       return out;
+     })();`,
+  );
+  for (const how of ["load", "separation"]) {
+    expect(r[how].deleted, how).toBe(0);
+    expect(r[how].glError, how).toBe(0);
+    // What shows: the last ready separation, until something replaces it.
+    expect(r[how].ink, how).toBe(255);
+    expect(r[how].errors, how).toBe(1);
+    expect(r[how].standing, how).toBe(1);
+  }
+});

@@ -68,6 +68,19 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
   let serial = 0;
   let gen = 0;
 
+  /**
+   * The one place a separation's textures are deleted. Rows a frame keeps refer to textures, and
+   * gen is in what kept rows depend on (frame.js): bumping it here means no row, kept or new, can
+   * refer to a texture once it's deleted, whatever path let it go.
+   * @param {Separated} sd
+   */
+  function drop(sd) {
+    if (!sd.sep) return;
+    sd.sep.dispose();
+    sd.sep = null;
+    gen++;
+  }
+
   /** What a picture still has to make: settings not separated (nor failed). @param {Picture} pic */
   const missing = (pic) => [...pic.seps.values()].filter((sd) => !sd.sep && !sd.error);
 
@@ -302,8 +315,7 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
   function release(held) {
     for (const { picture: pic, separated: sd } of held) {
       if (--sd.refs === 0) {
-        sd.sep?.dispose();
-        sd.sep = null;
+        drop(sd);
         for (const [k, v] of pic.seps) if (v === sd) pic.seps.delete(k);
       }
       if (--pic.refs === 0 && pictures.get(pic.src) === pic) pictures.delete(pic.src);
@@ -321,7 +333,8 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
    */
   function lookup(o, placement) {
     let h = placement.heldOf.get(o);
-    if (!h || h.picture.error) return null;
+    if (!h) return null;
+    // Not made (loading, or failed): the last ready one stands in.
     if (!h.separated.sep?.texture) h = placement.standby.get(h.picture.src);
     const sd = h?.separated;
     const sep = sd?.sep;
@@ -344,8 +357,7 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
   const restored = () => {
     for (const pic of pictures.values()) {
       for (const sd of pic.seps.values()) {
-        sd.sep?.dispose();
-        sd.sep = null;
+        drop(sd);
         sd.error = null;
       }
       pic.error = null;
@@ -386,7 +398,7 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
       return out;
     },
     dispose() {
-      for (const p of pictures.values()) for (const sd of p.seps.values()) sd.sep?.dispose();
+      for (const p of pictures.values()) for (const sd of p.seps.values()) drop(sd);
       pictures.clear();
       queue.length = 0;
       canvas?.removeEventListener?.("webglcontextrestored", restored);
