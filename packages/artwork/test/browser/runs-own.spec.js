@@ -80,6 +80,73 @@ test("a run in its own inks prints as a press with those inks; its neighbours ke
   expect(r.runs).toBe(1);
 });
 
+test("a card's run holds whatever its size or clip: a 30 × 30 px card and a clipped one print in their own inks", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(360, 200);
+     ${OFF}
+     ${SHOT}
+     const make = (inks) => {
+       const press = riso.createPress(p, { inks, screens: "dot", lpi: 40, units: "px", seed: 3 });
+       press.effects = off;
+       press.boil.rate = 0;
+       press.boil.registration = 0;
+       for (const d of press.drums) { d.offset = [0, 0]; d.rotation = 0; }
+       return press;
+     };
+     const small = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 30, h: 30, clip: false, items: [
+       { type: "rect", x: 0, y: 0, w: 30, h: 30, swatch: "paper", knockout: true },
+       { type: "rect", x: 3, y: 3, w: 24, h: 24, inks: { 0: 0.6, 1: 0.5 } } ] }], swatches: {} };
+     // Clipped: its ink reaches 20 px past the frame on every side.
+     const clipped = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 120, h: 120, clip: true, items: [
+       { type: "rect", x: 0, y: 0, w: 120, h: 120, swatch: "paper", knockout: true },
+       { type: "rect", x: -20, y: -20, w: 160, h: 160, inks: { 0: 0.5, 1: 0.4 } } ] }], swatches: {} };
+     const cut = (a, x0, y0, w, h) => { const o = []; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) o.push(...at(a, x, y)); return o; };
+     const scene = (art, run) => {
+       art.place(small, { x: 30, y: 40, pinned: true, ...(run ? { run } : {}) });
+       art.place(clipped, { x: 140, y: 40, rotate: 5, pinned: true, ...(run ? { run } : {}) });
+       // Something big in the press's own inks, as an app's table.
+       art.place(small, { x: 300, y: 150, scale: 1.5, pinned: true });
+     };
+     return (async () => {
+       const refs = {};
+       for (const inks of [["black", "fluorescentPink"], ["blue", "yellow"]]) {
+         const press = make(inks);
+         const art = riso.artwork(press);
+         scene(art);
+         refs[inks[0]] = await shot(press, art);
+         art.remove(); press.remove();
+       }
+       const press = make(["black", "fluorescentPink"]);
+       const art = riso.artwork(press);
+       scene(art, { inks: ["blue", "yellow"] });
+       const got = await shot(press, art);
+       const runs = art.stats.runs;
+       art.remove();
+       return {
+         runs,
+         small: diff(cut(got, 33, 43, 24, 24), cut(refs.blue, 33, 43, 24, 24)),
+         smallAsPress: diff(cut(got, 33, 43, 24, 24), cut(refs.black, 33, 43, 24, 24)),
+         clipped: diff(cut(got, 160, 60, 80, 80), cut(refs.blue, 160, 60, 80, 80)),
+         clippedAsPress: diff(cut(got, 160, 60, 80, 80), cut(refs.black, 160, 60, 80, 80)),
+         // Past the clip (the ink it cut away): the press's paper in both.
+         past: diff(cut(got, 128, 20, 8, 160), cut(refs.black, 128, 20, 8, 160)),
+         other: diff(cut(got, 300, 150, 45, 45), cut(refs.black, 300, 150, 45, 45)),
+       };
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  expect(r.runs).toBe(2);
+  expect(r.small).toBeLessThan(1);
+  expect(r.smallAsPress).toBeGreaterThan(10);
+  expect(r.clipped).toBeLessThan(1);
+  expect(r.clippedAsPress).toBeGreaterThan(10);
+  expect(r.past).toBeLessThan(1);
+  expect(r.other).toBeLessThan(1);
+});
+
 test("a run on its own paper prints as a press on that paper; its neighbour keeps the press's (#194)", async ({
   page,
 }) => {
@@ -416,7 +483,7 @@ test('display.texture "canvas" through an artwork: blank paper stays still on a 
   expect(r.screensStill).toBeGreaterThan(1);
 });
 
-test("runs on a five-drum press with every effect, lookup screens, cut type and pinned cards fit the GPU's texture units", async ({
+test("runs on a six-drum press with every effect, lookup screens, cut type and pinned cards fit the GPU's texture units", async ({
   page,
 }) => {
   const errors = [];
@@ -427,9 +494,8 @@ test("runs on a five-drum press with every effect, lookup screens, cut type and 
     page,
     `p.resizeCanvas(300, 200);
      const gl = p.drawingContext;
-     // (Five: the plates take a draw buffer an ink and one for the marks, and some GPUs have six.)
-     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue", "yellow", "green"],
-       screens: ["elliptical", "bayer", "grain", "dot", "line"], units: "px",
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue", "yellow", "green", "orange"],
+       screens: ["elliptical", "bayer", "grain", "dot", "line", "dot"], units: "px",
        effects: { edges: true, tooth: true, paperTexture: true, pinholes: true, streaks: true, drift: true, mottle: true } });
      const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 120, h: 120, clip: false, items: [
        { type: "rect", x: 0, y: 0, w: 120, h: 120, swatch: "paper", knockout: true },
@@ -458,7 +524,7 @@ test("runs on a five-drum press with every effect, lookup screens, cut type and 
          for (let u = 0; u < gl.getProgramParameter(q, gl.ACTIVE_UNIFORMS); u++) if ([gl.SAMPLER_2D, gl.SAMPLER_3D].includes(gl.getActiveUniform(q, u).type)) k++;
          samplers = Math.max(samplers, k);
        }
-       return { units: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), samplers, runs: art.stats.runs, px: Array.from(a), err: gl.getError() };
+       return { units: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), drawBuffers: gl.getParameter(gl.MAX_DRAW_BUFFERS), groups: art.plates.groups.length, samplers, runs: art.stats.runs, px: Array.from(a), err: gl.getError() };
      })();`,
   );
   console.log(JSON.stringify({ ...r, errors }));
@@ -469,4 +535,47 @@ test("runs on a five-drum press with every effect, lookup screens, cut type and 
   expect(r.samplers).toBeLessThanOrEqual(16);
   // Printed: not the canvas's clear black.
   expect(r.px[0] + r.px[1] + r.px[2]).toBeGreaterThan(30);
+});
+
+test("where a GPU takes fewer outputs a draw, the plates drawn in groups print the same, byte for byte", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(300, 200);
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue", "yellow"], screens: ["dot", "line", "grain", "dot"], units: "px", seed: 5,
+       effects: { edges: true, tooth: true, paperTexture: true, pinholes: true, streaks: true, drift: true, mottle: true } });
+     press.boil.rate = 0;
+     const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 120, h: 120, clip: false, items: [
+       { type: "rect", x: 0, y: 0, w: 120, h: 120, swatch: "paper", knockout: true },
+       { type: "rect", x: 10, y: 10, w: 100, h: 100, inks: { 0: 0.5, 2: 0.4 } },
+       { type: "ellipse", x: 30, y: 30, w: 70, h: 60, inks: { 1: 0.7, 3: 0.3 }, blend: "multiply" },
+       { type: "text", x: 10, y: 40, w: 100, h: 30, text: "Cut", size: 24, inks: { 1: 1 } } ] }], swatches: {} };
+     const tick = () => new Promise((r) => setTimeout(r, 0));
+     const gl = p.drawingContext;
+     return (async () => {
+       const art = riso.artwork(press);
+       art.place(card, { x: 20, y: 20, pinned: true, run: { ownSheet: true, inks: ["blue", "mint", "black", "yellow"] } });
+       art.place(card, { x: 120, y: 50, rotate: 8, run: { tint: 0.6 } });
+       art.place(card, { x: 200, y: 90, scale: 0.25, pinned: true, run: { inks: ["teal", "fluorescentPink", "blue", "yellow"] } });
+       const out = {};
+       for (const n of [0, 3, 2]) {
+         art._outputs = n;
+         for (let i = 0; i < 300 && (i < 3 || art.stats.pending); i++) { art.lastKey = ""; art.draw(); press.print(); await tick(); }
+         art.lastKey = ""; art.draw(); press.lastKey = ""; press.print();
+         const a = new Uint8Array(p.width * p.height * 4);
+         gl.readPixels(0, 0, p.width, p.height, gl.RGBA, gl.UNSIGNED_BYTE, a);
+         let h = 2166136261; for (let i = 0; i < a.length; i++) h = Math.imul(h ^ a[i], 16777619);
+         out[n] = { hash: h >>> 0, groups: art.plates.groups.map((g) => g.plates + (g.marks ? "+m" : "")).join(" "), runs: art.stats.runs };
+       }
+       art.remove();
+       return out;
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  expect(r[0].runs).toBe(2);
+  expect(r[3].groups).toBe("2+m 2");
+  expect(r[2].groups).toBe("1+m 2 1");
+  expect(r[3].hash).toBe(r[0].hash);
+  expect(r[2].hash).toBe(r[0].hash);
 });
