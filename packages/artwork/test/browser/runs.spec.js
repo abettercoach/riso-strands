@@ -263,3 +263,12 @@ test("runs: past 255 the run number takes the marks plate's alpha as its high by
   expect(r.runs).toBe(300);
   expect(r.most).toBe(300);
 });
+
+test("runs: the board option is gone, and saying it says what to do", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `const press = riso.createPress(p, { inks: ["black"], units: "px" });
+     try { riso.artwork(press, { board: true }); return "made"; } catch (e) { return String(e.message); }`,
+  );
+  expect(r).toContain("remove it");
+});

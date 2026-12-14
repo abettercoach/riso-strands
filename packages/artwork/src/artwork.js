@@ -147,8 +147,6 @@ export class Placed {
  * @property {number} [inkSpread] How far ink spreads past the edge of type, in the press's units
  *   (default 0): type is set from the font's exact outline, and this thickens it as ink spreading
  *   into paper does (ADR-0017). Set `art.inkSpread` to change it at any time.
- * @property {boolean} [board] Taken for sketches written for the runs line's board, and ignored:
- *   every frame here is drawn whole, which is what the board was for.
  */
 
 export class Art {
@@ -157,6 +155,10 @@ export class Art {
    * @param {ArtOptions} [options]
    */
   constructor(press, options = {}) {
+    if (/** @type {any} */ (options).board !== undefined)
+      throw new Error(
+        "riso.artwork: there's no `board` option: remove it. Every frame is drawn whole, which is what the board did.",
+      );
     this.press = press;
     this.p = press.p;
     /** @type {Placed[]} */
