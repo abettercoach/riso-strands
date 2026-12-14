@@ -415,6 +415,26 @@ to: compact rows (per run 3 vec4 in the uniform block, each ink's press rows uni
 cell, angle, phase and offset worked out per pixel), or, if the block's reads alone are enough on
 the phone, the rows as they are from the block up to 39 runs.
 
+The phone's split (rf-c3): the rows +0.96 ms of a moved card's frame, the texture against the
+block +0.37, the clip −0.03; step (a)'s +0.31 and the rows make the whole set's +1.31.
+
+Compact rows (engine `rf-e`): a run is 3 vec4s (its table and mask; its corner and turn; its size,
+how its rows are made and where its extras are), in the uniform block after a header (the press's
+rows at the fixed index, the zoomed-out mode, each drum's cell). On its own sheet a pixel works out
+its run's cell, angle, phase and screen shown as onItsSheet does, from the press's rows (or, with
+its own screens, one vec4 an ink of extras); a run with its own registration, or its own screens
+on the press's sheet, has its five rows an ink as extras, made as before. Past what the block holds
+(336 runs at 2 inks, 331 at 5, fewer with extras) the same layout is read from the runs texture: a
+second program, made in idle time while the runs fit, so crossing over waits for nothing (a test:
+330 → 347 runs mid-session, no program waited for, 0 bytes of the card above changed). Pictures:
+the app's 24 scenes without own sheets as rf-d, byte for byte; the 12 with them differ in 4 to
+1,210 of 2.46 million pixels, by 1 but for 0 to 2 a scene (at most 52: a dot's edge at the step
+where it meets the hole, rounded the other way). The #184 tests pass at their thresholds. Mac
+read-back, print on − off: shipped deck +0.14 ± 0.04 (rf-c2 +0.17 to +0.19), made deck +0.22 ±
+0.04 (rf-d +0.36); worked out against read from the block −0.07, the block against the texture
+−0.10. The switches kept: `_printRows`, `_printBlock` (off: the texture), `_printSheet` (off: an
+own sheet's rows read as place.js makes them), `_printClip`, `_printTable`.
+
 (d) screens (ba42d8f to 7012274, engine `rf-d`): a run's `screens` per drum; where the runs on
 screen use more than one kind on a drum the print chooses per pixel by the run's code (kept with
 its invert flag in its rows), else every source is as before (80 configurations without runs, 128
