@@ -2166,7 +2166,7 @@ void main() { o = texture(t, v); }`,
   const RUNS_AB = /^runs(Tint|Number|Band|Print)?$/.test(AB ?? "");
   // ab=printRows, printBlock, printSheet, printClip or printTable: one part of the print's run
   // work (the engine's art._print<Part>; only the print changes, so nothing is emitted again).
-  const PRINT_AB = /^print(Rows|Block|Sheet|Clip|Table)$/.test(AB ?? "");
+  const PRINT_AB = /^print(Rows|Block|Sheet|Fold|Clip|Table|Draws|Edges)$/.test(AB ?? "");
   // ab=same flips a flag nothing reads, with changed() as the run switches do: both halves do the
   // same work, so its on − off is the measure's own spread (an A/A).
   const SAME_AB = AB === "same";
@@ -2667,7 +2667,8 @@ void main() { o = texture(t, v); }`,
             R.art.draw();
             R.art.press.print();
           }
-          rec.printSwitch = { texture: R.art.press.plateEngine?.().stats.texture ?? null };
+          const st = R.art.press.plateEngine?.().stats;
+          rec.printSwitch = { texture: st?.texture ?? null, byRun: st?.byRun ?? null };
         } catch (e) {
           rec.errors.push(`${AB}: ${e}`);
         }
@@ -2718,7 +2719,11 @@ void main() { o = texture(t, v); }`,
     }
     copyCheck(rec);
     // Prints whose runs were in the runs texture (past the uniform block, or printBlock's off half).
-    if (PRINT_AB && rec.printSwitch) rec.printSwitch.texture = (R.art?.press.plateEngine?.().stats.texture ?? 0) - (rec.printSwitch.texture ?? 0);
+    if (PRINT_AB && rec.printSwitch) {
+      const st = R.art?.press.plateEngine?.().stats;
+      rec.printSwitch.texture = (st?.texture ?? 0) - (rec.printSwitch.texture ?? 0);
+      rec.printSwitch.byRun = (st?.byRun ?? 0) - (rec.printSwitch.byRun ?? 0);
+    }
     leanCheck(rec);
     printCheck(rec);
     platesCheck(rec);
