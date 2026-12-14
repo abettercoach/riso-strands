@@ -62,11 +62,16 @@ void main() {
 }
 `;
 
+/** The marks plate's blue and alpha: a run number's low and high bytes (16 bits). */
+const RUN_BYTES = (/** @type {string} */ run) => `mod(${run}, 256.0) / 255.0, floor(${run} / 256.0) / 255.0`;
+
 /**
  * Pass 1's fragment shader: the run into the marks plate (after the `inks` ink plates), and the
- * pinned mark of a paper pass 2 doesn't draw again inside its inset.
+ * pinned mark of a paper pass 2 doesn't draw again inside its inset. `runs`: the run in two bytes.
+ * @param {number} inks
+ * @param {{runs?: boolean}} [o]
  */
-export function paperFragment(/** @type {number} */ inks) {
+export function paperFragment(inks, { runs = false } = {}) {
   // Every plate is written (the ink plates stay 0): see drawing.js on the draw buffers.
   let outs = "";
   let writes = "";
@@ -79,7 +84,7 @@ uniform float uRun;
 uniform float uPin;
 ${outs}layout(location = ${inks}) out vec4 oMarks;
 void main() {
-${writes}  oMarks = vec4(uPin, uPin, uRun / 255.0, 0.0);
+${writes}  oMarks = vec4(uPin, uPin, ${runs ? RUN_BYTES("uRun") : "uRun / 255.0, 0.0"});
 }
 `;
 }
@@ -105,7 +110,7 @@ void main() {
 }
 `;
 
-/** The second step's fragment shader: only the marks plate's blue is written (the colour mask). */
+/** The second step's fragment shader: only the run's two bytes are written (the colour mask). */
 export function rimFragment(/** @type {number} */ inks) {
   let outs = "";
   let writes = "";
@@ -121,7 +126,7 @@ ${outs}layout(location = ${inks}) out vec4 oMarks;
 void main() {
   vec2 q = abs(rp) - (rb.xy - rb.z);
   if (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) > rb.z) discard;
-${writes}  oMarks = vec4(0.0, 0.0, rRun / 255.0, 0.0);
+${writes}  oMarks = vec4(0.0, 0.0, ${RUN_BYTES("rRun")});
 }
 `;
 }

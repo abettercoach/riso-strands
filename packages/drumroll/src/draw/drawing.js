@@ -5,7 +5,8 @@
 // again inside its inset. One plate per ink
 // (coverage, cut), then a marks plate (the pinned mark in green, the run in blue): as the
 // print's plateLayout({ perInk: true }) reads them. With runs, each instance also carries its
-// placement's run and tint, and a second step of pass 1 writes each paper's run up to its edge.
+// placement's run and tint, the run takes the marks plate's blue and alpha (16 bits), and a second
+// step of pass 1 writes each paper's run up to its edge.
 //
 // The shader writes (ink · m, cut · m, 0, m) to each plate, so a cover blend (ONE,
 // ONE_MINUS_SRC_ALPHA) is d(1 − m) + v·m per channel; the colour mask picks the channels and the
@@ -71,7 +72,7 @@ export const MASK_ROW = 15;
 export function createDrawing(gl) {
   /** By ink count, form and runs. @type {Map<string, ReturnType<typeof program>>} */
   const shapePrograms = new Map();
-  /** @type {Map<number, ReturnType<typeof program>>} */
+  /** @type {Map<string, ReturnType<typeof program>>} */
   const paperPrograms = new Map();
   const shapeProgram = (/** @type {number} */ n, /** @type {boolean} */ own, runs = false) => {
     const key = `${n}|${own}|${runs}`;
@@ -82,11 +83,12 @@ export function createDrawing(gl) {
     }
     return p;
   };
-  const paperProgram = (/** @type {number} */ n) => {
-    let p = paperPrograms.get(n);
+  const paperProgram = (/** @type {number} */ n, runs = false) => {
+    const key = `${n}|${runs}`;
+    let p = paperPrograms.get(key);
     if (!p) {
-      p = program(gl, PAPER_VERTEX, paperFragment(n));
-      paperPrograms.set(n, p);
+      p = program(gl, PAPER_VERTEX, paperFragment(n, { runs }));
+      paperPrograms.set(key, p);
     }
     return p;
   };
@@ -277,8 +279,8 @@ export function createDrawing(gl) {
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LESS);
         gl.disable(gl.BLEND);
-        gl.colorMask(true, true, true, false);
-        const pp = paperProgram(n);
+        gl.colorMask(true, true, true, !!f.runs);
+        const pp = paperProgram(n, !!f.runs);
         gl.useProgram(pp.program);
         gl.uniform2f(pp.loc("uCss"), f.css[0], f.css[1]);
         gl.uniform1f(pp.loc("uFlipY"), flip);
@@ -299,14 +301,14 @@ export function createDrawing(gl) {
         }
         if (f.rims?.count) {
           // Pass 1's second step: each paper's run up to its edge (glsl.js RIM_VERTEX). Only the
-          // marks plate's blue is written; depth is tested, not written.
+          // run's bytes are written; depth is tested, not written.
           const rp = rimProgram(n);
           gl.useProgram(rp.program);
           gl.uniform2f(rp.loc("uCss"), f.css[0], f.css[1]);
           gl.uniform1f(rp.loc("uFlipY"), flip);
           gl.uniform3fv(rp.loc("uView"), f.view);
           gl.depthMask(false);
-          gl.colorMask(false, false, true, false);
+          gl.colorMask(false, false, true, true);
           drawRange(f.rims.start, f.rims.count);
         }
 
