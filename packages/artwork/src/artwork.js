@@ -246,6 +246,7 @@ export class Art {
       (form) => this.preparePictures(form),
       (name) => this.press.drums.find((/** @type {any} */ d) => d.inkName === name)?.index ?? -1,
       () => this.press.drums.length,
+      (j) => this.press.drums[j]?.inkName,
     );
     /** The press's inks when the placements last held their pictures (named inks give drums). */
     this.inksHeld = this.inkNames();

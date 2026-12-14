@@ -20,6 +20,8 @@ const LOADS = 2;
  * @property {number} inkCount The inks its textures hold: 1 for style "ink" (the draw's swatch
  *   gives the ink), else up to the highest drum it touches.
  * @property {number[] | null} drums Several inks: the drums it touches (null for style "ink").
+ * @property {(string | null)[]} [names] Several inks: the ink each drum was reached by, by name
+ *   (null where only by number), when it was worked out.
  * @property {string} [swatch] Style "ink": the swatch that gives its ink (not part of the key:
  *   the same picture and settings in another swatch is the same separation).
  *
@@ -28,6 +30,7 @@ const LOADS = 2;
  * @property {any} settings drumroll's.
  * @property {number} inkCount
  * @property {number[] | null} drums
+ * @property {(string | null)[]} [names]
  * @property {ReturnType<typeof createSeparation> | null} sep Null until it's made.
  * @property {string | null} error Why it couldn't be made (with these settings: the picture may
  *   still be separated with others).
@@ -58,8 +61,16 @@ const LOADS = 2;
  *   or -1.
  * @param {() => number} [drumCount] The press's drums: a drum past them is drawn by nothing, and
  *   isn't separated.
+ * @param {(drum: number) => string | undefined} [inkAt] The name of the ink on a drum now.
  */
-export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -1, drumCount = () => 6) {
+export function createPictures(
+  gl,
+  changed,
+  prepare = () => {},
+  drumOf = () => -1,
+  drumCount = () => 6,
+  inkAt = () => undefined,
+) {
   /** By src. @type {Map<string, Picture>} */
   const pictures = new Map();
   /** Pictures an artwork placed past its separation limits, by src: why. @type {Map<string, string>} */
@@ -200,6 +211,8 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
       };
     }
     let top = 0;
+    /** @type {(string | null)[]} */
+    const names = [];
     /** A swatch's amounts by drum, × its density; null for none. @param {string | null | undefined} id */
     const amounts = (id) => {
       if (typeof id !== "string" || !Object.hasOwn(swatches, id)) return null;
@@ -211,6 +224,8 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
         const a = typeof v === "number" ? v : Math.max(v.from, v.to);
         if (!(a > 0)) continue;
         out[drum] = Math.min(2, a * density(id));
+        if (!/^\d+$/.test(k)) names[drum] = k;
+        else names[drum] ??= null;
         top = Math.max(top, drum + 1);
       }
       return Object.keys(out).length ? out : null;
@@ -242,7 +257,14 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
     for (const v of vs)
       for (const k of Object.keys(v ?? {})) if (!touched.includes(Number(k))) touched.push(Number(k));
     touched.sort((a, b) => a - b);
-    return { key: `${top}|${JSON.stringify(settings)}`, settings, inkCount: top, drums: touched };
+    // (The names are in the key: one separation is for one placing of named inks on drums.)
+    return {
+      key: `${top}|${JSON.stringify(settings)}|${JSON.stringify(names)}`,
+      settings,
+      inkCount: top,
+      drums: touched,
+      names,
+    };
   }
 
   /** Every image object in a list, nested ones too. @param {any[]} items @param {any[]} out */
@@ -311,6 +333,7 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
           settings: w.settings,
           inkCount: w.inkCount,
           drums: w.drums,
+          names: w.names,
           sep: null,
           error: null,
           refs: 0,
@@ -358,7 +381,13 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
     if (!sd.drums) out.swatch = h.swatch;
     else {
       const t = sep.textures;
-      out.drums = sd.drums;
+      // A drum reached by an ink's name prints only while that ink is still on it (a separation
+      // standing by after the press's inks moved): pass 2 reads drum j's amount from channel j, so
+      // an ink that moved can't follow, and prints nothing until its new separation is ready.
+      const names = sd.names ?? [];
+      const still = (/** @type {number} */ j) => names[j] == null || inkAt(j) === names[j];
+      out.drums = sd.drums.every(still) ? sd.drums : sd.drums.filter(still);
+      if (!out.drums.length) return null;
       out.packed = /** @type {1 | 2} */ (t.length);
       if (t[1]) out.texture1 = t[1];
     }

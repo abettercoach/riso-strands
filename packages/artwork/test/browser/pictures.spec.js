@@ -961,7 +961,7 @@ const INKED = `
   };
 `;
 
-test("the press's inks moving is a change of settings: the picture stays on screen, then follows its ink; one whose ink comes onto the press loads then", async ({
+test("the press's inks moving is a change of settings: the picture follows its ink to its new drum; one whose ink comes onto the press loads then", async ({
   page,
 }) => {
   const r = await sketch(
@@ -1003,8 +1003,6 @@ test("the press's inks moving is a change of settings: the picture stays on scre
   expect(r.before.rect).toBeGreaterThan(20);
   expect(r.before.teal).toBe(0);
   expect(r.before.separations).toBe(1);
-  // Every frame shows the picture (the last ready separation stands in until the new one is made).
-  expect(r.blank).toBe(0);
   // After: the picture, and the shape, on red's new drum; teal's picture loaded and printed.
   expect(r.after.d1).toBeGreaterThan(200);
   expect(r.after.d2).toBe(0);
@@ -1216,4 +1214,49 @@ test("run time holds no more separations than the limits, whatever parsing said:
   expect(r['{"separationPixels":800}'].held).toBe(2);
   // The control: within the limits, all are held and nothing is refused.
   expect(r['{"separations":3}']).toEqual({ held: 3, errors: [] });
+});
+
+test("a separation of several inks standing by prints no ink on a drum whose ink has moved; an ink by drum number, and inks that stayed, print on", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(60, 40)}
+     ${FIVE}
+     ${INKED}
+     return (async () => {
+       const { src } = colour(20, 20);
+       const images = { p: { src, width: 20, height: 20 } };
+       Object.assign(swatches5, { rd: { inks: { red: 1 } }, bl: { inks: { blue: 1 } }, yl: { inks: { 3: 1 } } });
+       const bands = [{ from: 0, ink: "rd" }, { from: 0.33, ink: "bl" }, { from: 0.66, ink: "yl" }];
+       art5.place(doc5([{ type: "image", image: "p", x: 10, y: 10, w: 20, h: 20, fit: "stretch", separation: { style: "posterize", bands } }], images));
+       await settle5();
+       const A = [10, 10, 30, 30];
+       const count = () => { const pp = plates5(); return [1, 2, 3].map((d) => inked(pp, d, A)); };
+       const before = count();
+       // Blue and red swap drums; the new separation takes 300 ms to load.
+       const f = window.fetch;
+       window.fetch = (...a) => new Promise((res) => setTimeout(res, 300)).then(() => f(...a));
+       press5.drums[1].ink = "red";
+       press5.drums[2].ink = "blue";
+       const during = [];
+       while (art5.pictures.pending || during.length < 2) {
+         art5.draw();
+         during.push(count());
+         await new Promise((res) => setTimeout(res, 20));
+       }
+       window.fetch = f;
+       await settle5();
+       return { before, during, after: count() };
+     })();`,
+  );
+  const [d1, d2, d3] = r.before;
+  expect(d1).toBeGreaterThan(20);
+  expect(d2).toBeGreaterThan(20);
+  expect(d3).toBeGreaterThan(20);
+  // While the new one loads: nothing on the two drums whose inks moved; drum 4 (by number) prints.
+  expect(r.during.length).toBeGreaterThan(3);
+  for (const c of r.during) expect(c).toEqual([0, 0, d3]);
+  // Then each ink on its new drum.
+  expect(r.after).toEqual([d2, d1, d3]);
 });
