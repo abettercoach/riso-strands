@@ -55,6 +55,12 @@ export const EFFECTS = /** @type {const} */ ([
  *   print's run work costs: no clip reads; every pixel's colour from run 0's table (each the wrong
  *   picture); fold, an own sheet's rows folded on the CPU into two vec4s an ink (mode 3: cos and sin
  *   of the angle, cell, screen shown; the phase) instead of worked out per pixel.
+ * @property {boolean} [runDraw] With runs: the print drawn once per run (the engine's runSplit
+ *   draws), each run's Draw block its own (its box, depth, number, its clip's reach and edges) and
+ *   its Runs block too, its info and rows as one run's are. DRAW_VERTEX draws its box at its depth,
+ *   and the depth test keeps the pixels that are its. With the clip, the marks plate is read at the
+ *   misregistered spots only where the pixel is within the reach of one of its edges (a count
+ *   below 0: everywhere).
  * @property {boolean} [still] The effects' fields don't move from pull to pull (nothing boils), so
  *   they're baked with the still fields: the print reads one texture per four fields instead of the
  *   noise texture per field. Pinned pixels still read the noise texture.
@@ -96,6 +102,76 @@ export const runHeader = (inks) => inks * RUN_INK_VEC4 + 2 + Math.ceil(inks / 4)
 export const blockHolds = (inks) => BLOCK_VEC4 - runHeader(inks);
 /** Run numbers the plates can carry: two bytes. */
 export const RUN_NUMBERS = 65536;
+/** Edges a run's draw tests against for its clip (each two vec4s); more read everywhere. */
+export const DRAW_EDGES = 12;
+/**
+ * A run's Draw block, vec4s: (its box: x0, y0, x1, y1 in target pixels, top row first); (its
+ * depth, its number, its clip's reach, its edges' count); its edges, two each (centre, half sizes;
+ * cos and sin of the turn, corner radius, 0).
+ */
+export const DRAW_HEAD = 2 + 2 * DRAW_EDGES;
+const DRAW_BLOCK = `layout(std140) uniform Draw { vec4 drawData[${DRAW_HEAD}]; };`;
+/**
+ * The depth each run's draws are at (clip space z): exact in a float and distinct in a 24-bit
+ * depth buffer for every run number. The same uniform reaches gl_Position.z unchanged in the depth
+ * step and the print, so both rasterize to the same depth.
+ * @param {number} run
+ */
+export const runDepth = (run) => (run + 1) / 65536 - 1;
+
+/** The vertex shader of a run's draws: its box at its depth (its Draw block), as a strip of four. */
+export const DRAW_VERTEX = `#version 300 es
+${DRAW_BLOCK}
+uniform vec2 uSize;
+uniform float uFlipY;
+void main() {
+  vec4 box = drawData[0];
+  vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
+  vec2 q = mix(box.xy, box.zw, c) / uSize * 2.0 - 1.0;
+  gl_Position = vec4(q.x, mix(q.y, -q.y, uFlipY), drawData[1].x, 1.0);
+}
+`;
+
+/**
+ * The depth step's fragment shader: keeps a pixel of a run's box (its depth written) only where
+ * the marks plate's run is the run's.
+ * @param {{plate: number, comp: string, hi?: string}} run Where the run is (plateLayout's run).
+ */
+export const runDepthFragment = (run) => `#version 300 es
+precision highp float;
+uniform sampler2D uMarks;
+uniform vec2 uSize;
+uniform float uFlipY;
+${DRAW_BLOCK}
+out vec4 color;
+void main() {
+  vec2 px = vec2(gl_FragCoord.x, mix(gl_FragCoord.y, uSize.y - gl_FragCoord.y, uFlipY));
+  vec4 mk = texelFetch(uMarks, ivec2(px * vec2(textureSize(uMarks, 0)) / uSize), 0);
+  int run = int(mk.${run.comp} * 255.0 + 0.5)${run.hi ? ` + (int(mk.${run.hi} * 255.0 + 0.5) << 8)` : ""};
+  if (run != int(drawData[1].y + 0.5)) discard;
+  color = vec4(0.0);
+}
+`;
+
+/** A check (tests): 1/255 in red each time a pixel is printed, its run's number in green and blue. */
+export const COUNT_FRAGMENT = `#version 300 es
+precision highp float;
+${DRAW_BLOCK}
+out vec4 color;
+void main() {
+  int run = int(drawData[1].y + 0.5);
+  color = vec4(1.0, float(run & 255), float(run >> 8), 0.0) / 255.0;
+}
+`;
+
+/** The depth step's base: the press's run everywhere. */
+export const BASE_DEPTH_FRAGMENT = `#version 300 es
+precision highp float;
+out vec4 color;
+void main() {
+  color = vec4(0.0);
+}
+`;
 
 /** @param {number} x */
 const lit = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(x));
@@ -304,7 +380,8 @@ export function printFragment(config) {
   const cut = !!config.cut;
   const split = config.runSplit ?? {};
   const layout = plateLayout(config);
-  const tex = !!layout.run && !!config.runTexture;
+  const drawn = !!layout.run && !!config.runDraw;
+  const tex = !!layout.run && !drawn && !!config.runTexture;
   /** The run data's i-th vec4 (an int expression): after the Runs block's header, or in the texture. */
   const R = (/** @type {string} */ i) =>
     tex
@@ -362,14 +439,14 @@ struct Anchor {
 };
 uniform Anchor uS;
 ${pinned ? "uniform Anchor uP;\n#define A(f) (uS.f * (1.0 - pin) + uP.f * pin)\n" : "#define A(f) (uS.f)\n"}
-layout(std140) uniform Runs { vec4 runData[${!layout.run ? n * RUN_INK_VEC4 + 1 : tex ? runHeader(n) : BLOCK_VEC4}]; };
+layout(std140) uniform Runs { vec4 runData[${!layout.run || drawn ? n * RUN_INK_VEC4 + 1 : tex ? runHeader(n) : BLOCK_VEC4}]; };
 uniform vec2 uSize;
 uniform float uFlipY;
 uniform float uSpread;
 uniform float uYN;
 uniform highp sampler3D uTable;
 uniform float uTableDepth;
-${layout.run ? `${tex ? "uniform highp sampler2D uRuns;\n" : ""}uniform vec2 uTableSize;\n` : ""}`;
+${layout.run ? `${tex ? "uniform highp sampler2D uRuns;\n" : ""}uniform vec2 uTableSize;\n` : ""}${drawn ? `${DRAW_BLOCK}\n` : ""}`;
   for (let k = 0; k < layout.plates; k++) s += `uniform sampler2D uPlate${k};\n`;
   if (live) s += "uniform sampler2D uNoise;\n";
   for (let k = 0; k < bakes; k++) s += `uniform sampler2D uBake${k};\n`;
@@ -390,7 +467,32 @@ void main() {
   // The run and the pinned mark from one read of the marks plate's texel (the plates may be
   // drawn smaller than the print).
   const mark = layout.run && layout.pin?.plate === layout.run.plate;
-  if (layout.run) {
+  if (drawn) {
+    const t = `uPlate${/** @type {any} */ (layout.run).plate}`;
+    s += `  int run = int(drawData[1].y + 0.5);
+  vec4 runInfo = runData[0];
+  int inks = int(runInfo.y + 0.5);
+  ivec2 marks = textureSize(${t}, 0);
+${pinned && mark ? `  vec4 mk = texelFetch(${t}, ivec2(px * vec2(marks) / size), 0);\n` : ""}`;
+    // Near an edge (its own card's, or one over it) the spot an ink comes from may be another
+    // run's; elsewhere it's this run's, and the clip needn't read.
+    if (split.clip !== false)
+      // Written out edge by edge: every read of the run's block at a fixed place.
+      s += `  int edges = int(floor(drawData[1].w + 0.5));
+  float reach = drawData[1].z;
+  bool near = edges < 0;
+${Array.from(
+  { length: DRAW_EDGES },
+  (_, e) => `  if (edges > ${e}) {
+    vec4 ea = drawData[${2 + 2 * e}];
+    vec4 eb = drawData[${3 + 2 * e}];
+    vec2 ed = px - ea.xy;
+    vec2 eq = abs(vec2(eb.x * ed.x + eb.y * ed.y, eb.x * ed.y - eb.y * ed.x)) - ea.zw + eb.z;
+    if (abs(length(max(eq, 0.0)) + min(max(eq.x, eq.y), 0.0) - eb.z) < reach) near = true;
+  }
+`,
+).join("")}`;
+  } else if (layout.run) {
     const t = `uPlate${layout.run.plate}`;
     const { comp, hi } = /** @type {{comp: string, hi?: string}} */ (layout.run);
     s += `  vec4 mk = texelFetch(${t}, ivec2(px * vec2(textureSize(${t}, 0)) / size), 0);
@@ -445,7 +547,7 @@ void main() {
       stillAt,
       lean,
       row,
-      split.clip !== false,
+      split.clip === false ? false : drawn ? "near" : true,
       own,
     );
   s += mixSource(n, !!layout.run, split.table !== false);
@@ -584,7 +686,8 @@ const WOBBLE_AMP = 0.6;
  * @param {Map<string, {t: number, c: string}>} stillAt
  * @param {boolean} lean The edges' fields are read at one point where they don't show.
  * @param {(k: number) => string} row The run's k-th vec4.
- * @param {boolean} [clip] Ink stays on its run's paper (false: a runSplit A/B).
+ * @param {boolean | "near"} [clip] Ink stays on its run's paper (false: a runSplit A/B; "near":
+ *   read only where the run's draw found an edge near).
  * @param {{R: (i: string) => string, head: number, fold?: boolean} | null} [own] With runRows: the
  *   pixel's run's rows over the press's (R reads the run data, head is where the header's flags
  *   are; fold, the runSplit A/B).
@@ -669,7 +772,7 @@ ${own ? ownRows(i, kinds, own, P) : ""}  float scr${i} = ${pick(`cs${i}.z`, `cs$
     // print with (a veil over it) and the press's own pixels aren't clipped.
     const t = `uPlate${layout.run.plate}`;
     const { comp, hi } = /** @type {{comp: string, hi?: string}} */ (layout.run);
-    s += `  if (raw${i} > 0.0 && (inks & ${1 << i}) != 0) {
+    s += `  if (${clip === "near" ? "near && " : ""}raw${i} > 0.0 && (inks & ${1 << i}) != 0) {
     vec4 rk${i} = texelFetch(${t}, clamp(ivec2(uv${i} * vec2(marks)), ivec2(0), marks - 1), 0);
     if (int(rk${i}.${comp} * 255.0 + 0.5)${hi ? ` + (int(rk${i}.${hi} * 255.0 + 0.5) << 8)` : ""} != run) raw${i} = 0.0;
   }

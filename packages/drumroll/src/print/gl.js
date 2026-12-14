@@ -118,6 +118,7 @@ export function preserving(gl, fn, unitsUsed = UNITS) {
     array: gl.getParameter(gl.ARRAY_BUFFER_BINDING),
     ubo: gl.getParameter(gl.UNIFORM_BUFFER_BINDING),
     ubo0: gl.getIndexedParameter(gl.UNIFORM_BUFFER_BINDING, 0),
+    ubo1: gl.getIndexedParameter(gl.UNIFORM_BUFFER_BINDING, 1),
     blend: gl.isEnabled(gl.BLEND),
     depth: gl.isEnabled(gl.DEPTH_TEST),
     stencil: gl.isEnabled(gl.STENCIL_TEST),
@@ -140,6 +141,7 @@ export function preserving(gl, fn, unitsUsed = UNITS) {
     gl.bindVertexArray(saved.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, saved.array);
     gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, saved.ubo0);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 1, saved.ubo1);
     gl.bindBuffer(gl.UNIFORM_BUFFER, saved.ubo);
     const on = (/** @type {number} */ cap, /** @type {boolean} */ v) =>
       v ? gl.enable(cap) : gl.disable(cap);

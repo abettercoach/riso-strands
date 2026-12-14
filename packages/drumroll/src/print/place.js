@@ -154,6 +154,14 @@ export function place(state, config, size) {
  * @property {number} scale Its size against the sheet's at this zoom (the view's zoom times its
  *   scale, or its scale if pinned).
  * @property {boolean} pinned
+ * @property {number[]} [box] For the print's draws by run: a box holding every pixel of its run,
+ *   target pixels (x0, y0, x1, y1, top row first).
+ * @property {number[][]} [edges] For their clip: the edges a misregistered spot may cross into
+ *   another run's pixels (its own papers' and those of cards over it), each a rounded rect in
+ *   target pixels: centre x, y, half width, half height, cos and sin of its turn, corner radius.
+ *   Absent: unknown (the clip reads everywhere).
+ * @property {number} [margin] How far past its box the cards over it in `edges` were looked for,
+ *   target pixels: a spot that may go farther reads everywhere.
  */
 
 /**

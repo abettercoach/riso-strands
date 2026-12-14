@@ -58,3 +58,31 @@ test("the runs variants are other sources", () => {
   const rowsTex = print.printFragment({ ...config, runs: 2, runRows: true, runTexture: true });
   assert.equal(rowsTex.split("texelFetch(uRuns, ").length, 4 + 3 * 6);
 });
+
+test("the print by run reads its run's values at fixed places, and the clip only near an edge", () => {
+  const config = {
+    inks: 3,
+    screens: ["dot", "line", "bayer"],
+    effects: [],
+    boiling: [],
+    perInk: true,
+    cut: true,
+  };
+  const drawn = print.printFragment({ ...config, runs: 2, runDraw: true });
+  // No run read at the pixel, nothing indexed by it: the run is a uniform, its rows run 0's place.
+  assert.ok(drawn.includes("int run = int(drawData[1].y + 0.5);"));
+  assert.ok(!/runData\[[^\]]*re/.test(drawn));
+  assert.ok(drawn.includes(`vec4 runData[${3 * print.RUN_INK_VEC4 + 1}]`));
+  assert.ok(!/(run|draw)Data\[[^\]]*[a-z]/.test(drawn.replace(/runData\[\d+\]|drawData\[\d+\]/g, "")));
+  assert.equal(drawn.split("if (near && raw").length, 4);
+  const noClip = print.printFragment({ ...config, runs: 2, runDraw: true, runSplit: { clip: false } });
+  assert.ok(!noClip.includes("near"));
+  // Each run's depth is exact in a float and apart from the next in a 24-bit depth buffer.
+  for (const k of [0, 1, 255, 65535]) {
+    const z = print.runDepth(k);
+    assert.equal(Math.fround(z), z);
+    assert.ok(
+      Math.round(((z + 1) / 2) * 0xffffff) !== Math.round(((print.runDepth(k + 1) + 1) / 2) * 0xffffff),
+    );
+  }
+});
