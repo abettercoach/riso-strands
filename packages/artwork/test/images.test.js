@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULTS, LIMITS, parse } from "../src/index.js";
-import { MAX_DRUMS as SCHEMA_MAX_DRUMS, separationTextures } from "../src/schema.js";
+import { MAX_DRUMS as SCHEMA_MAX_DRUMS, separationKey, separationTextures } from "../src/schema.js";
 
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
 const card = (/** @type {any[]} */ items, extra = {}) => ({
@@ -185,6 +185,32 @@ test("images in untrusted artwork: unknown fields dropped, the rest kept", () =>
       r.warnings.some((w) => w.path === p),
       p,
     );
+});
+
+test("style ink with a density by swatch: one separation for each density it resolves to, as run time makes", () => {
+  const swatches = Object.fromEntries(Array.from({ length: 64 }, (_, i) => [`s${i}`, { inks: { 0: 1 } }]));
+  const density = Object.fromEntries(Array.from({ length: 64 }, (_, i) => [`s${i}`, (i + 1) / 100]));
+  const items = (/** @type {number} */ n) =>
+    Array.from({ length: n }, (_, i) => img({ separation: { style: "ink", inks: [`s${i}`], density } }));
+  const at = (/** @type {number} */ n) =>
+    parse(card(items(n), { swatches, images: { cat: { src: PNG, width: 40, height: 30 } } }));
+  assert.deepEqual(at(16).errors, []);
+  assert.match(at(17).errors[0]?.message ?? "", /at most 16 separations/);
+  assert.equal(at(64).errors.length, 1);
+  // Swatches that resolve to the same density are one separation (the control).
+  const same = Object.fromEntries(Array.from({ length: 64 }, (_, i) => [`s${i}`, 0.5]));
+  const r = parse(
+    card(
+      items(64).map((o) => ({ ...o, separation: { ...o.separation, density: same } })),
+      { swatches, images: { cat: { src: PNG, width: 40, height: 30 } } },
+    ),
+  );
+  assert.deepEqual(r.errors, []);
+  // The key the schema counts by is the one run time holds by.
+  assert.equal(
+    separationKey({ style: "ink", inks: ["s1"], density: { s1: 0.5, s2: 0.7 } }),
+    separationKey({ style: "ink", inks: ["s3"], density: 0.5 }),
+  );
 });
 
 test("a band's unknown fields are dropped in untrusted artwork, as every object's are, and kept otherwise", () => {

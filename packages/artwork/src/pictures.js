@@ -6,7 +6,7 @@
 
 import { createSeparation, uploadPicture } from "drumroll/separate";
 import { loadImage } from "./image.js";
-import { DEFAULTS, LIMITS, separationKey } from "./schema.js";
+import { DEFAULTS, densityOf, LIMITS, separationKey, shrunk } from "./schema.js";
 
 /** Pictures loading at once. */
 const LOADS = 2;
@@ -62,6 +62,8 @@ const LOADS = 2;
 export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -1, drumCount = () => 6) {
   /** By src. @type {Map<string, Picture>} */
   const pictures = new Map();
+  /** Pictures an artwork placed past its separation limits, by src: why. @type {Map<string, string>} */
+  const refused = new Map();
   /** @type {Picture[]} */
   const queue = [];
   let running = 0;
@@ -185,18 +187,12 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
       contrast: s.contrast ?? d.contrast,
       invert: s.invert ?? d.invert,
     };
-    /** A swatch's density (a map's own keys only). @param {string} id */
-    const densityOf = (id) =>
-      typeof s.density === "object"
-        ? Object.hasOwn(s.density, id)
-          ? s.density[id]
-          : 1
-        : (s.density ?? d.density);
+    const density = (/** @type {string} */ id) => densityOf(s, id);
     const drums = drumCount();
     if (s.style === "ink") {
-      const settings = { style: "ink", inks: [0], density: densityOf(s.inks?.[0]), ...tones };
+      const settings = { style: "ink", inks: [0], density: density(s.inks?.[0]), ...tones };
       return {
-        key: `ink|${separationKey({ ...s, density: settings.density })}`,
+        key: separationKey(s),
         settings,
         inkCount: 1,
         drums: null,
@@ -214,7 +210,7 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
         if (!(drum >= 0 && drum < drums)) continue;
         const a = typeof v === "number" ? v : Math.max(v.from, v.to);
         if (!(a > 0)) continue;
-        out[drum] = Math.min(2, a * densityOf(id));
+        out[drum] = Math.min(2, a * density(id));
         top = Math.max(top, drum + 1);
       }
       return Object.keys(out).length ? out : null;
@@ -268,14 +264,32 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
   function hold(artwork, limits) {
     /** @type {Held} */
     const held = [];
+    const L = { ...LIMITS, ...limits };
     /** Shared by the pictures this artwork loads first. */
-    const budget = { pixels: { ...LIMITS, ...limits }.imagePixelsTotal };
+    const budget = { pixels: L.imagePixelsTotal };
+    /** The separations this artwork holds, and their pixels × textures (the limits, again). */
+    const mine = new Set();
+    let pixels = 0;
     for (const o of images(artwork.items)) {
       const im = Object.hasOwn(artwork.images ?? {}, o.image) ? artwork.images[o.image] : null;
       const src = im?.src;
       if (typeof src !== "string" || !o.separation) continue;
       const w = wanted(o.separation, artwork.swatches);
       if (!w) continue;
+      // Run time holds no more than the limits, whatever parsing said: past them, an image object
+      // isn't separated and draws nothing, and errors() says why.
+      const id = `${w.key}|${src}`;
+      if (!mine.has(id)) {
+        const [pw, ph] = shrunk(Number(im.width) || 0, Number(im.height) || 0, L.imageSide);
+        const px = pw * ph * Math.ceil(w.inkCount / 4);
+        if (mine.size + 1 > L.separations || pixels + px > L.separationPixels) {
+          refused.set(src, "riso-strands-artwork: past the artwork's separation limits");
+          continue;
+        }
+        mine.add(id);
+        pixels += px;
+      }
+      refused.delete(src);
       let pic = pictures.get(src);
       if (!pic) {
         pic = {
@@ -390,7 +404,7 @@ export function createPictures(gl, changed, prepare = () => {}, drumOf = () => -
     /** Pictures that can't be drawn, or not with some settings, by src: why. */
     errors() {
       /** @type {Record<string, string>} */
-      const out = {};
+      const out = Object.fromEntries(refused);
       for (const [src, p] of pictures) {
         const e = p.error ?? [...p.seps.values()].find((sd) => sd.error)?.error;
         if (e) out[src] = e;

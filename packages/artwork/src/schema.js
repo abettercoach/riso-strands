@@ -506,13 +506,30 @@ function images(ctx, v) {
 }
 
 /**
- * The settings a separation depends on, as a key (the ink is the draw's, not the separation's): a
- * picture with equal keys is one separation.
+ * A swatch's density in a separation: a number for all, or a map by swatch id (own keys only; 1
+ * for a swatch it leaves out).
+ * @param {any} s @param {string} id
+ */
+export function densityOf(s, id) {
+  const d = s.density ?? DEFAULTS.separation.density;
+  return isObject(d) ? (Object.hasOwn(d, id) ? d[id] : 1) : d;
+}
+
+/**
+ * The settings a separation depends on, as a key: a picture with equal keys is one separation.
+ * The one key, for the limits when parsing and for what run time holds. Style "ink": the ink is
+ * the draw's, not the separation's, but its density is the separation's (a map resolved for its
+ * swatch).
  * @param {any} s
  */
 export function separationKey(s) {
   const d = DEFAULTS.separation;
-  const density = isObject(s.density) ? JSON.stringify(s.density) : (s.density ?? d.density);
+  const density =
+    s.style === "ink"
+      ? densityOf(s, s.inks?.[0])
+      : isObject(s.density)
+        ? JSON.stringify(s.density)
+        : (s.density ?? d.density);
   const key = `${s.style}|${density}|${s.brightness ?? d.brightness}|${s.contrast ?? d.contrast}|${!!(s.invert ?? d.invert)}`;
   return s.style === "ink"
     ? key

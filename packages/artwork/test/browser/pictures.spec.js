@@ -1187,3 +1187,33 @@ test("no row ever binds a deleted texture: new settings whose load or separation
     expect(r[how].standing, how).toBe(1);
   }
 });
+
+test("run time holds no more separations than the limits, whatever parsing said: past them an object draws nothing", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(120, 60)}
+     return (async () => {
+       const src = png(20, 20, () => 0);
+       const images = { p: { src, width: 20, height: 20 } };
+       const at = (x, contrast) => ({ type: "image", image: "p", x, y: 10, w: 20, h: 20, separation: { ...ink, contrast } });
+       const pl = art.place(doc([at(0, 0), at(30, 0.1), at(60, 0.2)], images));
+       await settle();
+       const out = { placed: art.pictures.count().separations };
+       // The same parsed artwork held again within smaller limits.
+       for (const limits of [{ separations: 2 }, { separationPixels: 2 * 400 }, { separations: 3 }]) {
+         const held = art.pictures.hold(pl.artwork, limits);
+         out[JSON.stringify(limits)] = { held: held.length, errors: Object.values(art.pictures.errors()) };
+         art.pictures.release(held);
+       }
+       return out;
+     })();`,
+  );
+  expect(r.placed).toBe(3);
+  expect(r['{"separations":2}'].held).toBe(2);
+  expect(r['{"separations":2}'].errors[0]).toMatch(/past the artwork's separation limits/);
+  expect(r['{"separationPixels":800}'].held).toBe(2);
+  // The control: within the limits, all are held and nothing is refused.
+  expect(r['{"separations":3}']).toEqual({ held: 3, errors: [] });
+});
