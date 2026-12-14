@@ -169,11 +169,13 @@ export class Art {
     this.stats = { batches: 0, instances: 0, drawn: false, pending: false };
     const gl = /** @type {WebGL2RenderingContext} */ (this.p.drawingContext);
     /**
-     * Draw every ink's plate in one pass (the drumroll ADR). Off where the GPU has too few draw
-     * buffers for an ink each and the marks: each drum is then drawn in a pass of its own, into
-     * its own buffer, as before. An internal switch, for tests and A/Bs.
+     * Draw every ink's plate in one pass (the drumroll ADR), in groups where the GPU has too few
+     * draw buffers for an ink each and the marks (drumroll's plates()). An internal switch, for
+     * tests and A/Bs: false draws each drum in a pass of its own, into its own buffer, as before.
      */
-    this._plates = gl.getParameter(gl.MAX_DRAW_BUFFERS) > press.drums.length;
+    this._plates = true;
+    /** The most outputs a draw of the plates takes, below the GPU's (0: the GPU's). For tests and A/Bs. */
+    this._outputs = 0;
     /** Pass 1 settles the papers it can (frame.js). An internal switch, for tests and A/Bs. */
     this._settle = true;
     /**
@@ -414,8 +416,14 @@ export class Art {
     const w = Math.floor(p.width * dd);
     const h = Math.floor(p.height * dd);
     const old = this.plates;
-    if (!old || old.width !== w || old.height !== h || old.inks !== press.drums.length)
-      this.plates = this.drawing.plates(press.drums.length, w, h);
+    if (
+      !old ||
+      old.width !== w ||
+      old.height !== h ||
+      old.inks !== press.drums.length ||
+      old.asked !== this._outputs
+    )
+      this.plates = this.drawing.plates(press.drums.length, w, h, this._outputs);
     const plates = /** @type {NonNullable<Art["plates"]>} */ (this.plates);
     // Top row first, as the drums' own buffers are.
     this.drawing.draw(plates, built.frame, { flipY: true, own: this._own });

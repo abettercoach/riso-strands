@@ -35,6 +35,12 @@ export const ROW = 36;
 export const MASK_ROW = 15;
 
 /**
+ * A group of the plates drawn together: ink plates `from` to `from + plates - 1`, and the marks
+ * plate after them if `marks`.
+ * @typedef {{from: number, plates: number, marks: boolean}} Group
+ */
+
+/**
  * One draw: a range of instances, the inks it writes and how.
  * @typedef {object} Draw
  * @property {number} start First instance.
@@ -76,11 +82,16 @@ export function createDrawing(gl) {
   const shapePrograms = new Map();
   /** @type {Map<string, ReturnType<typeof program>>} */
   const paperPrograms = new Map();
-  const shapeProgram = (/** @type {number} */ n, /** @type {boolean} */ own, runs = false) => {
-    const key = `${n}|${own}|${runs}`;
+  const shapeProgram = (
+    /** @type {number} */ n,
+    /** @type {boolean} */ own,
+    runs = false,
+    /** @type {Group} */ g = { from: 0, plates: n, marks: true },
+  ) => {
+    const key = `${n}|${own}|${runs}|${g.from}|${g.plates}|${g.marks}`;
     let p = shapePrograms.get(key);
     if (!p) {
-      p = program(gl, shapeVertex(own, runs), shapeFragment(n, { own, runs }));
+      p = program(gl, shapeVertex(own, runs), shapeFragment(n, { own, runs, ...g }));
       shapePrograms.set(key, p);
     }
     return p;
@@ -147,15 +158,20 @@ export function createDrawing(gl) {
 
   /**
    * A set of plates (one RGBA8 texture per ink, then the marks plate) and their depth buffer,
-   * `width` × `height` device px.
+   * `width` × `height` device px. Drawn in one pass where the GPU takes an output for each; where
+   * it takes fewer (WebGL2 promises 4; six drums and the marks need 7), in groups, each its own
+   * framebuffer on the same depth: the marks plate with the first inks (passes 1 and 2), then the
+   * rest of the inks (pass 2 again, for the draws that reach them).
    * @param {number} inks @param {number} width @param {number} height
+   * @param {number} [outputs] Fewer outputs a draw than the GPU takes (2 or more), for tests.
    */
-  function plates(inks, width, height) {
-    const most = gl.getParameter(gl.MAX_DRAW_BUFFERS);
-    if (inks + 1 > most)
-      throw new Error(`drumroll: ${inks} inks need ${inks + 1} draw buffers; this GPU has ${most}`);
-    const fb = /** @type {WebGLFramebuffer} */ (gl.createFramebuffer());
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  function plates(inks, width, height, outputs) {
+    const gpu = Math.min(gl.getParameter(gl.MAX_DRAW_BUFFERS), gl.getParameter(gl.MAX_COLOR_ATTACHMENTS));
+    const most = Math.max(2, Math.min(gpu, outputs || gpu));
+    /** @type {Group[]} */
+    const groups = [{ from: 0, plates: Math.min(inks, most - 1), marks: true }];
+    for (let j = groups[0].plates; j < inks; j += most)
+      groups.push({ from: j, plates: Math.min(most, inks - j), marks: false });
     /** @type {WebGLTexture[]} */
     const textures = [];
     for (let j = 0; j <= inks; j++) {
@@ -166,26 +182,35 @@ export function createDrawing(gl) {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + j, gl.TEXTURE_2D, t, 0);
       textures.push(t);
     }
     const depth = /** @type {WebGLRenderbuffer} */ (gl.createRenderbuffer());
     gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, width, height);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
-    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    const fbs = groups.map((g) => {
+      const fb = /** @type {WebGLFramebuffer} */ (gl.createFramebuffer());
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      const mine = [...textures.slice(g.from, g.from + g.plates), ...(g.marks ? [textures[inks]] : [])];
+      for (let l = 0; l < mine.length; l++)
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + l, gl.TEXTURE_2D, mine[l], 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`drumroll: plates incomplete (${status})`);
+      return { ...g, fb, outputs: mine.length };
+    });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindRenderbuffer(gl.RENDERBUFFER, null);
-    if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`drumroll: plates incomplete (${status})`);
     return {
-      fb,
+      fb: fbs[0].fb,
+      groups: fbs,
+      asked: outputs || 0,
       inks,
       textures,
       depth,
       width,
       height,
       remove() {
-        gl.deleteFramebuffer(fb);
+        for (const g of fbs) gl.deleteFramebuffer(g.fb);
         for (const t of textures) gl.deleteTexture(t);
         gl.deleteRenderbuffer(depth);
       },
@@ -262,16 +287,24 @@ export function createDrawing(gl) {
           maskRows = rows;
         } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, rows, gl.RGBA, gl.FLOAT, packed);
 
-        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
         gl.viewport(0, 0, target.width, target.height);
         gl.disable(gl.SCISSOR_TEST);
         gl.disable(gl.STENCIL_TEST);
         gl.disable(gl.CULL_FACE);
-        const all = target.textures.map((_, j) => gl.COLOR_ATTACHMENT0 + j);
-        gl.drawBuffers(all);
         gl.colorMask(true, true, true, true);
         gl.depthMask(true);
-        for (let j = 0; j <= n; j++) gl.clearBufferfv(gl.COLOR, j, [0, 0, 0, 0]);
+        /** Binds a group's framebuffer with every output on. */
+        const bind = (/** @type {(typeof target.groups)[number]} */ g) => {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, g.fb);
+          gl.drawBuffers(Array.from({ length: g.outputs }, (_, l) => gl.COLOR_ATTACHMENT0 + l));
+        };
+        for (const g of target.groups.slice(1)) {
+          bind(g);
+          for (let l = 0; l < g.outputs; l++) gl.clearBufferfv(gl.COLOR, l, [0, 0, 0, 0]);
+        }
+        const first = target.groups[0];
+        bind(first);
+        for (let l = 0; l < first.outputs; l++) gl.clearBufferfv(gl.COLOR, l, [0, 0, 0, 0]);
         gl.clearBufferfv(gl.DEPTH, 0, [1]);
         gl.bindVertexArray(vao);
         const flip = o.flipY ? -1 : 1;
@@ -282,7 +315,7 @@ export function createDrawing(gl) {
         gl.depthFunc(gl.LESS);
         gl.disable(gl.BLEND);
         gl.colorMask(true, true, true, !!f.numbered);
-        const pp = paperProgram(n, !!f.numbered);
+        const pp = paperProgram(first.plates, !!f.numbered);
         gl.useProgram(pp.program);
         gl.uniform2f(pp.loc("uCss"), f.css[0], f.css[1]);
         gl.uniform1f(pp.loc("uFlipY"), flip);
@@ -304,7 +337,7 @@ export function createDrawing(gl) {
         if (f.rims?.count) {
           // Pass 1's second step: each paper's run up to its edge (glsl.js RIM_VERTEX). Only the
           // run's bytes are written; depth is tested, not written.
-          const rp = rimProgram(n);
+          const rp = rimProgram(first.plates);
           gl.useProgram(rp.program);
           gl.uniform2f(rp.loc("uCss"), f.css[0], f.css[1]);
           gl.uniform1f(rp.loc("uFlipY"), flip);
@@ -314,11 +347,24 @@ export function createDrawing(gl) {
           drawRange(f.rims.start, f.rims.count);
         }
 
-        // Pass 2: the shapes, in order; nothing behind a later card's paper.
+        // Pass 2: the shapes, in order; nothing behind a later card's paper. Once a group (the
+        // groups after the first take only the draws that reach their inks).
         gl.depthFunc(gl.LEQUAL);
         gl.depthMask(false);
         gl.enable(gl.BLEND);
-        const sp = shapeProgram(n, !!o.own, !!f.tint);
+        for (const g of target.groups) {
+          if (g !== first) bind(g);
+          shapes(g);
+        }
+        gl.bindVertexArray(null);
+        return { instances: count, draws: f.draws.length, papers: f.papers.length };
+      }
+
+      /** Pass 2 into a group of the plates (bound). @param {Group} g */
+      function shapes(g) {
+        const one = g === target.groups[0] && target.groups.length === 1;
+        const sp = shapeProgram(n, !!o.own, !!f.tint, g);
+        const flip = o.flipY ? -1 : 1;
         gl.useProgram(sp.program);
         gl.uniform2f(sp.loc("uCss"), f.css[0], f.css[1]);
         gl.uniform1f(sp.loc("uFlipY"), flip);
@@ -340,6 +386,12 @@ export function createDrawing(gl) {
         gl.uniform1fv(sp.loc("uOn[0]"), on);
         for (const d of f.draws) {
           if (d.count === 0) continue;
+          if (
+            !one &&
+            !(g.marks && d.blend !== "add" && d.blend !== "invert") &&
+            !d.inks.some((j) => j >= g.from && j < g.from + g.plates)
+          )
+            continue;
           if (d.blend !== blendNow) {
             blendNow = d.blend;
             if (d.blend === "add") {
@@ -384,8 +436,6 @@ export function createDrawing(gl) {
           }
           drawRange(d.start, d.count);
         }
-        gl.bindVertexArray(null);
-        return { instances: count, draws: f.draws.length, papers: f.papers.length };
       }
     }
   }

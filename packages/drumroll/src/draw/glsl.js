@@ -391,23 +391,31 @@ const deeper = (/** @type {string} */ part) => part.replace(/^(?=.)/gm, "  ");
  * and sin from shapeVertex(true)). The same lines under branches; what they leave out is
  * multiplied by 0 or never cuts in the other form, so the plates are the same.
  * `runs`: the placement's tint (shapeVertex(_, true)) multiplies the ink it puts down.
+ * `from`, `plates`, `marks`: a group of the plates where the GPU can't take them all in one draw
+ * (drawing.js): ink plates `from` to `from + plates - 1` at locations 0 on, and the marks plate
+ * after them if `marks`.
  * @param {number} inks
- * @param {{own?: boolean, runs?: boolean}} [o]
+ * @param {{own?: boolean, runs?: boolean, from?: number, plates?: number, marks?: boolean}} [o]
  */
-export function shapeFragment(inks, { own = false, runs = false } = {}) {
-  const plates = inks;
+export function shapeFragment(
+  inks,
+  { own = false, runs = false, from = 0, plates = inks, marks = true } = {},
+) {
   let outs = "";
   let writes = "";
   const tint = runs ? " * vTint" : "";
-  for (let j = 0; j < plates; j++) {
-    outs += `layout(location = ${j}) out vec4 o${j};\n`;
-    writes += `  o${j} = vec4(uAmount[${j}] * ramp${tint} * mk, cutMark * mk, 0.0, mk) * uOn[${j}];\n`;
+  for (let l = 0; l < plates; l++) {
+    const j = from + l;
+    outs += `layout(location = ${l}) out vec4 o${l};\n`;
+    writes += `  o${l} = vec4(uAmount[${j}] * ramp${tint} * mk, cutMark * mk, 0.0, mk) * uOn[${j}];\n`;
   }
-  outs += `layout(location = ${plates}) out vec4 oMarks;\n`;
-  writes += `  oMarks = vec4(vPinned * mk, vPinned * mk, 0.0, mk) * uOn[${plates}];\n`;
+  if (marks) {
+    outs += `layout(location = ${plates}) out vec4 oMarks;\n`;
+    writes += `  oMarks = vec4(vPinned * mk, vPinned * mk, 0.0, mk) * uOn[${inks}];\n`;
+  }
   const top = `${HEAD}
-uniform float uAmount[${Math.max(plates, 1)}];
-uniform float uOn[${plates + 1}];
+uniform float uAmount[${Math.max(inks, 1)}];
+uniform float uOn[${inks + 1}];
 uniform float uGrow;
 uniform float uPx;
 uniform float uSpread;
