@@ -20,6 +20,30 @@ import { createTypesetter } from "./text.js";
  * @property {boolean} [pinned] Drawn in canvas pixels, the screen and texture anchored to the
  *   canvas (ADR-0009). Default false.
  * @property {boolean} [frame] Print the root frame's border and clip. Default true.
+ * @property {Run} [run] Printed as its own run.
+ */
+
+/**
+ * A placement printed as its own run, as a card printed separately and laid on the others would
+ * be. On this line `tint` prints; the other fields are kept and number the placement's run, and
+ * print as the press's for now.
+ * @typedef {object} Run
+ * @property {number} [tint] 0–1: every ink amount multiplied, as printing it with less ink (a
+ *   fade; never opacity: the paper stays). Default 1. Changing it makes nothing new.
+ * @property {string[]} [inks] Printed in its own inks: `inks[i]` on drum i, by name (the press's
+ *   where it names none). Where it meets other placements, a pixel is printed in the inks of the
+ *   top paper on it.
+ * @property {{offset?: number[], rotation?: number}[]} [registration] Its own registration, as
+ *   separate prints have: per drum, how far its ink sits off (`offset`, [x, y] in the press's
+ *   units) and turned (`rotation`, degrees, about the placement's corner), the press's drum's where
+ *   it names none.
+ * @property {{kind?: string, lpi?: number, angle?: number}[]} [screens] Its own screens, per drum:
+ *   the kind (as the press's `screens`), ruling (`lpi`) and angle (degrees), the press's where it
+ *   names none.
+ * @property {string | number[]} [paper] Printed on its own paper: a name from `riso.papers`, or
+ *   [r, g, b] 0–255, as the press takes; the press's if none.
+ * @property {boolean} [ownSheet] Printed on its own sheet: the screens sit on it, so its dots move,
+ *   turn and scale with it, as a card printed on its own would. Default false: the press's screens.
  */
 
 /**
@@ -59,12 +83,14 @@ export class Placed {
     this.rotate = options.rotate ?? 0;
     this.pinned = options.pinned ?? false;
     this.frame = options.frame ?? true;
+    /** @type {Run} */
+    this.run = { ...options.run };
     /** Bumped by move() and set(): what it emitted before no longer holds (scene.js). */
     this.rev = 0;
   }
 
   /**
-   * Moves, scales or turns it.
+   * Moves, scales or turns it, or changes its run (`run` fields given replace those set).
    * @param {PlaceOptions} options
    */
   move(options) {
@@ -75,11 +101,17 @@ export class Placed {
         moved = true;
       }
     }
+    // A run is read when the frame is laid out, never emitted: its rows stay.
+    let ran = false;
+    if (options.run)
+      for (const [k, v] of Object.entries(options.run))
+        if (JSON.stringify(/** @type {any} */ (this.run)[k]) !== JSON.stringify(v)) {
+          /** @type {any} */ (this.run)[k] = v;
+          ran = true;
+        }
     // Moving to where it is changes nothing, so the next draw can be skipped.
-    if (moved) {
-      this.rev++;
-      this.art.moved();
-    }
+    if (moved) this.rev++;
+    if (moved || ran) this.art.moved();
   }
 
   /**
@@ -114,6 +146,8 @@ export class Placed {
  * @property {number} [inkSpread] How far ink spreads past the edge of type, in the press's units
  *   (default 0): type is set from the font's exact outline, and this thickens it as ink spreading
  *   into paper does (ADR-0017). Set `art.inkSpread` to change it at any time.
+ * @property {boolean} [board] Taken for sketches written for the runs line's board, and ignored:
+ *   every frame here is drawn whole, which is what the board was for.
  */
 
 export class Art {
@@ -151,6 +185,11 @@ export class Art {
      * A/Bs.
      */
     this._own = true;
+    /**
+     * Placements' runs print (frame.js). An internal switch for A/Bs: false prints as if no
+     * placement had a run, as before runs. Flip it with changed().
+     */
+    this._runs = true;
     /** Bumped by changed(): nothing emitted before is kept. */
     this.epoch = 0;
     /** @type {ReturnType<typeof createDrawing> | null} */
@@ -329,6 +368,7 @@ export class Art {
         press.drums.map((/** @type {any} */ d) => d.version),
         this.inkSpread,
         this._plates,
+        this._runs,
       ]);
     if (key() === this.lastKey) {
       this.stats.drawn = false;
@@ -366,9 +406,15 @@ export class Art {
     // The print reads the cut mark, and the pinned mark once anything is pinned.
     press.cutUsed = true;
     if (built.anyPinned) press.pinnedUsed = true;
-    press.setPlates(plates.textures);
+    press.setPlates(plates.textures, built.runs);
     if (old && old !== plates) old.remove();
-    return { batches: built.batches, instances: built.frame.instances.length / ROW, kept: built.kept };
+    return {
+      batches: built.batches,
+      instances: built.frame.instances.length / ROW - (built.frame.rims?.count ?? 0),
+      kept: built.kept,
+      runs: built.runs.length - 1,
+      runsOver: built.runsOver,
+    };
   }
 
   /**

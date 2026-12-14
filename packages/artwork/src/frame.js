@@ -1,13 +1,28 @@
 // An artwork's frame for drumroll's artwork passes (drumroll/draw): every placement's instances in
-// drawing order, each with its placement's depth, and the draws that put them on the plates.
+// drawing order, each with its placement's depth (and with runs its run number and tint), and the
+// draws that put them on the plates.
 
 import { amountFor, batch } from "./render.js";
 import { buildScene, NO_CLIP, STRIDE } from "./scene.js";
 
 /**
+ * Whether the print reads a placement's run: anything but its tint (which pass 2 prints) set
+ * apart from the press's.
+ * @param {import("./artwork.js").Run} run
+ * @param {any} press
+ */
+function printsOwn(run, press) {
+  if (run.ownSheet) return true;
+  if (run.inks?.some((n, i) => n && n !== (press.drums[i]?.inkName ?? null))) return true;
+  if (Array.isArray(run.registration) && run.registration.length > 0) return true;
+  if (Array.isArray(run.screens) && run.screens.length > 0) return true;
+  return run.paper !== undefined && JSON.stringify(run.paper) !== JSON.stringify(press.paper);
+}
+
+/**
  * The frame of what an artwork has placed, from its scene.
  * @param {any} art An artwork (riso.artwork(press, …)).
- * @returns {() => {frame: import("drumroll/draw").Frame, batches: number, kept: number, allPinned: boolean, anyPinned: boolean, settled: number}}
+ * @returns {() => {frame: import("drumroll/draw").Frame, batches: number, kept: number, allPinned: boolean, anyPinned: boolean, settled: number, runs: (import("./artwork.js").Run | null)[], runsOver: number}}
  */
 export function frameBuilder(art) {
   const press = art.press;
@@ -68,16 +83,6 @@ export function frameBuilder(art) {
     const scene = buildScene(art.placed, keeping ? { ...ctx, keep, noting: art.type.noting } : ctx);
     const { items, count } = scene;
     const flat = scene.data;
-    // Per instance: its placement's depth (the first placed is the farthest) and whether it is pinned.
-    const z = new Float32Array(count * 2);
-    for (const it of items) {
-      const far = 1 - (it.placement + 1) / (C + 1);
-      const pinned = art.placed[it.placement].pinned ? 1 : 0;
-      for (let i = it.start; i < it.start + it.count; i++) {
-        z[2 * i] = far;
-        z[2 * i + 1] = pinned;
-      }
-    }
     // A paper for pass 1: one rect of some size that clears every drum, and all of itself: full
     // coverage, a solid fill, no clip, no mask, its edge not held back past its corners. Pass 1
     // draws it inset by its corner radius, and whatever is behind is hidden wherever that lands,
@@ -98,6 +103,83 @@ export function frameBuilder(art) {
         Math.min(flat[o + 5], 0.5 * Math.min(flat[o + 3], flat[o + 4])) >= (it.ink.overlap || 0)
       );
     };
+    // Whether a paper's box reaches onto the canvas (as drumroll/draw's place() puts it there).
+    const onCanvas = (/** @type {import("./scene.js").Item} */ it) => {
+      const o = it.start * STRIDE;
+      const pinned = art.placed[it.placement].pinned;
+      const zoom = pinned ? 1 : v.zoom;
+      const vx = pinned ? 0 : v.x * ctx.k;
+      const vy = pinned ? 0 : v.y * ctx.k;
+      const cs = Math.cos(flat[o + 12]);
+      const sn = Math.sin(flat[o + 12]);
+      const cx = flat[o + 13];
+      const cy = flat[o + 14];
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      for (let c = 0; c < 4; c++) {
+        const x = flat[o + 1] + (c & 1) * flat[o + 3] - cx;
+        const y = flat[o + 2] + (c >> 1) * flat[o + 4] - cy;
+        const qx = (cx + cs * x - sn * y + p.width / 2 - vx) * zoom;
+        const qy = (cy + sn * x + cs * y + p.height / 2 - vy) * zoom;
+        x0 = Math.min(x0, qx);
+        y0 = Math.min(y0, qy);
+        x1 = Math.max(x1, qx);
+        y1 = Math.max(y1, qy);
+      }
+      return x1 > 0 && y1 > 0 && x0 < p.width && y0 < p.height;
+    };
+    // With runs, a placement's tint, and the run number of one whose run the print reads.
+    /** @type {(import("./artwork.js").Run | null)[]} */
+    const runs = [null];
+    let runsOver = 0;
+    const runOf = new Uint8Array(C);
+    const tintOf = new Float32Array(C).fill(1);
+    let withRuns = false;
+    if (art._runs) {
+      for (let c = 0; c < C; c++) {
+        const run = art.placed[c].run;
+        if (!run) continue;
+        const t = Number(run.tint ?? 1);
+        tintOf[c] = Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 1;
+        if (tintOf[c] !== 1 || printsOwn(run, press)) withRuns = true;
+      }
+    }
+    if (withRuns) {
+      // Only a paper carries a run onto the plates (pass 1), so a placement is numbered if it
+      // has one on the canvas; from the top down, as many as the print holds.
+      const shows = new Uint8Array(C);
+      for (const it of items)
+        if (!shows[it.placement] && isPaper(it) && onCanvas(it)) shows[it.placement] = 1;
+      const most = (press.maxRuns ?? 1) - 1;
+      for (let c = C - 1; c >= 0; c--) {
+        if (!shows[c] || !printsOwn(art.placed[c].run, press)) continue;
+        if (runs.length > most) runsOver++;
+        else {
+          runOf[c] = runs.length;
+          runs.push(art.placed[c].run);
+        }
+      }
+    }
+    // Floats an instance in `place`.
+    const S = withRuns ? 4 : 2;
+    // Per instance: its placement's depth (the first placed is the farthest), whether it is
+    // pinned, and with runs its run number and tint.
+    const z = new Float32Array(count * S);
+    for (const it of items) {
+      const far = 1 - (it.placement + 1) / (C + 1);
+      const pinned = art.placed[it.placement].pinned ? 1 : 0;
+      for (let i = it.start; i < it.start + it.count; i++) {
+        z[S * i] = far;
+        z[S * i + 1] = pinned;
+      }
+      if (withRuns)
+        for (let i = it.start; i < it.start + it.count; i++) {
+          z[S * i + 2] = runOf[it.placement];
+          z[S * i + 3] = tintOf[it.placement];
+        }
+    }
     // A paper pass 1 settles: one not marked as cut, the first such on its placement. Inside its
     // inset what's farther is hidden and what its placement drew before it is cleared by it, so
     // there it only leaves zeros, and the pinned mark: pass 1 writes that mark, and pass 2 shades
@@ -140,8 +222,11 @@ export function frameBuilder(art) {
     }
     // Batches as today's renderer makes them, laid out in order.
     const batches = batch(items, p.width, p.height);
-    const instances = new Float32Array(count * STRIDE);
-    const depth = new Float32Array(count * 2);
+    // With runs numbered, every paper again after the rest, for pass 1's second step.
+    let rimCount = 0;
+    if (runs.length > 1) for (const it of items) if (isPaper(it)) rimCount++;
+    const instances = new Float32Array((count + rimCount) * STRIDE);
+    const depth = new Float32Array((count + rimCount) * S);
     /** @type {import("drumroll/draw").Draw[]} */
     const draws = [];
     /** @type {import("drumroll/draw").Frame["papers"]} */
@@ -154,7 +239,7 @@ export function frameBuilder(art) {
       let gradient = false;
       for (const it of b.items) {
         instances.set(flat.subarray(it.start * STRIDE, (it.start + it.count) * STRIDE), w * STRIDE);
-        depth.set(z.subarray(2 * it.start, 2 * (it.start + it.count)), 2 * w);
+        depth.set(z.subarray(S * it.start, S * (it.start + it.count)), S * w);
         for (let i = 0; i < it.count; i++) {
           const fill = flat[(it.start + i) * STRIDE + 15];
           if (fill > 0.5 && fill < 2.5) gradient = true;
@@ -163,12 +248,13 @@ export function frameBuilder(art) {
         if (!ink.pinned) allPinned = false;
         else anyPinned = true;
         const first = settled[it.placement];
-        const far = z[2 * it.start];
-        if (first === it || under.has(it)) for (let i = 0; i < it.count; i++) depth[2 * (w + i)] = far + step;
+        const far = z[S * it.start];
+        if (first === it || under.has(it)) for (let i = 0; i < it.count; i++) depth[S * (w + i)] = far + step;
         if (isPaper(it)) {
-          if (first === it) papers.push({ instance: w, run: 0, depth: far, pin: z[2 * it.start + 1] });
-          else if (first) papers.push({ instance: w, run: 0, depth: far + 2 * step });
-          else papers.push({ instance: w, run: 0 });
+          const run = runOf[it.placement];
+          if (first === it) papers.push({ instance: w, run, depth: far, pin: z[S * it.start + 1] });
+          else if (first) papers.push({ instance: w, run, depth: far + 2 * step });
+          else papers.push({ instance: w, run });
         }
         w += it.count;
       }
@@ -210,12 +296,24 @@ export function frameBuilder(art) {
         else draws.push({ ...d, blend: /** @type {"add" | "invert"} */ (g.mode) }, { ...d, blend: "marks" });
       }
     }
+    // The second step's papers, back to front, each at the depth pass 1 drew it at.
+    if (rimCount) {
+      let r = count;
+      for (const q of papers) {
+        instances.copyWithin(r * STRIDE, q.instance * STRIDE, (q.instance + 1) * STRIDE);
+        depth.copyWithin(r * S, q.instance * S, (q.instance + 1) * S);
+        if (q.depth !== undefined) depth[r * S] = q.depth;
+        r++;
+      }
+    }
     const k = press.pxPerUnit() / press.density();
     return {
       frame: {
         css: /** @type {[number, number]} */ ([p.width, p.height]),
         instances,
         place: depth,
+        runs: withRuns,
+        rims: rimCount ? { start: count, count: rimCount } : null,
         view: /** @type {[number, number, number]} */ ([v.x * k, v.y * k, v.zoom]),
         draws,
         papers,
@@ -228,6 +326,8 @@ export function frameBuilder(art) {
       allPinned,
       anyPinned,
       settled: papers.filter((q) => q.pin !== undefined).length,
+      runs,
+      runsOver,
     };
   };
 }
