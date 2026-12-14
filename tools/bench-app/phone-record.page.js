@@ -34,6 +34,8 @@
   /** @type {any} */
   const R = { art: null, rec: null, frame: null, sync: null, saved: null, errors: [] };
   globalThis.__phoneRecord = R;
+  // The real clock, for a bench run while the app's stands still.
+  R.now = now;
   // ?appruns=1: the app's per-card run features on whatever engine it was given. The app turns them
   // on with `window.RISO_RUNS`, set from its own address before its engine loads (off under
   // engine=beta); this script runs after that and before the app's own scripts read it.
@@ -2166,7 +2168,7 @@ void main() { o = texture(t, v); }`,
   const RUNS_AB = /^runs(Tint|Number|Band|Print)?$/.test(AB ?? "");
   // ab=printRows, printBlock, printSheet, printClip or printTable: one part of the print's run
   // work (the engine's art._print<Part>; only the print changes, so nothing is emitted again).
-  const PRINT_AB = /^print(Rows|Block|Sheet|Fold|Clip|Table|Draws|Edges)$/.test(AB ?? "");
+  const PRINT_AB = /^print(Rows|Block|Sheet|Fold|Clip|Table|Draws|Edges|OwnRows)$/.test(AB ?? "");
   // ab=same flips a flag nothing reads, with changed() as the run switches do: both halves do the
   // same work, so its on − off is the measure's own spread (an A/A).
   const SAME_AB = AB === "same";
@@ -2879,6 +2881,307 @@ void main() { o = texture(t, v); }`,
     addParts();
     R.parts = parts;
   }
+
+  // The print on its own, for print-bench.mjs (the session held): each variant (switches of the
+  // artwork, one difference each) printed once with its GL calls written down, then those calls
+  // played again K times a sample, timed by a one-pixel read of the print's target, the variants
+  // in turn, round after round. Playing calls again costs little script, so a sample is the GPU's
+  // time for the print (its uploads too). A variant's filter leaves calls out: "noDraws" (what's
+  // left: state, uploads, the script of playing), "noUploads" (the data stays as last sent).
+  const SKIP = /^(get|is|check|create|delete|finish)/;
+  const UPLOAD = /^(bufferData|bufferSubData|texImage|texSubImage|compressedTex)/;
+  const copyArg = (/** @type {any} */ a) => (ArrayBuffer.isView(a) ? /** @type {any} */ (a).slice() : Array.isArray(a) ? a.slice() : a);
+  /** The GL calls fn() makes inside the plate engine's print. */
+  const glCalls = (/** @type {WebGL2RenderingContext} */ gl, /** @type {any} */ engine, /** @type {() => void} */ fn) => {
+    /** @type {[string, any[]][]} */
+    const calls = [];
+    const proto = Object.getPrototypeOf(gl);
+    const names = Object.getOwnPropertyNames(proto).filter((n) => typeof Object.getOwnPropertyDescriptor(proto, n)?.value === "function" && n !== "constructor");
+    const own = engine.print;
+    engine.print = (/** @type {any[]} */ ...a) => {
+      for (const n of names) {
+        const f = proto[n];
+        /** @type {any} */ (gl)[n] = (/** @type {any[]} */ ...args) => {
+          calls.push([n, args.map(copyArg)]);
+          return f.apply(gl, args);
+        };
+      }
+      try {
+        return own.apply(engine, a);
+      } finally {
+        for (const n of names) delete (/** @type {any} */ (gl)[n]);
+      }
+    };
+    try {
+      fn();
+    } finally {
+      engine.print = own;
+    }
+    return calls;
+  };
+  globalThis.__printBench = async (/** @type {any} */ opts) => {
+    const art = R.art;
+    const press = art.press;
+    const gl = /** @type {WebGL2RenderingContext} */ (art.p.drawingContext);
+    const engine = press.plateEngine();
+    const { variants, K = 40, N = 5, rounds = 8, sources = false } = opts;
+    const SWITCHES = ["_runs", "_printDraws", "_printClip", "_printEdges", "_printProbe", "_printRows", "_printBlock", "_printSheet", "_printFold", "_printTable"];
+    const base = Object.fromEntries(SWITCHES.map((k) => [k, art[k]]));
+    const tick = () => new Promise((ok) => setTimeout(ok, 15));
+    const px = new Uint8Array(4);
+    /** The variant's switches, its print ready (its programs made, in idle time). */
+    const apply = async (/** @type {any} */ v) => {
+      Object.assign(art, base, v.set);
+      art.changed();
+      let byRun = false;
+      for (let i = 0; i < 80; i++) {
+        art.moved();
+        art.draw();
+        press.lastKey = "";
+        const b0 = engine.stats.byRun;
+        press.print();
+        byRun = engine.stats.byRun > b0;
+        await tick();
+        if (i >= 6 && !press._screensPending && !engine.status.pending && (byRun || !art._printDraws || !art._runs)) break;
+      }
+      return byRun;
+    };
+    const capture = () => {
+      art.moved();
+      art.draw();
+      press.lastKey = "";
+      const calls = glCalls(gl, engine, () => press.print());
+      const fb = calls.find(([n, a]) => n === "bindFramebuffer" && a[1])?.[1][1] ?? null;
+      return { calls, fb };
+    };
+    const play = (/** @type {[string, any[]][]} */ calls, /** @type {string} */ filter) => {
+      for (const [n, a] of calls) {
+        if (SKIP.test(n)) continue;
+        if (filter === "noDraws" && (n === "drawArrays" || n.startsWith("clear"))) continue;
+        if (filter === "noUploads" && UPLOAD.test(n)) continue;
+        /** @type {any} */ (gl)[n](...a);
+      }
+    };
+    const sync = (/** @type {WebGLFramebuffer | null} */ fb) => {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fb);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    };
+    const dbg = gl.getExtension("WEBGL_debug_shaders");
+    /** Each program's fragment source in the calls (and ANGLE's own, translated). */
+    const sourcesOf = (/** @type {[string, any[]][]} */ calls) =>
+      [...new Set(calls.filter(([n]) => n === "useProgram").map(([, a]) => a[0]))].map((prog) => {
+        const sh = (gl.getAttachedShaders(prog) ?? []).find((x) => gl.getShaderParameter(x, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER);
+        return sh ? { glsl: gl.getShaderSource(sh), angle: dbg ? dbg.getTranslatedShaderSource(sh) : null } : null;
+      });
+    /** @type {Record<string, any>} */
+    const out = {};
+    for (const v of variants) out[v.name] = { samples: [], issue: [], blocks: [], byRun: null, calls: null };
+    const readBack = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    try {
+      // Round -1 warms every variant up (first draws, first uploads) and isn't kept.
+      for (let r = -1; r < rounds; r++) {
+        const order = r % 2 ? [...variants].reverse() : variants;
+        for (const v of order) {
+          const o = out[v.name];
+          const byRun = await apply(v);
+          const { calls, fb } = capture();
+          if (r === 0) {
+            /** @type {Record<string, number>} */
+            const count = {};
+            for (const [n] of calls) count[n] = (count[n] ?? 0) + 1;
+            o.byRun = byRun;
+            o.calls = count;
+            o.played = calls.filter(([n]) => !SKIP.test(n)).length;
+            if (sources) o.sources = sourcesOf(calls);
+          }
+          const block = [];
+          for (let s = 0; s < N; s++) {
+            sync(fb);
+            const t0 = now();
+            for (let i = 0; i < K; i++) {
+              play(calls, v.filter);
+              gl.flush();
+            }
+            const t1 = now();
+            sync(fb);
+            const ms = (now() - t0) / K;
+            if (r < 0) continue;
+            o.samples.push(ms);
+            o.issue.push((t1 - t0) / K);
+            block.push(ms);
+          }
+          if (r >= 0) o.blocks.push(block.reduce((a, b) => a + b, 0) / block.length);
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, readBack);
+          await tick();
+        }
+      }
+    } finally {
+      Object.assign(art, base);
+      art.changed();
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, readBack);
+    }
+    const size = [press.cache.width * press.cache.density, press.cache.height * press.cache.density];
+    return { K, N, rounds, size, version: riso.VERSION, runs: art.stats.runs ?? 0, out };
+  };
+  // Frames as the held measure takes them (print-bench.mjs --serial): the artwork drawn, the GPU
+  // waited for, then the print, the GPU waited for; and then the print's own GL calls (the plate
+  // engine's) played once more and waited for, and the press's print with the plate engine's left
+  // out (the runs it works out, the copy to the canvas). Each frame's script and waits, the
+  // variants in turn, round after round.
+  globalThis.__printSerial = async (/** @type {any} */ opts) => {
+    const art = R.art;
+    const press = art.press;
+    const gl = /** @type {WebGL2RenderingContext} */ (art.p.drawingContext);
+    const engine = press.plateEngine();
+    const { variants, N = 20, rounds = 8 } = opts;
+    const SWITCHES = ["_runs", "_printDraws", "_printClip", "_printEdges", "_printProbe"];
+    const base = Object.fromEntries(SWITCHES.map((k) => [k, art[k]]));
+    const tick = () => new Promise((ok) => setTimeout(ok, 15));
+    // The recorder's own wait (it covers earlier work on other targets: checkSync).
+    const sync = makeSync(gl);
+    const play = (/** @type {[string, any[]][]} */ calls) => {
+      for (const [n, a] of calls) if (!SKIP.test(n)) /** @type {any} */ (gl)[n](...a);
+    };
+    const parts = ["artScript", "artWait", "printScript", "printWait", "engineScript", "playFresh", "playWait", "restScript", "restWait"];
+    /** @type {Record<string, any>} */
+    const out = {};
+    for (const v of variants) out[v.name] = Object.fromEntries(parts.map((k) => [k, []]));
+    try {
+      for (let r = -1; r < rounds; r++) {
+        const order = r % 2 ? [...variants].reverse() : variants;
+        for (const v of order) {
+          Object.assign(art, base, v.set);
+          art.changed();
+          for (let i = 0; i < 40; i++) {
+            art.moved();
+            art.draw();
+            press.lastKey = "";
+            press.print();
+            await tick();
+            if (i >= 6 && !press._screensPending && !engine.status.pending) break;
+          }
+          const o = out[v.name];
+          // The plate engine's calls, written down once (outside the timed frames).
+          const calls = glCalls(gl, engine, () => {
+            art.moved();
+            art.draw();
+            press.lastKey = "";
+            press.print();
+          });
+          for (let s = 0; s < N; s++) {
+            sync();
+            let t0 = now();
+            art.moved();
+            art.draw();
+            let t1 = now();
+            sync();
+            let t2 = now();
+            const p0 = now();
+            press.lastKey = "";
+            // The plate engine's own script inside the print.
+            const own = engine.print;
+            let es = 0;
+            engine.print = (/** @type {any[]} */ ...a) => {
+              const e0 = now();
+              try {
+                return own.apply(engine, a);
+              } finally {
+                es = now() - e0;
+              }
+            };
+            try {
+              press.print();
+            } finally {
+              engine.print = own;
+            }
+            const p1 = now();
+            sync();
+            const p2 = now();
+            if (r >= 0) {
+              o.artScript.push(t1 - t0);
+              o.artWait.push(t2 - t1);
+              o.printScript.push(p1 - p0);
+              o.printWait.push(p2 - p1);
+              o.engineScript.push(es);
+            }
+            // The engine's calls on their own just after the artwork is drawn (its plates new).
+            sync();
+            art.moved();
+            art.draw();
+            sync();
+            t0 = now();
+            play(calls);
+            t1 = now();
+            sync();
+            t2 = now();
+            if (r >= 0) o.playFresh.push(t2 - t0);
+            // The engine's calls once more, alone.
+            sync();
+            t0 = now();
+            play(calls);
+            t1 = now();
+            sync();
+            t2 = now();
+            if (r >= 0) o.playWait.push(t2 - t1 + (t1 - t0));
+            // The press's print without the plate engine's.
+            sync();
+            engine.print = () => {};
+            t0 = now();
+            try {
+              press.lastKey = "";
+              press.print();
+            } finally {
+              engine.print = own;
+            }
+            t1 = now();
+            sync();
+            t2 = now();
+            if (r >= 0) {
+              o.restScript.push(t1 - t0);
+              o.restWait.push(t2 - t1);
+            }
+            await tick();
+          }
+        }
+      }
+    } finally {
+      Object.assign(art, base);
+      art.changed();
+    }
+    return { N, rounds, version: riso.VERSION, out };
+  };
+  // Frames as when a card moved, for a profile (print-bench.mjs --profile): the variant's
+  // switches, its print ready, then n frames of the artwork drawn and printed.
+  globalThis.__printFrames = async (/** @type {any} */ v, /** @type {number} */ n) => {
+    const art = R.art;
+    const press = art.press;
+    const SWITCHES = ["_runs", "_printDraws", "_printClip", "_printEdges", "_printProbe"];
+    const base = Object.fromEntries(SWITCHES.map((k) => [k, art[k]]));
+    Object.assign(art, v.set);
+    art.changed();
+    for (let i = 0; i < 30; i++) {
+      art.moved();
+      art.draw();
+      press.lastKey = "";
+      press.print();
+      await new Promise((ok) => setTimeout(ok, 15));
+    }
+    const gl = /** @type {WebGL2RenderingContext} */ (art.p.drawingContext);
+    const px = new Uint8Array(4);
+    const t0 = now();
+    for (let i = 0; i < n; i++) {
+      art.moved();
+      art.draw();
+      press.lastKey = "";
+      press.print();
+      // The GPU waited for, as a held frame does, so the script never runs ahead of it.
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    }
+    const ms = (now() - t0) / n;
+    Object.assign(art, base);
+    art.changed();
+    return ms;
+  };
 
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
