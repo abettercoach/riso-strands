@@ -851,7 +851,7 @@ export class Drum {
     this.writes = [];
     /** Cleared since the last pass, so the pass starts from no ink. */
     this.fresh = true;
-    /** Bumped whenever the drum's content changes. */
+    /** Bumped whenever the drum's content changes, or its ink. */
     this.version = 0;
     /** @type {import("./print/printer.js").DrumState} */
     this.uniforms = {
@@ -897,8 +897,16 @@ export class Drum {
 
   /** @param {InkSpec} v */
   set ink(v) {
-    this._ink = getInk(v);
-    this.inkName = typeof v === "string" ? v : undefined;
+    const ink = getInk(v);
+    const name = typeof v === "string" ? v : undefined;
+    // The same ink again (a sketch may set it every frame) changes nothing.
+    const same =
+      name === this.inkName && (ink === this._ink || JSON.stringify(ink) === JSON.stringify(this._ink));
+    this._ink = ink;
+    this.inkName = name;
+    // What it prints changed: what was drawn for it by ink name (an artwork's swatches) is drawn
+    // again.
+    if (!same) this.version++;
   }
 
   /**

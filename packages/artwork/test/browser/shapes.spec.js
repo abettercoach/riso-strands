@@ -671,3 +671,72 @@ test("on a plain canvas (p5's setAttributes: not multisampled, its picture not k
     plain.px.filter((/** @type {number} */ v, /** @type {number} */ i) => v !== usual.px[i]).length,
   ).toBe(0);
 });
+
+test("a drum's ink changing draws again what names inks: a shape follows its ink to its new drum", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${SETUP('["black", "red", "blue"]')}
+     art.place(doc([
+       { type: "rect", x: 10, y: 10, w: 20, h: 20, inks: { red: 1 } },
+       { type: "rect", x: 40, y: 10, w: 20, h: 20, inks: { 1: 1 } },
+     ]));
+     // Read from the plates (reading a drum's own buffer would count as a change to it).
+     const gl = p.drawingContext;
+     const fb = gl.createFramebuffer();
+     const at = (i, x, y) => {
+       gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, art.plates.textures[i], 0);
+       const a = new Uint8Array(4);
+       gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, a); // top row first
+       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+       return a[0];
+     };
+     art.draw();
+     art.draw();
+     const before = { red1: at(1, 20, 20), red2: at(2, 20, 20), num1: at(1, 50, 20), idle: art.stats.drawn };
+     // (Black stays the darkest ink, which the artwork follows anyway.)
+     press.drum(1).ink = "blue";
+     press.drum(2).ink = "red";
+     art.draw();
+     const after = { red1: at(1, 20, 20), red2: at(2, 20, 20), num1: at(1, 50, 20), drawn: art.stats.drawn };
+     art.draw();
+     return { before, after, again: art.stats.drawn };`,
+  );
+  expect(r.before).toEqual({ red1: 255, red2: 0, num1: 255, idle: false });
+  // Red is drum 2 now; a numbered drum stays where it is.
+  expect(r.after).toEqual({ red1: 0, red2: 255, num1: 255, drawn: true });
+  expect(r.again).toBe(false);
+});
+
+test("setting a drum's ink to the ink it has changes nothing: no new version, no draw", async ({ page }) => {
+  const r = await sketch(
+    page,
+    `${SETUP('["black", "red"]')}
+     art.place(doc([{ type: "rect", x: 10, y: 10, w: 20, h: 20, inks: { red: 1 } }]));
+     art.draw();
+     const d = press.drum(1);
+     const v = () => d.version;
+     const out = {};
+     const v0 = v();
+     d.ink = "red";
+     out.byName = v() - v0;
+     art.draw();
+     out.drawn = art.stats.drawn;
+     // By value: the first loses the name (what names red no longer finds it); then the same
+     // object, and an equal copy, change nothing.
+     const ink = JSON.parse(JSON.stringify(d.ink));
+     d.ink = ink;
+     out.byValue = v() - v0;
+     d.ink = ink;
+     out.sameObject = v() - v0;
+     d.ink = JSON.parse(JSON.stringify(ink));
+     out.equalCopy = v() - v0;
+     // The control: another ink.
+     d.ink = "blue";
+     out.other = v() - v0;
+     return out;`,
+  );
+  expect(r).toEqual({ byName: 0, drawn: false, byValue: 1, sameObject: 1, equalCopy: 1, other: 2 });
+});
