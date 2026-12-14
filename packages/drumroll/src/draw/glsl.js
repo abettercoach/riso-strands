@@ -90,15 +90,20 @@ ${writes}  oMarks = vec4(uPin, uPin, ${runs ? RUN_BYTES("uRun") : "uRun / 255.0,
 }
 
 /**
- * Pass 1's second step, with runs: each paper whole (corners rounded), its run into the marks
- * plate wherever a pixel's centre is on it. Pass 1 wrote the run only inside the inset, which
- * leaves a band as wide as the corner along every edge with the run of what's under it. Drawn back
- * to front at its pass-1 depth (test LESS): its own inset and nearer cards' keep what pass 1 wrote.
+ * Pass 1's second step, with runs: each paper whole (corners rounded, inside its clip), its run into
+ * the marks plate wherever a pixel's centre is on it. Pass 1 wrote the run only inside the inset of
+ * the papers it drew, which leaves a band as wide as the corner along every edge with the run of
+ * what's under it, and nothing for a paper it didn't draw (small or clipped). Drawn back to front
+ * at its pass-1 depth (test LESS), or its own: its own inset and nearer cards' keep what pass 1
+ * wrote.
  */
 export const RIM_VERTEX = `${HEAD}${vertexCommon(true)}
 out vec2 rp;
+out vec2 rq;
 flat out vec3 rb;
 flat out float rRun;
+flat out vec4 rc0;
+flat out vec2 rc1;
 void main() {
   vec2 a = i0.yz;
   vec2 b = vec2(i0.w, i1.x);
@@ -106,7 +111,10 @@ void main() {
   rp = w - a - 0.5 * b;
   rb = vec3(0.5 * b, min(i1.y, 0.5 * min(b.x, b.y)));
   rRun = iPlace.z;
-  gl_Position = place(turn(w, i3.x, i3.yz), iPlace.x);
+  rc0 = vec4(i6.w, i7.xyz);
+  rc1 = vec2(i7.w, i8.x);
+  rq = turn(w, i3.x, i3.yz);
+  gl_Position = place(rq, iPlace.x);
 }
 `;
 
@@ -120,12 +128,25 @@ export function rimFragment(/** @type {number} */ inks) {
   }
   return `${HEAD}
 in vec2 rp;
+in vec2 rq;
 flat in vec3 rb;
 flat in float rRun;
+flat in vec4 rc0;
+flat in vec2 rc1;
 ${outs}layout(location = ${inks}) out vec4 oMarks;
 void main() {
   vec2 q = abs(rp) - (rb.xy - rb.z);
   if (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) > rb.z) discard;
+  if (rc0.z < 1.0e9 || rc0.w < 1.0e9) {
+    // Its clip, as pass 2's (a frame's box, turned with it, round corners).
+    vec2 cd = rq - rc0.xy;
+    float ccs = cos(rc1.x);
+    float csn = sin(rc1.x);
+    vec2 cl = vec2(ccs * cd.x + csn * cd.y, ccs * cd.y - csn * cd.x);
+    float ccr = min(rc1.y, min(rc0.z, rc0.w));
+    vec2 cqq = abs(cl) - rc0.zw + ccr;
+    if (length(max(cqq, 0.0)) + min(max(cqq.x, cqq.y), 0.0) - ccr > 0.0) discard;
+  }
 ${writes}  oMarks = vec4(0.0, 0.0, ${RUN_BYTES("rRun")});
 }
 `;
