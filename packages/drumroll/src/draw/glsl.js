@@ -7,7 +7,7 @@
 // 7 coverage, 8–11 glyph texture coordinates, 12 angle, 13–14 center, 15 fill, 16–17 from / to,
 // 18 pattern angle, 19 spacing, 20 weight, 21–22 origin, 23–26 style box, 27–32 clip, 33–34 masks
 // (first, count), 35 stencil. As nine vec4 attributes i0–i8, plus iPlace: the placement's depth
-// and whether it's pinned.
+// and whether it's pinned, and with runs its run number and tint.
 
 /** Attribute locations: the corner, then the instance's nine vec4s, then its depth. */
 export const LOC = { corner: 0, row: 1, depth: 10 };
@@ -18,7 +18,7 @@ precision highp int;
 `;
 
 // Shared by both passes: the instance's quad on the canvas.
-const VERTEX_COMMON = `
+const vertexCommon = (/** @type {boolean} */ runs) => `
 layout(location = 0) in vec2 aCorner;
 layout(location = 1) in vec4 i0;
 layout(location = 2) in vec4 i1;
@@ -29,7 +29,7 @@ layout(location = 6) in vec4 i5;
 layout(location = 7) in vec4 i6;
 layout(location = 8) in vec4 i7;
 layout(location = 9) in vec4 i8;
-layout(location = 10) in vec2 iPlace;
+layout(location = 10) in vec${runs ? 4 : 2} iPlace;
 uniform vec2 uCss;   // the canvas, CSS px
 uniform vec3 uView;  // the press's view: its corner (drawing px) and zoom
 uniform float uFlipY;
@@ -48,6 +48,7 @@ vec2 turn(vec2 w, float ang, vec2 cen) {
   return vec2(cen.x + cs * d0.x - sn * d0.y, cen.y + sn * d0.x + cs * d0.y);
 }
 `;
+const VERTEX_COMMON = vertexCommon(false);
 
 /** Pass 1: a card's paper, inset by its corner, into the depth buffer (and its run). */
 export const PAPER_VERTEX = `${HEAD}${VERTEX_COMMON}
@@ -84,12 +85,54 @@ ${writes}  oMarks = vec4(uPin, uPin, uRun / 255.0, 0.0);
 }
 
 /**
+ * Pass 1's second step, with runs: each paper whole (corners rounded), its run into the marks
+ * plate wherever a pixel's centre is on it. Pass 1 wrote the run only inside the inset, which
+ * leaves a band as wide as the corner along every edge with the run of what's under it. Drawn back
+ * to front at its pass-1 depth (test LESS): its own inset and nearer cards' keep what pass 1 wrote.
+ */
+export const RIM_VERTEX = `${HEAD}${vertexCommon(true)}
+out vec2 rp;
+flat out vec3 rb;
+flat out float rRun;
+void main() {
+  vec2 a = i0.yz;
+  vec2 b = vec2(i0.w, i1.x);
+  vec2 w = mix(a, a + b, aCorner + 0.5);
+  rp = w - a - 0.5 * b;
+  rb = vec3(0.5 * b, min(i1.y, 0.5 * min(b.x, b.y)));
+  rRun = iPlace.z;
+  gl_Position = place(turn(w, i3.x, i3.yz), iPlace.x);
+}
+`;
+
+/** The second step's fragment shader: only the marks plate's blue is written (the colour mask). */
+export function rimFragment(/** @type {number} */ inks) {
+  let outs = "";
+  let writes = "";
+  for (let j = 0; j < inks; j++) {
+    outs += `layout(location = ${j}) out vec4 o${j};\n`;
+    writes += `  o${j} = vec4(0.0);\n`;
+  }
+  return `${HEAD}
+in vec2 rp;
+flat in vec3 rb;
+flat in float rRun;
+${outs}layout(location = ${inks}) out vec4 oMarks;
+void main() {
+  vec2 q = abs(rp) - (rb.xy - rb.z);
+  if (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) > rb.z) discard;
+${writes}  oMarks = vec4(0.0, 0.0, rRun / 255.0, 0.0);
+}
+`;
+}
+
+/**
  * Pass 2's vertex shader. `own`: for shapeFragment's own form, with the clip's cos and sin worked
  * out here (once a corner, not once a pixel) and passed on.
  * @param {boolean} [own]
  */
-export function shapeVertex(own = false) {
-  return `${HEAD}${VERTEX_COMMON}
+export function shapeVertex(own = false, runs = false) {
+  return `${HEAD}${runs ? vertexCommon(true) : VERTEX_COMMON}
 uniform float uGrow;
 uniform float uPx;
 out vec2 wp;
@@ -104,8 +147,8 @@ flat out vec4 c0;
 flat out vec4 c1;
 ${own ? "flat out vec2 ct;\n" : ""}flat out float sm;
 flat out float vPinned;
-void main() {
-  vPinned = iPlace.y;
+${runs ? "flat out float vTint;\n" : ""}void main() {
+  vPinned = iPlace.y;${runs ? "\n  vTint = iPlace.w;" : ""}
   float kind = i0.x;
   vec2 a = i0.yz;
   vec2 b = vec2(i0.w, i1.x);
@@ -321,16 +364,18 @@ const deeper = (/** @type {string} */ part) => part.replace(/^(?=.)/gm, "  ");
  * lookup for type, a gradient's ramp where there is one, the clip where the shape has one (its cos
  * and sin from shapeVertex(true)). The same lines under branches; what they leave out is
  * multiplied by 0 or never cuts in the other form, so the plates are the same.
+ * `runs`: the placement's tint (shapeVertex(_, true)) multiplies the ink it puts down.
  * @param {number} inks
- * @param {{own?: boolean}} [o]
+ * @param {{own?: boolean, runs?: boolean}} [o]
  */
-export function shapeFragment(inks, { own = false } = {}) {
+export function shapeFragment(inks, { own = false, runs = false } = {}) {
   const plates = inks;
   let outs = "";
   let writes = "";
+  const tint = runs ? " * vTint" : "";
   for (let j = 0; j < plates; j++) {
     outs += `layout(location = ${j}) out vec4 o${j};\n`;
-    writes += `  o${j} = vec4(uAmount[${j}] * ramp * mk, cutMark * mk, 0.0, mk) * uOn[${j}];\n`;
+    writes += `  o${j} = vec4(uAmount[${j}] * ramp${tint} * mk, cutMark * mk, 0.0, mk) * uOn[${j}];\n`;
   }
   outs += `layout(location = ${plates}) out vec4 oMarks;\n`;
   writes += `  oMarks = vec4(vPinned * mk, vPinned * mk, 0.0, mk) * uOn[${plates}];\n`;
@@ -355,7 +400,7 @@ flat in vec4 c0;
 flat in vec4 c1;
 ${own ? "flat in vec2 ct;\n" : ""}flat in float sm;
 flat in float vPinned;
-${outs}
+${runs ? "flat in float vTint;\n" : ""}${outs}
 float M(int row, int j) {
   return texelFetch(uMasks, ivec2(j >> 2, row), 0)[j & 3];
 }

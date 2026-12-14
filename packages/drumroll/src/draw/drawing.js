@@ -4,7 +4,8 @@
 // pass 1 settles (its pinned mark written there, its depth in pass 2 behind its own) isn't shaded
 // again inside its inset. One plate per ink
 // (coverage, cut), then a marks plate (the pinned mark in green, the run in blue): as the
-// print's plateLayout({ perInk: true }) reads them.
+// print's plateLayout({ perInk: true }) reads them. With runs, each instance also carries its
+// placement's run and tint, and a second step of pass 1 writes each paper's run up to its edge.
 //
 // The shader writes (ink · m, cut · m, 0, m) to each plate, so a cover blend (ONE,
 // ONE_MINUS_SRC_ALPHA) is d(1 − m) + v·m per channel; the colour mask picks the channels and the
@@ -17,7 +18,15 @@
 // drawn in turn: faster in 9; commit 1fb4dfd).
 
 import { preserving, program } from "../print/gl.js";
-import { LOC, PAPER_VERTEX, paperFragment, shapeFragment, shapeVertex } from "./glsl.js";
+import {
+  LOC,
+  PAPER_VERTEX,
+  paperFragment,
+  RIM_VERTEX,
+  rimFragment,
+  shapeFragment,
+  shapeVertex,
+} from "./glsl.js";
 
 /** Floats per instance (packages/artwork/src/scene.js STRIDE). */
 export const ROW = 36;
@@ -43,7 +52,10 @@ export const MASK_ROW = 15;
  * @property {[number, number]} css The canvas, CSS px (drawing coordinates span it, centred).
  * @property {Float32Array} instances ROW floats per instance.
  * @property {Float32Array} place Per instance: its placement's depth (0 near to 1 far) and 1 if
- *   it's pinned (else it's under the view).
+ *   it's pinned (else it's under the view); with `runs`, then its run number and tint.
+ * @property {boolean} [runs] Four floats an instance in `place`, and the passes' runs variants.
+ * @property {{start: number, count: number} | null} [rims] With runs: instances (after those the
+ *   draws use) that pass 1's second step draws, each a paper at its pass-1 depth, back to front.
  * @property {[number, number, number]} view The press's view: its corner in drawing px, its zoom.
  * @property {Draw[]} draws In order.
  * @property {{instance: number, run: number, depth?: number, pin?: number}[]} papers Pass 1: each
@@ -57,15 +69,15 @@ export const MASK_ROW = 15;
 
 /** @param {WebGL2RenderingContext} gl */
 export function createDrawing(gl) {
-  /** By ink count and form. @type {Map<string, ReturnType<typeof program>>} */
+  /** By ink count, form and runs. @type {Map<string, ReturnType<typeof program>>} */
   const shapePrograms = new Map();
   /** @type {Map<number, ReturnType<typeof program>>} */
   const paperPrograms = new Map();
-  const shapeProgram = (/** @type {number} */ n, /** @type {boolean} */ own) => {
-    const key = `${n}|${own}`;
+  const shapeProgram = (/** @type {number} */ n, /** @type {boolean} */ own, runs = false) => {
+    const key = `${n}|${own}|${runs}`;
     let p = shapePrograms.get(key);
     if (!p) {
-      p = program(gl, shapeVertex(own), shapeFragment(n, { own }));
+      p = program(gl, shapeVertex(own, runs), shapeFragment(n, { own, runs }));
       shapePrograms.set(key, p);
     }
     return p;
@@ -78,6 +90,18 @@ export function createDrawing(gl) {
     }
     return p;
   };
+  /** @type {Map<number, ReturnType<typeof program>>} */
+  const rimPrograms = new Map();
+  const rimProgram = (/** @type {number} */ n) => {
+    let p = rimPrograms.get(n);
+    if (!p) {
+      p = program(gl, RIM_VERTEX, rimFragment(n));
+      rimPrograms.set(n, p);
+    }
+    return p;
+  };
+  /** Floats an instance in the frame's `place` (drawRange points the attribute by it). */
+  let placeStride = 2;
 
   const vao = /** @type {WebGLVertexArrayObject} */ (gl.createVertexArray());
   const cornerBuf = /** @type {WebGLBuffer} */ (gl.createBuffer());
@@ -174,7 +198,7 @@ export function createDrawing(gl) {
    */
   function draw(target, f, o = {}) {
     const n = target.inks;
-    const count = f.instances.length / ROW;
+    const count = f.instances.length / ROW - (f.rims?.count ?? 0);
     // Beyond what preserving() keeps: the depth and blend state these passes set.
     const kept = {
       depthMask: gl.getParameter(gl.DEPTH_WRITEMASK),
@@ -205,6 +229,7 @@ export function createDrawing(gl) {
     );
 
     function passes() {
+      placeStride = f.runs ? 4 : 2;
       {
         // Upload: the instances, their depths, the masks.
         gl.bindBuffer(gl.ARRAY_BUFFER, rowBuf);
@@ -212,7 +237,8 @@ export function createDrawing(gl) {
           rowCap = Math.max(f.instances.byteLength, rowCap * 2);
           gl.bufferData(gl.ARRAY_BUFFER, rowCap, gl.DYNAMIC_DRAW);
           gl.bindBuffer(gl.ARRAY_BUFFER, depthBuf);
-          gl.bufferData(gl.ARRAY_BUFFER, (rowCap / ROW) * 2, gl.DYNAMIC_DRAW);
+          // Room for four floats an instance (with runs), two without.
+          gl.bufferData(gl.ARRAY_BUFFER, (rowCap / ROW) * 4, gl.DYNAMIC_DRAW);
           gl.bindBuffer(gl.ARRAY_BUFFER, rowBuf);
         }
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.instances);
@@ -268,15 +294,27 @@ export function createDrawing(gl) {
             pin = paper.pin ?? 0;
             gl.uniform1f(pp.loc("uPin"), pin);
           }
-          gl.uniform1f(pp.loc("uDepth"), paper.depth ?? f.place[2 * paper.instance]);
+          gl.uniform1f(pp.loc("uDepth"), paper.depth ?? f.place[placeStride * paper.instance]);
           drawRange(paper.instance, 1);
+        }
+        if (f.rims?.count) {
+          // Pass 1's second step: each paper's run up to its edge (glsl.js RIM_VERTEX). Only the
+          // marks plate's blue is written; depth is tested, not written.
+          const rp = rimProgram(n);
+          gl.useProgram(rp.program);
+          gl.uniform2f(rp.loc("uCss"), f.css[0], f.css[1]);
+          gl.uniform1f(rp.loc("uFlipY"), flip);
+          gl.uniform3fv(rp.loc("uView"), f.view);
+          gl.depthMask(false);
+          gl.colorMask(false, false, true, false);
+          drawRange(f.rims.start, f.rims.count);
         }
 
         // Pass 2: the shapes, in order; nothing behind a later card's paper.
         gl.depthFunc(gl.LEQUAL);
         gl.depthMask(false);
         gl.enable(gl.BLEND);
-        const sp = shapeProgram(n, !!o.own);
+        const sp = shapeProgram(n, !!o.own, !!f.runs);
         gl.useProgram(sp.program);
         gl.uniform2f(sp.loc("uCss"), f.css[0], f.css[1]);
         gl.uniform1f(sp.loc("uFlipY"), flip);
@@ -355,13 +393,14 @@ export function createDrawing(gl) {
     for (let v = 0; v < 9; v++)
       gl.vertexAttribPointer(LOC.row + v, 4, gl.FLOAT, false, ROW * 4, start * ROW * 4 + v * 16);
     gl.bindBuffer(gl.ARRAY_BUFFER, depthBuf);
-    gl.vertexAttribPointer(LOC.depth, 2, gl.FLOAT, false, 8, start * 8);
+    gl.vertexAttribPointer(LOC.depth, placeStride, gl.FLOAT, false, placeStride * 4, start * placeStride * 4);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
   }
 
   function remove() {
-    for (const p of [...shapePrograms.values(), ...paperPrograms.values()]) gl.deleteProgram(p.program);
+    for (const p of [...shapePrograms.values(), ...paperPrograms.values(), ...rimPrograms.values()])
+      gl.deleteProgram(p.program);
     gl.deleteVertexArray(vao);
     for (const b of [cornerBuf, rowBuf, depthBuf]) gl.deleteBuffer(b);
     gl.deleteTexture(maskTex);

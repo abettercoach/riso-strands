@@ -1,0 +1,46 @@
+// Runs (a placement's tint, its run number) are variants of the passes and the print: with no runs,
+// every shader they compile is the one 0.3.0-fresh.5 compiled, character for character.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import * as draw from "../src/draw/glsl.js";
+import { SCREENS } from "../src/print/screens.js";
+import * as print from "../src/print/shader.js";
+import { shaderDigests } from "./shader-list.js";
+
+const FRESH5 = JSON.parse(readFileSync(new URL("./fixtures/shaders-fresh5.json", import.meta.url), "utf8"));
+
+test("with no runs, every shader source is fresh.5's", () => {
+  const now = shaderDigests({ draw, print, screens: SCREENS });
+  assert.equal(now.count, FRESH5.count);
+  assert.deepEqual(now.digests, FRESH5.digests);
+});
+
+test("the runs variants are other sources", () => {
+  for (const inks of [1, 3, 6])
+    for (const own of [false, true]) {
+      assert.notEqual(draw.shapeFragment(inks, { own, runs: true }), draw.shapeFragment(inks, { own }));
+      assert.ok(draw.shapeFragment(inks, { own, runs: true }).includes("ramp * vTint * mk"));
+    }
+  assert.notEqual(draw.shapeVertex(true, true), draw.shapeVertex(true));
+  const config = /** @type {const} */ ({
+    inks: 3,
+    screens: ["grain", "dot", "line"],
+    pinned: true,
+    cut: true,
+    perInk: true,
+  });
+  const runs = print.printFragment({ ...config, runs: print.MAX_RUNS });
+  assert.notEqual(runs, print.printFragment(config));
+  // One read of the marks plate gives the run and the pinned mark, scaled to the plate's size.
+  assert.equal(
+    runs.split("texelFetch(uPlate3, ivec2(px * vec2(textureSize(uPlate3, 0)) / size), 0)").length,
+    2,
+  );
+  assert.ok(runs.includes("float pin = step(0.5, mk.g);"));
+  // Each ink's rows are the press's (run 0's) until the runs have rows of their own.
+  assert.ok(!/runData\[rb \+ [1-9]/.test(runs));
+  assert.ok(
+    /runData\[rb \+ [1-9]/.test(print.printFragment({ ...config, runs: print.MAX_RUNS, runRows: true })),
+  );
+});
