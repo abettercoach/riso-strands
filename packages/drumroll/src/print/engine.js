@@ -11,17 +11,16 @@ import { bayerMatrix, ellipticalTable, LUT_SIZE } from "./screens.js";
 import {
   bakeFragments,
   FULLSCREEN_VERTEX,
-  MAX_RUNS,
   plateLayout,
   printFragment,
   RUN_INK_VEC4,
+  RUN_NUMBERS,
+  RUN_ROW,
   stillBakeFragment,
   stillFieldBase,
   stillFields,
   stillGroups,
 } from "./shader.js";
-
-export { MAX_RUNS };
 
 /** Overprint tables kept, so switching between a few ink sets doesn't rebuild one. */
 const TABLES_KEPT = 4;
@@ -42,8 +41,8 @@ const BAKES_KEPT = 3;
  *   same source).
  * @property {Omit<import("./place.js").PrintState, "drums" | "P">} state The view, sheet, texture
  *   units, effect strengths and this pull's fields.
- * @property {Run[]} runs At least one, at most MAX_RUNS; the plates' run numbers index them. A run
- *   given more than once (the same object) is placed once.
+ * @property {Run[]} runs At least one; the plates' run numbers (two bytes) index them. A run given
+ *   more than once (the same object) is placed once.
  * @property {WebGLTexture[]} plates RGBA textures, channels as plateLayout(config) says, top row first.
  * @property {{fb: WebGLFramebuffer | null, width: number, height: number, flipY?: boolean}} target
  *   `fb` null is the canvas (bottom row first, so flipped).
@@ -66,6 +65,8 @@ export function createEngine(gl) {
     return p;
   };
   const ubo = gl.createBuffer();
+  /** Every run's info and rows (shader.js RUN_ROW), grown as needed. */
+  const runTex = { texture: /** @type {WebGLTexture | null} */ (null), width: 0, rows: 0 };
   /**
    * What a shader configuration needs, made once: the print's source, its bakes' sources and
    * layout. Keyed by the configuration; the last configuration seen is checked first.
@@ -119,7 +120,7 @@ export function createEngine(gl) {
   /** Baked fields per shader configuration, the most recently used last. @type {Map<string, BakeSet>} */
   const bakeCache = new Map();
   /** Overprint tables by their ink colours, the most recently used last. */
-  /** @type {Map<string, {texture: WebGLTexture, depth: number}>} */
+  /** @type {Map<string, {texture: WebGLTexture, size: number[], depth: number, bricks: number[][]}>} */
   const tableCache = new Map();
 
   /** Draws one fullscreen triangle into `fb` with program `p`. */
@@ -287,17 +288,18 @@ export function createEngine(gl) {
   }
 
   /**
-   * The overprint tables of the runs' ink sets, each once, stacked along z: one 3D texture, and
-   * each run's place in it (many runs share the press's inks).
+   * The overprint tables of the runs' ink sets, each once, in one 3D texture: one table alone as
+   * it is (2 × 2 × 2·blocks), more as 2 × 2 bricks side by side, then row on row, then stacked,
+   * as many as there are. Each run's brick: `at` (its x, y and depth in texels).
    */
   function tables(/** @type {Run[]} */ runs, /** @type {number} */ yn) {
     /** @type {Map<string, number>} */
     const sets = new Map();
-    /** @type {number[][]} */
-    const flat = [];
     /** @type {Map<Run["primaries"], number>} */
     const known = new Map();
-    const at = runs.map((r) => {
+    /** @type {number[][]} */
+    const flat = [];
+    const setOf = runs.map((r) => {
       const was = known.get(r.primaries);
       if (was !== undefined) return was;
       const f = Array.isArray(r.primaries[0])
@@ -318,34 +320,77 @@ export function createEngine(gl) {
       // Most recently used last.
       tableCache.delete(key);
       tableCache.set(key, t);
-      return { ...t, at };
+    } else {
+      const parts = flat.map((p) => overprintTable(p, yn));
+      const layers = 2 * parts[0].blocks;
+      const most = /** @type {number} */ (gl.getParameter(gl.MAX_3D_TEXTURE_SIZE));
+      const side = Math.floor(most / 2);
+      const cols = Math.min(parts.length, side);
+      const rows = Math.min(Math.ceil(parts.length / cols), side);
+      const stack = Math.ceil(parts.length / (cols * rows));
+      const [W, H, depth] = [2 * cols, 2 * rows, layers * stack];
+      if (depth > most)
+        throw new Error(`drumroll: ${parts.length} ink sets are more than this GPU's tables hold`);
+      const data = new Float32Array(W * H * depth * 4);
+      const brick = (/** @type {number} */ k) => {
+        const z = Math.floor(k / (cols * rows));
+        const r = k % (cols * rows);
+        return [2 * (r % cols), 2 * Math.floor(r / cols), z * layers];
+      };
+      parts.forEach((part, k) => {
+        const [bx, by, bz] = brick(k);
+        for (let i = 0; i < layers * 4; i++) {
+          const x = bx + (i & 1);
+          const y = by + ((i >> 1) & 1);
+          const z = bz + (i >> 2);
+          data.set(part.data.subarray(i * 4, i * 4 + 4), ((z * H + y) * W + x) * 4);
+        }
+      });
+      const texture = /** @type {WebGLTexture} */ (gl.createTexture());
+      gl.bindTexture(gl.TEXTURE_3D, texture);
+      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, W, H, depth, 0, gl.RGBA, gl.FLOAT, data);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R])
+        gl.texParameteri(gl.TEXTURE_3D, w, gl.CLAMP_TO_EDGE);
+      t = { texture, size: [W, H], depth, bricks: parts.map((_, k) => brick(k)) };
+      tableCache.set(key, t);
+      if (tableCache.size > TABLES_KEPT) {
+        const [oldest, old] = /** @type {[string, {texture: WebGLTexture}]} */ (
+          tableCache.entries().next().value
+        );
+        gl.deleteTexture(old.texture);
+        tableCache.delete(oldest);
+      }
+      stats.tables++;
     }
-    const parts = flat.map((p) => overprintTable(p, yn));
-    const depth = parts.reduce((s, t) => s + 2 * t.blocks, 0);
-    const data = new Float32Array(depth * 4 * 4);
-    let off = 0;
-    for (const t of parts) {
-      data.set(t.data, off);
-      off += t.data.length;
-    }
-    const texture = /** @type {WebGLTexture} */ (gl.createTexture());
-    gl.bindTexture(gl.TEXTURE_3D, texture);
-    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, 2, 2, depth, 0, gl.RGBA, gl.FLOAT, data);
-    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R])
-      gl.texParameteri(gl.TEXTURE_3D, w, gl.CLAMP_TO_EDGE);
-    t = { texture, depth };
-    tableCache.set(key, t);
-    if (tableCache.size > TABLES_KEPT) {
-      const [oldest, old] = /** @type {[string, {texture: WebGLTexture}]} */ (
-        tableCache.entries().next().value
-      );
-      gl.deleteTexture(old.texture);
-      tableCache.delete(oldest);
-    }
-    stats.tables++;
-    return { ...t, at };
+    const made = t;
+    return { ...made, at: setOf.map((k) => made.bricks[k]) };
+  }
+
+  /**
+   * Every run's texels (shader.js RUN_ROW) into the runs texture, grown to hold them.
+   * @param {Float32Array} data `count` runs of `stride` RGBA texels.
+   * @param {number} count @param {number} stride
+   */
+  function uploadRuns(data, count, stride) {
+    const width = RUN_ROW * stride;
+    const rows = Math.ceil(count / RUN_ROW);
+    if (!runTex.texture || runTex.width !== width || runTex.rows < rows) {
+      if (runTex.texture) gl.deleteTexture(runTex.texture);
+      runTex.texture = gl.createTexture();
+      runTex.width = width;
+      runTex.rows = Math.max(rows, runTex.rows * 2, 4);
+      gl.bindTexture(gl.TEXTURE_2D, runTex.texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, runTex.rows, 0, gl.RGBA, gl.FLOAT, null);
+      // Read by texelFetch only; a float texture is complete unfiltered.
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    } else gl.bindTexture(gl.TEXTURE_2D, runTex.texture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, rows, gl.RGBA, gl.FLOAT, data);
   }
 
   /**
@@ -354,10 +399,12 @@ export function createEngine(gl) {
    */
   function print(o) {
     const runs = o.runs;
-    if (runs.length < 1 || runs.length > MAX_RUNS)
-      throw new Error(`drumroll: 1 to ${MAX_RUNS} runs, got ${runs.length}`);
-    // Any number of runs above one compiles the same source (the block holds MAX_RUNS).
-    const config = { ...o.config, runs: runs.length > 1 ? MAX_RUNS : 1 };
+    // Past two bytes a run number can't be drawn into the plates: 65,535 placements with their own
+    // run, all on the canvas at once.
+    if (runs.length < 1 || runs.length > RUN_NUMBERS)
+      throw new Error(`drumroll: 1 to ${RUN_NUMBERS} runs, got ${runs.length}`);
+    // Any number of runs above one compiles the same source (each pixel reads its run's texels).
+    const config = { ...o.config, runs: runs.length > 1 ? 2 : 1 };
     const n = config.inks;
     const size = [o.target.width, o.target.height];
     const prep = prepared(config);
@@ -381,13 +428,16 @@ export function createEngine(gl) {
         const baked = bake(config, o.state, size);
         const tb = tables(runs, o.state.yn ?? 1.6);
 
-        // The Runs block: per run, (table index, tint), then per ink five vec4s; as big as the
-        // shader declares it.
+        // Per run: its info, then per ink five vec4s. The Runs block holds the press's (run 0);
+        // with runs, the runs texture holds them all, a row after another (whole rows).
         const stride = n * RUN_INK_VEC4 + 1;
-        const data = new Float32Array(config.runs * stride * 4);
+        const many = runs.length > 1;
+        const data = new Float32Array((many ? Math.ceil(runs.length / RUN_ROW) * RUN_ROW : 1) * stride * 4);
         runs.forEach((r, k) => {
           const base = k * stride * 4;
-          data.set([tb.at[k], r.tint ?? 1, 0, 0], base);
+          const [bx, by, bz] = tb.at[k];
+          // No runs: (table, tint). Runs: (the table's depth, tint, its x, y), in texels.
+          data.set(many ? [bz, r.tint ?? 1, bx, by] : [0, r.tint ?? 1, 0, 0], base);
           placed[k].drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
             const at = base + (1 + i * RUN_INK_VEC4) * 4;
             data.set(d.misregister, at);
@@ -400,10 +450,9 @@ export function createEngine(gl) {
             data.set([Math.cos(d.angle), Math.sin(d.angle), d.visible, d.invert], at + 16);
           });
         });
-        // Rows past the runs given print as the first (the press's).
-        for (let k = runs.length; k < config.runs; k++) data.copyWithin(k * stride * 4, 0, stride * 4);
         gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
-        gl.bufferData(gl.UNIFORM_BUFFER, data, gl.DYNAMIC_DRAW);
+        gl.bufferData(gl.UNIFORM_BUFFER, many ? data.subarray(0, stride * 4) : data, gl.DYNAMIC_DRAW);
+        if (many) uploadRuns(data, runs.length, stride);
 
         // Make every texture first: making one runs its own program.
         const fixed = {
@@ -452,6 +501,7 @@ export function createEngine(gl) {
         gl.uniform1f(p.loc("uSpread"), o.state.spread ?? 0.05);
         gl.uniform1f(p.loc("uYN"), o.state.yn ?? 1.6);
         gl.uniform1f(p.loc("uTableDepth"), tb.depth);
+        if (many) gl.uniform2f(p.loc("uTableSize"), tb.size[0], tb.size[1]);
         const pins = o.state.pins ?? { base: 0, pull: 0, move: 0 };
         gl.uniform3f(p.loc("uPins"), pins.base, pins.pull, pins.move);
 
@@ -465,6 +515,7 @@ export function createEngine(gl) {
           gl.uniform1i(l, unit++);
         };
         bind("uTable", tb.texture, true);
+        if (many) bind("uRuns", runTex.texture);
         const layout = prep.layout;
         for (let k = 0; k < layout.plates; k++) bind(`uPlate${k}`, o.plates[k]);
         if (fixed.uNoise) bind("uNoise", fixed.uNoise);
@@ -611,6 +662,7 @@ void main() {
       gl.deleteFramebuffer(t.fb);
     }
     for (const t of tableCache.values()) gl.deleteTexture(t.texture);
+    if (runTex.texture) gl.deleteTexture(runTex.texture);
     gl.deleteBuffer(ubo);
     gl.deleteVertexArray(vao);
   }

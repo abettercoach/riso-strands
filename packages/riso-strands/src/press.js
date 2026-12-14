@@ -1,15 +1,7 @@
 // The press: what a sketch makes and draws into (ADR-0005). It owns one drum per ink, keeps the
 // overlap colors current, and prints through the generated shader.
 
-import {
-  createEngine,
-  getInk,
-  linearToSrgb8,
-  MAX_DRUMS,
-  MAX_RUNS,
-  neugebauerPrimaries,
-  xyzToLab,
-} from "drumroll";
+import { createEngine, getInk, linearToSrgb8, MAX_DRUMS, neugebauerPrimaries, xyzToLab } from "drumroll";
 import { createCopy } from "./copy.js";
 import { createComposer } from "./print/compose.js";
 import { fit } from "./print/draw.js";
@@ -317,8 +309,6 @@ export class Press {
      * @type {{textures: WebGLTexture[], versions: number[], unpacked: boolean, runs: number} | null}
      */
     this.plates = null;
-    /** Most runs one print holds, the press's included. Internal: for the artwork's numbering. */
-    this.maxRuns = MAX_RUNS;
     /**
      * Drumroll's print engine, made when plates are first printed.
      * @type {ReturnType<typeof createEngine> | null}
@@ -438,7 +428,7 @@ export class Press {
       textures,
       versions: this.drums.map((d) => d.version),
       unpacked: false,
-      runs: Math.min(Math.max(runs.length, 1), MAX_RUNS),
+      runs: Math.max(runs.length, 1),
     };
   }
 

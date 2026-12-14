@@ -30,17 +30,21 @@ test("the runs variants are other sources", () => {
     cut: true,
     perInk: true,
   });
-  const runs = print.printFragment({ ...config, runs: print.MAX_RUNS });
+  const runs = print.printFragment({ ...config, runs: 2 });
   assert.notEqual(runs, print.printFragment(config));
-  // One read of the marks plate gives the run and the pinned mark, scaled to the plate's size.
+  // Any number of runs is the same source.
+  assert.equal(print.printFragment({ ...config, runs: 400 }), runs);
+  // One read of the marks plate gives the run (two bytes) and the pinned mark, scaled to the
+  // plate's size; the run's info is one texel of the runs texture.
   assert.equal(
     runs.split("texelFetch(uPlate3, ivec2(px * vec2(textureSize(uPlate3, 0)) / size), 0)").length,
     2,
   );
+  assert.ok(runs.includes("int run = int(mk.b * 255.0 + 0.5) + (int(mk.a * 255.0 + 0.5) << 8);"));
   assert.ok(runs.includes("float pin = step(0.5, mk.g);"));
-  // Each ink's rows are the press's (run 0's) until the runs have rows of their own.
-  assert.ok(!/runData\[rb \+ [1-9]/.test(runs));
-  assert.ok(
-    /runData\[rb \+ [1-9]/.test(print.printFragment({ ...config, runs: print.MAX_RUNS, runRows: true })),
-  );
+  assert.equal(runs.split("texelFetch(uRuns, ").length, 2);
+  // Each ink's rows are the press's (run 0's, in the Runs block) until the runs have rows of their own.
+  assert.ok(!/runData\[rb/.test(runs));
+  const rows = print.printFragment({ ...config, runs: 2, runRows: true });
+  assert.equal(rows.split("texelFetch(uRuns, ").length, 2 + 3 * 5);
 });

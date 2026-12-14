@@ -414,7 +414,6 @@ export class Art {
       instances: built.frame.instances.length / ROW - (built.frame.rims?.count ?? 0),
       kept: built.kept,
       runs: built.runs.length - 1,
-      runsOver: built.runsOver,
     };
   }
 

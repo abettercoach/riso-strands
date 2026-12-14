@@ -31,7 +31,7 @@ const SCENE = `
   const print = () => { art.lastKey = ""; art.draw(); press.print(); return read(); };
   const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
   const fb = gl.createFramebuffer();
-  /** The marks plate's run (its blue), by pixel, top row first. */
+  /** The marks plate's run (blue, then alpha as the high byte), by pixel, top row first. */
   const runs = () => {
     const t = art.plates.textures[art.plates.textures.length - 1];
     const { width: w, height: h } = art.plates;
@@ -40,7 +40,7 @@ const SCENE = `
     const px = new Uint8Array(w * h * 4);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    return { at: (x, y) => px[(y * w + x) * 4 + 2], w, h };
+    return { at: (x, y) => px[(y * w + x) * 4 + 2] + 256 * px[(y * w + x) * 4 + 3], w, h };
   };`;
 
 test("runs: tint 0.4 prints as 0.4 × the ink, and tint 0 as the paper (#181)", async ({ page }) => {
@@ -200,25 +200,66 @@ test("runs: _runs false prints as if no placement had a run", async ({ page }) =
   expect(r.place).toBe(true);
 });
 
-test("runs: numbered by what can show, from the top down, as many as the print holds", async ({ page }) => {
+test("runs: 400 on the canvas, each read back at its card, and printed by its own row and table", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${SCENE}
+     p.resizeCanvas(800, 600);
+     table();
+     // Three far off the canvas, then 400 cards, 20 by 20, at a quarter size.
+     const far = [];
+     for (let i = 0; i < 3; i++) far.push(art.place(card(), { x: 9000 + i * 200, y: 0, run: { ownSheet: true } }));
+     const cards = [];
+     for (let i = 0; i < 400; i++) cards.push(art.place(card(), { x: (i % 20) * 160, y: Math.floor(i / 20) * 120, run: { ownSheet: true } }));
+     press.view = { x: 0, y: 0, zoom: 0.25 };
+     art.draw();
+     const m = runs();
+     const built = art.buildFrame();
+     // On the canvas: a point inside each card's black rect (card units 30, 25).
+     const at = (i) => [Math.floor(((i % 20) * 160 + 30) * 0.25), Math.floor((Math.floor(i / 20) * 120 + 25) * 0.25)];
+     const numbers = cards.map((_, i) => m.at(...at(i)));
+     const own = cards.filter((c, i) => built.runs[numbers[i]] === c.run).length;
+     // The print, each run its own: every third with tint 0, the next with its own ink set (every
+     // primary white: a table of its own), the rest as the press's.
+     const eng = press.plateEngine();
+     const print0 = eng.print;
+     const white = (P, k) => (Array.isArray(P[0]) ? P.map((c) => c.map(() => 1 - k * 1e-6)) : Array.from(P, () => 1 - k * 1e-6));
+     eng.print = (o) => print0({ ...o, runs: o.runs.map((run, k) => (k === 0 ? run : k % 3 === 1 ? { ...run, tint: 0 } : k % 3 === 2 ? { ...run, primaries: white(run.primaries, k) } : run)) });
+     const tablesBefore = eng.stats.tables;
+     press.print();
+     const tables = eng.stats.tables - tablesBefore;
+     eng.print = print0;
+     const px = new Uint8Array(800 * 600 * 4);
+     gl.readPixels(0, 0, 800, 600, gl.RGBA, gl.UNSIGNED_BYTE, px);
+     const light = (x, y) => { const o = ((599 - y) * 800 + x) * 4; return px[o] + px[o + 1] + px[o + 2] > 450; };
+     let wrong = 0, dark = 0;
+     cards.forEach((_, i) => { const n = numbers[i]; const l = light(...at(i)); if (l !== (n % 3 !== 0)) wrong++; if (!l) dark++; });
+     return { runs: art.stats.runs, distinct: new Set(numbers).size, own, wrong, dark, tables, farNumbered: far.filter((c) => built.runs.includes(c.run)).length };`,
+  );
+  expect(r.runs).toBe(400); // the three off the canvas aren't numbered
+  expect(r.farNumbered).toBe(0);
+  expect(r.distinct).toBe(400);
+  expect(r.own).toBe(400); // each card's plate pixel carries its own run's number
+  expect(r.tables).toBe(1); // one texture for every ink set: the press's and 133 white ones
+  expect(r.dark).toBeGreaterThan(120);
+  expect(r.wrong).toBe(0); // each card printed by its own run's tint and table
+});
+
+test("runs: past 255 the run number takes the marks plate's alpha as its high byte", async ({ page }) => {
   const r = await sketch(
     page,
     `${SCENE}
      table();
-     // Three far off the canvas, then forty small ones on it.
-     for (let i = 0; i < 3; i++) art.place(card(), { x: 2000 + i * 200, y: 0, run: { ownSheet: true } });
-     const cards = [];
-     for (let i = 0; i < 40; i++) cards.push(art.place(card(), { x: (i % 10) * 28, y: Math.floor(i / 10) * 45, scale: 0.4, run: { ownSheet: true } }));
+     for (let i = 0; i < 300; i++) art.place(card(), { x: (i % 20) * 160, y: Math.floor(i / 20) * 120, run: { ownSheet: true } });
+     press.view = { x: 0, y: 0, zoom: 0.08 };
      art.draw();
      const m = runs();
-     // The top card's number, and the bottom one's (past the limit: the press's).
-     const top = m.at(9 * 28 + 30, 3 * 45 + 22);
-     const bottom = m.at(5, 5);
-     return { runs: art.stats.runs, over: art.stats.runsOver, most: press.maxRuns, top, bottom };`,
+     let most = 0;
+     for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) most = Math.max(most, m.at(x, y));
+     return { runs: art.stats.runs, most };`,
   );
-  expect(r.most).toBe(32);
-  expect(r.runs).toBe(31);
-  expect(r.over).toBe(9);
-  expect(r.top).toBeGreaterThan(0);
-  expect(r.bottom).toBe(0);
+  expect(r.runs).toBe(300);
+  expect(r.most).toBe(300);
 });

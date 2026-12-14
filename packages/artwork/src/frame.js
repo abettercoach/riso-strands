@@ -22,7 +22,7 @@ function printsOwn(run, press) {
 /**
  * The frame of what an artwork has placed, from its scene.
  * @param {any} art An artwork (riso.artwork(press, …)).
- * @returns {() => {frame: import("drumroll/draw").Frame, batches: number, kept: number, allPinned: boolean, anyPinned: boolean, settled: number, runs: (import("./artwork.js").Run | null)[], runsOver: number}}
+ * @returns {() => {frame: import("drumroll/draw").Frame, batches: number, kept: number, allPinned: boolean, anyPinned: boolean, settled: number, runs: (import("./artwork.js").Run | null)[]}}
  */
 export function frameBuilder(art) {
   const press = art.press;
@@ -133,8 +133,7 @@ export function frameBuilder(art) {
     // With runs, a placement's tint, and the run number of one whose run the print reads.
     /** @type {(import("./artwork.js").Run | null)[]} */
     const runs = [null];
-    let runsOver = 0;
-    const runOf = new Uint8Array(C);
+    const runOf = new Uint32Array(C);
     const tintOf = new Float32Array(C).fill(1);
     let withRuns = false;
     if (art._runs) {
@@ -148,18 +147,14 @@ export function frameBuilder(art) {
     }
     if (withRuns) {
       // Only a paper carries a run onto the plates (pass 1), so a placement is numbered if it
-      // has one on the canvas; from the top down, as many as the print holds.
+      // has one on the canvas.
       const shows = new Uint8Array(C);
       for (const it of items)
         if (!shows[it.placement] && isPaper(it) && onCanvas(it)) shows[it.placement] = 1;
-      const most = (press.maxRuns ?? 1) - 1;
       for (let c = C - 1; c >= 0; c--) {
         if (!shows[c] || !printsOwn(art.placed[c].run, press)) continue;
-        if (runs.length > most) runsOver++;
-        else {
-          runOf[c] = runs.length;
-          runs.push(art.placed[c].run);
-        }
+        runOf[c] = runs.length;
+        runs.push(art.placed[c].run);
       }
     }
     // Floats an instance in `place`.
@@ -327,7 +322,6 @@ export function frameBuilder(art) {
       anyPinned,
       settled: papers.filter((q) => q.pin !== undefined).length,
       runs,
-      runsOver,
     };
   };
 }
