@@ -24,6 +24,13 @@
   /** @type {any} */
   const R = { art: null, rec: null, frame: null, sync: null, saved: null, errors: [] };
   globalThis.__phoneRecord = R;
+  // ?appruns=1: the app's per-card run features on whatever engine it was given. The app turns them
+  // on with `window.RISO_RUNS`, set from its own address before its engine loads (off under
+  // engine=beta); this script runs after that and before the app's own scripts read it.
+  const APPRUNS = new URLSearchParams(location.search).get("appruns") === "1";
+  if (APPRUNS) /** @type {any} */ (globalThis).RISO_RUNS = true;
+  /** The run options the app gave each placement, for an engine whose placements don't keep them. */
+  const runOf = new WeakMap();
 
   // The button.
   const btn = document.createElement("button");
@@ -170,7 +177,9 @@
           ids.set(pl.artwork, id);
           rec.artworks[id] = pl.artwork;
         }
-        const run = pl.run && Object.keys(pl.run).length ? pl.run : 0;
+        // A copy: an engine that keeps the run changes it in place when it's moved.
+        const given = pl.run ?? runOf.get(pl);
+        const run = given && Object.keys(given).length ? { ...given } : 0;
         return [id, pl.x, pl.y, pl.scale, pl.rotate, pl.pinned ? 1 : 0, pl.frame ? 1 : 0, run];
       });
       const key = JSON.stringify(placed);
@@ -1617,13 +1626,31 @@ void main() { o = texture(t, v); }`,
     };
   }
 
+  /** Keeps the run options given to place() and move() where the engine's placements don't. */
+  const keepRuns = (/** @type {any} */ art) => {
+    const place = art.place.bind(art);
+    art.place = (/** @type {any} */ artwork, /** @type {any} */ options = {}) => {
+      const pl = place(artwork, options);
+      if (!pl || "run" in pl) return pl;
+      if (options.run) runOf.set(pl, { ...options.run });
+      const move = pl.move.bind(pl);
+      pl.move = (/** @type {any} */ o) => {
+        if (o?.run) runOf.set(pl, { ...runOf.get(pl), ...o.run });
+        return move(o);
+      };
+      return pl;
+    };
+  };
+
   riso.artwork = Object.assign((/** @type {any[]} */ ...args) => {
     const art = make(...args);
     R.art = art;
+    R.board = args[1]?.board ?? null;
     if (QUALITY && art.press?.display) art.press.display.quality = QUALITY;
     load.created ||= Math.round(now());
     try {
       if (PICTURES) picturesOn(art);
+      keepRuns(art);
       hook(art);
       diagnose(art);
       if (MARKS) marks(art);
@@ -1650,6 +1677,8 @@ void main() { o = texture(t, v); }`,
   //                    fixed seed, set again at each press). It says how far every second was from
   //                    the script's own session.
   //                    A captured or played page is alone: its live connections never open.
+  //   ?appruns=1       the app's per-card run features on (it turns them off under engine=beta);
+  //                    every recording says whether they were on (appRuns) and each frame's runs.
   //   &runs=4&alt=canvas:plain  plays it four times, the alternative on every second run
   //                    (alt=port:8098 takes turns with the recorder on that port); the Mac compares
   //                    the runs, the same second of the session in each.
@@ -2044,8 +2073,9 @@ void main() { o = texture(t, v); }`,
     const on = (1 + AB_FLIP + Math.floor((now() - rec.t0) / AB_BLOCK)) % 2;
     const was = art[`_${AB}`];
     art[`_${AB}`] = !!on;
-    // Pictures drawn or not: what the artwork emitted before the flip no longer holds.
-    if (AB === "pictures" && was !== !!on) art.changed();
+    // Pictures drawn or not, run options honoured or ignored (with appruns=1 the app gives them in
+    // both halves): what the artwork emitted before the flip no longer holds.
+    if ((AB === "pictures" || AB === "runs") && was !== !!on) art.changed();
     return on;
   };
   // After a recording that flipped the press's own copy: on this device, the canvas as p5's
@@ -2289,7 +2319,7 @@ void main() { o = texture(t, v); }`,
     const F = rec.frames;
     if (!AB || !F.some((/** @type {number[]} */ f) => f[16] >= 0)) return;
     if (R.art) R.art[`_${AB}`] = !DIAGS.includes(AB) && !OFF_AFTER.includes(AB);
-    if (AB === "pictures") R.art?.changed();
+    if (AB === "pictures" || AB === "runs") R.art?.changed();
     const mean = (/** @type {number[]} */ v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : Number.NaN);
     const med = (/** @type {number[]} */ v) => [...v].sort((x, y) => x - y)[v.length >> 1];
     /** Per block: the intervals after frames that moved cards and weren't waited for. @type {{on: number, ms: number[]}[]} */
@@ -2400,6 +2430,9 @@ void main() { o = texture(t, v); }`,
       bake: /** @type {any} */ (globalThis).__newPasses?.bake === false ? "off" : "",
       gpu,
       display: { quality: d.quality, ppi: d.ppi, show: d.show, zoomedOut: d.zoomedOut, texture: d.texture },
+      // The app's run features: on, and whether this page forced them on (appruns=1); the artwork's
+      // board option; each drawn frame's scene carries every placement's run.
+      appRuns: { on: !!(/** @type {any} */ (globalThis).RISO_RUNS), forced: APPRUNS, board: R.board },
       inks: art.press.drums?.length,
       rate: 0.25,
       js: jsSpeed(),
@@ -2453,6 +2486,8 @@ void main() { o = texture(t, v); }`,
     // Pictures: what there is when the clock starts, the artwork drawn once with them and once
     // without (so nothing is compiled in the first second of either).
     if (AB === "pictures" && R.art && !("_pictures" in R.art)) rec.errors.push("ab=pictures: not a switch of this engine");
+    if (AB === "runs" && R.art && !("_runs" in R.art)) rec.errors.push("ab=runs: not a switch of this engine");
+    if (AB === "runs" && !(/** @type {any} */ (globalThis).RISO_RUNS)) rec.errors.push("ab=runs with the app's run features off: add appruns=1");
     if (PICTURES) {
       try {
         rec.pictures = picturesNow(true);

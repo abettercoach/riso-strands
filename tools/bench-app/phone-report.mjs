@@ -15,6 +15,36 @@ const line = (/** @type {string} */ name, /** @type {ReturnType<typeof stat>} */
 const share = (/** @type {number[]} */ a, /** @type {number} */ over) => (a.length ? `${((100 * a.filter((v) => v > over).length) / a.length).toFixed(1)}%` : "–");
 
 /** @param {any} rec */
+/**
+ * Which of the app's run features were on (the recorder's appRuns), and per drawn frame how many
+ * placements had a run: on their own sheet, fading (tint under 1), and how many ink sets and screen
+ * combinations their runs named.
+ * @param {any} rec
+ */
+function runFeatures(rec) {
+  const a = rec.appRuns;
+  const said = !a
+    ? "the app's run features: not recorded (a recording from before appRuns)"
+    : `the app's run features: ${a.on ? (a.forced ? "on (forced by appruns=1)" : "on") : "off"}, board ${JSON.stringify(a.board)}, display.texture ${rec.display?.texture ?? "(none)"}`;
+  /** @type {any[] | null} */
+  let scene = null;
+  const per = { frames: 0, run: 0, own: 0, fading: 0, inks: 0, screens: 0 };
+  for (const d of rec.draws ?? []) {
+    if (Array.isArray(d.scene)) scene = d.scene;
+    if (!d.drawn || !scene) continue;
+    const runs = scene.map((x) => x[7]).filter(Boolean);
+    per.frames++;
+    per.run += runs.length;
+    per.own += runs.filter((r) => r.ownSheet).length;
+    per.fading += runs.filter((r) => (r.tint ?? 1) < 1).length;
+    per.inks += new Set(runs.filter((r) => r.inks).map((r) => JSON.stringify(r.inks))).size;
+    per.screens += new Set(runs.filter((r) => r.screens).map((r) => JSON.stringify(r.screens))).size;
+  }
+  if (!per.frames) return `  ${said}`;
+  const m = (/** @type {number} */ v) => Math.round((v / per.frames) * 10) / 10;
+  return `  ${said}; a drawn frame on average: ${m(per.run)} placements with a run (${m(per.own)} on their own sheet, ${m(per.fading)} fading), ${m(per.inks)} ink sets and ${m(per.screens)} screen combinations of their own`;
+}
+
 export function report(rec) {
   const F = rec.frames.map((/** @type {number[]} */ f) => {
     const [t, whole, art, print, artGpu, printGpu, endGpu, own, sync, what, artCalls, printCalls, before, ran, bakes, compiles] = f;
@@ -44,6 +74,7 @@ export function report(rec) {
   out.push(`${rec.at}  ${rec.seconds} s  ${rec.href}`);
   out.push(`  ${rec.ua}`);
   out.push(`  window ${rec.window.join(" × ")} at ${rec.dpr}×, canvas ${rec.canvas?.slice(2).join(" × ")} px${rec.context ? ` (${rec.context.samples ? `${rec.context.samples} samples a pixel` : "not multisampled"}, ${rec.context.kept ? "kept" : "not kept"} after showing)` : ""}, engine ${rec.engine}${rec.passes === "built-in" ? " (the new passes inside)" : rec.passes ? ` with the ${rec.passes} passes` : ""}${rec.skip ? " (each skipped on a random half of the redrawn frames)" : ""}${rec.bake === "off" ? " (nothing baked)" : ""}, quality ${rec.display?.quality}, ${rec.inks} inks, GPU "${rec.gpu}"`);
+  out.push(runFeatures(rec));
   if (rec.staged) {
     const g = rec.staged;
     const f = g.follows;
