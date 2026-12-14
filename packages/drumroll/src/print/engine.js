@@ -6,7 +6,7 @@ import { overprintTable } from "../color/table.js";
 import { BLUE_NOISE } from "./blue-noise.js";
 import { preserving, program, target, texture2D } from "./gl.js";
 import { NOISE_SIZE, NOISE_TILE, TILE_NOISE_FRAGMENT } from "./noise.js";
-import { bakeRegion, bakeTransform, place, wrap } from "./place.js";
+import { bakeRegion, bakeTransform, onItsSheet, place, wrap } from "./place.js";
 import { bayerMatrix, ellipticalTable, LUT_SIZE } from "./screens.js";
 import {
   bakeFragments,
@@ -31,7 +31,13 @@ const BAKES_KEPT = 3;
  * @typedef {object} Run One ink set and its screens and registration (the drumroll ADR).
  * @property {import("./place.js").DrumState[]} drums One per ink: screen, registration, visible, invert.
  * @property {ArrayLike<number> | number[][]} primaries The 2^N overprint colours (neugebauerPrimaries).
- * @property {number} [tint] Every ink amount multiplied, 0–1. Default 1.
+ * @property {number} [tint] Every ink amount multiplied, 0–1. Default 1. (One run only: with runs,
+ *   the artwork's pass 2 tints.)
+ * @property {import("./place.js").RunFrame} [frame] Where its placement is, for `ownSheet` and `pivot`.
+ * @property {boolean} [ownSheet] Its screens sit on its placement (place.js onItsSheet).
+ * @property {boolean} [pivot] Its drums turn about its placement's corner.
+ * @property {number} [mask] The drums it prints with, a bit each: where it owns a pixel, such a
+ *   drum is read only where the misregistered spot it comes from is its own too.
  */
 
 /**
@@ -405,29 +411,37 @@ export function createEngine(gl) {
     // run, all on the canvas at once.
     if (runs.length < 1 || runs.length > RUN_NUMBERS)
       throw new Error(`drumroll: 1 to ${RUN_NUMBERS} runs, got ${runs.length}`);
-    // Any number of runs above one compiles the same source (each pixel reads its run's texels).
-    const config = { ...o.config, runs: runs.length > 1 ? 2 : 1 };
-    const n = config.inks;
+    const n = o.config.inks;
     const size = [o.target.width, o.target.height];
+    // Where the print sits, per set of drums (screens and registration; the view is shared), then
+    // per run where its placement is.
+    const at = { drums: n, screens: o.config.screens, pinned: o.config.pinned };
+    /** @type {Map<Run["drums"], any>} */
+    const seen = new Map();
+    const placed = runs.map((r) => {
+      let st = seen.get(r.drums);
+      if (!st) {
+        st = /** @type {any} */ ({ ...o.state, drums: r.drums.map((d) => ({ ...d })) });
+        place(st, at, size);
+        seen.set(r.drums, st);
+      }
+      return r.frame && (r.ownSheet || r.pivot) ? onItsSheet(st, at, r.frame, r) : st;
+    });
+    // Any number of runs above one compiles the same source (each pixel reads its run's texels);
+    // each ink's rows are the pixel's run's once a run's differ from the press's.
+    const config = {
+      ...o.config,
+      runs: runs.length > 1 ? 2 : 1,
+      runRows: runs.length > 1 && placed.some((q) => q.drums !== placed[0].drums),
+    };
     const prep = prepared(config);
     const p = prog(prep.fragment);
     prep.units ??= samplers(p.program);
     return preserving(
       gl,
       () => {
-        // Where the print sits, per run (screens and registration are the run's; the view is shared).
-        /** @type {Map<Run, any>} */
-        const seen = new Map();
-        const placed = runs.map((r) => {
-          let st = seen.get(r);
-          if (st) return st;
-          st = /** @type {any} */ ({ ...o.state, drums: r.drums.map((d) => ({ ...d })) });
-          place(st, { drums: n, screens: config.screens, pinned: config.pinned }, size);
-          seen.set(r, st);
-          return st;
-        });
         const st = placed[0];
-        const baked = bake(config, o.state, size);
+        const baked = bake(config, { ...o.state, view: st.textureView ?? o.state.view }, size);
         const tb = tables(runs, o.state.yn ?? 1.6);
 
         // Per run: its info, then per ink five vec4s. The Runs block holds the press's (run 0);
@@ -438,8 +452,9 @@ export function createEngine(gl) {
         runs.forEach((r, k) => {
           const base = k * stride * 4;
           const [bx, by, bz] = tb.at[k];
-          // No runs: (table, tint). Runs: (the table's depth, tint, its x, y), in texels.
-          data.set(many ? [bz, r.tint ?? 1, bx, by] : [0, r.tint ?? 1, 0, 0], base);
+          // No runs: (table, tint). Runs: (the table's depth, the drums it prints with, its x, y), in
+          // texels.
+          data.set(many ? [bz, r.mask ?? 0, bx, by] : [0, r.tint ?? 1, 0, 0], base);
           placed[k].drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
             const at = base + (1 + i * RUN_INK_VEC4) * 4;
             data.set(d.misregister, at);

@@ -357,6 +357,8 @@ void main() {
   int run = int(mk.${comp} * 255.0 + 0.5)${hi ? ` + (int(mk.${hi} * 255.0 + 0.5) << 8)` : ""};
   ivec2 rt = ivec2((run % ${RUN_ROW}) * ${n * RUN_INK_VEC4 + 1}, run / ${RUN_ROW});
   vec4 runInfo = texelFetch(uRuns, rt, 0);
+  int inks = int(runInfo.y + 0.5);
+  ivec2 marks = textureSize(${t}, 0);
 `;
   } else
     s += `  const int run = 0;
@@ -509,8 +511,21 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, row
   } else s += `  vec2 uv${i} = sp${i} / size;\n`;
   s += `  vec4 pl${i} = texture(uPlate${plate.plate}, uv${i});
   float raw${i} = pl${i}.${plate.comp};
-  // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
-  float v${i} = mix(raw${i}, 1.0 - raw${i}, fl${i}.w) * in${i} * fl${i}.z * runInfo.y;
+`;
+  if (layout.run) {
+    // Ink stays on its own paper: a drum the pixel's run prints with is read only where the spot
+    // it comes from is that run's too (not the card under it, nor past its edge). Drums it doesn't
+    // print with (a veil over it) and the press's own pixels aren't clipped.
+    const t = `uPlate${layout.run.plate}`;
+    const { comp, hi } = /** @type {{comp: string, hi?: string}} */ (layout.run);
+    s += `  if (raw${i} > 0.0 && (inks & ${1 << i}) != 0) {
+    vec4 rk${i} = texelFetch(${t}, clamp(ivec2(uv${i} * vec2(marks)), ivec2(0), marks - 1), 0);
+    if (int(rk${i}.${comp} * 255.0 + 0.5)${hi ? ` + (int(rk${i}.${hi} * 255.0 + 0.5) << 8)` : ""} != run) raw${i} = 0.0;
+  }
+`;
+  }
+  s += `  // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
+  float v${i} = mix(raw${i}, 1.0 - raw${i}, fl${i}.w) * in${i} * fl${i}.z${layout.run ? "" : " * runInfo.y"};
 `;
   if (cut) {
     const c = layout.cuts[i];
