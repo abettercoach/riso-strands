@@ -1721,7 +1721,8 @@ void main() { o = texture(t, v); }`,
   //   &ab=printRows    (with appruns=1) one part of the print's run work, all else on: each ink's
   //                    rows at the pixel's run (off: the press's); ab=printBlock the runs in the
   //                    uniform block while they fit (off: in the runs texture, the same print);
-  //                    printClip the clip reads; printTable the run's table.
+  //                    printSheet an own sheet's rows worked out per pixel (off: read, as
+  //                    made on the CPU); printClip the clip reads; printTable the run's table.
   //   &ab=same         a switch that changes nothing (each flip as above): the A/A.
   //   &runs=4&alt=canvas:plain  plays it four times, the alternative on every second run
   //                    (alt=port:8098 takes turns with the recorder on that port); the Mac compares
@@ -2114,9 +2115,9 @@ void main() { o = texture(t, v); }`,
   // ab=runs flips every run feature; ab=runsTint, runsNumber, runsBand or runsPrint one part of
   // them, the rest on (the engine's art._runs<Part>).
   const RUNS_AB = /^runs(Tint|Number|Band|Print)?$/.test(AB ?? "");
-  // ab=printRows, printBlock, printClip or printTable: one part of the print's run work (the
-  // engine's art._print<Part>; only the print changes, so nothing is emitted again).
-  const PRINT_AB = /^print(Rows|Block|Clip|Table)$/.test(AB ?? "");
+  // ab=printRows, printBlock, printSheet, printClip or printTable: one part of the print's run
+  // work (the engine's art._print<Part>; only the print changes, so nothing is emitted again).
+  const PRINT_AB = /^print(Rows|Block|Sheet|Clip|Table)$/.test(AB ?? "");
   // ab=same flips a flag nothing reads, with changed() as the run switches do: both halves do the
   // same work, so its on − off is the measure's own spread (an A/A).
   const SAME_AB = AB === "same";
