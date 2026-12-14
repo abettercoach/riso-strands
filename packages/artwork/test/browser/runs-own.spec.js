@@ -737,7 +737,7 @@ test("the print's run-work switches: each compiles; the runs texture prints as t
        const out = {};
        let most = 0, n = 0;
        const t0 = press.plateEngine().stats.texture;
-       for (const part of ["Rows", "Block", "Sheet", "Clip", "Table"]) {
+       for (const part of ["Rows", "Block", "Sheet", "Fold", "Clip", "Table"]) {
          art["_print" + part] = false;
          const a = await shot(press, art);
          art["_print" + part] = true;
@@ -756,6 +756,8 @@ test("the print's run-work switches: each compiles; the runs texture prints as t
   // Worked out per pixel in float32 against folded on the CPU in double: the screens' edges round
   // differently here and there.
   expect(r.Sheet).toBeLessThan(0.05);
+  // Folded on the CPU, an own sheet's rows are the read rows', so as worked out too.
+  expect(r.Fold).toBeLessThan(0.05);
   expect(r.textureMost).toBeLessThanOrEqual(1);
   expect(r.texturePrints).toBeGreaterThan(0);
   expect(r.Rows).toBeGreaterThan(0.1);

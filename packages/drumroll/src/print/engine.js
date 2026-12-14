@@ -471,7 +471,8 @@ export function createEngine(gl) {
     const several = use.some((u) => u.length > 1);
     // runSplit (an A/B's): rows "press" leaves every run's rows the press's; "texture" puts the
     // runs in the runs texture however few; "read" reads an own sheet's rows as place.js makes
-    // them instead of working them out per pixel.
+    // them instead of working them out per pixel; fold folds them on the CPU into two vec4s an ink
+    // (mode 3; with its own screens, read).
     const { runSplit: ask, ...asked } = /** @type {any} */ (o.config);
     const many = runs.length > 1;
     const base = { ...asked, runs: many ? 2 : 1 };
@@ -506,7 +507,8 @@ export function createEngine(gl) {
     const modes = runs.map((r, k) => {
       if (!many || k === 0 || ask?.rows === "press") return 0;
       if (r.pivot || r.drums !== runs[0].drums || (mineOf(r) && !(r.ownSheet && r.frame))) return 2;
-      return r.ownSheet && r.frame ? (ask?.rows === "read" ? 2 : 1) : 0;
+      if (!(r.ownSheet && r.frame)) return 0;
+      return ask?.rows === "read" || (ask?.fold && mineOf(r)) ? 2 : ask?.fold ? 3 : 1;
     });
     // A drum with several kinds: each run's place in the list, with its invert flag.
     const code = (/** @type {number} */ k, /** @type {number} */ i) =>
@@ -516,6 +518,7 @@ export function createEngine(gl) {
     const extra = runs.map((r, k) => {
       const at = count;
       if (modes[k] === 2) count += n * RUN_INK_VEC4;
+      else if (modes[k] === 3) count += 2 * n;
       else if (modes[k] === 1 && mineOf(r)) count += n;
       else return -1;
       return at;
@@ -525,6 +528,7 @@ export function createEngine(gl) {
     const split = ask && {
       ...(ask.clip === false && { clip: false }),
       ...(ask.table === false && { table: false }),
+      ...(ask.fold && modes.includes(3) && { fold: true }),
     };
     const config = {
       ...base,
@@ -595,7 +599,19 @@ export function createEngine(gl) {
               at + 4,
             );
             data.set([f ? f.scale : 1, modes[k], extra[k] + 1, 0], at + 8);
-            if (modes[k] === 2) {
+            if (modes[k] === 3) {
+              const q = onItsSheet(
+                placeOf(r, k, null),
+                { drums: n, screens: press, pinned: o.config.pinned },
+                /** @type {any} */ (r.frame),
+                r,
+              );
+              q.drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
+                const at4 = (extra[k] + 2 * i) * 4;
+                data.set([Math.cos(d.angle), Math.sin(d.angle), d.cellShown, d.screenShown], at4);
+                data.set(d.phase, at4 + 4);
+              });
+            } else if (modes[k] === 2) {
               const mine = mineOf(r);
               const stk = placeOf(r, k, mine);
               const q =

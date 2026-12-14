@@ -208,11 +208,13 @@ export class Art {
      * else as it is; no changed() needed): each ink's rows at the pixel's run (false: the press's),
      * the runs in the uniform block while they fit (false: in the runs texture however few), an
      * own sheet's rows worked out per pixel (false: read, five vec4s an ink, as place.js makes
-     * them), the clip reads, and the run's own overprint table (false: run 0's).
+     * them; _printFold false: folded on the CPU, two vec4s an ink), the clip reads, and the run's
+     * own overprint table (false: run 0's).
      */
     this._printRows = true;
     this._printBlock = true;
     this._printSheet = true;
+    this._printFold = true;
     this._printClip = true;
     this._printTable = true;
     /** Bumped by changed(): nothing emitted before is kept. */
@@ -386,9 +388,10 @@ export class Art {
           ? "read"
           : null;
     press._runSplit =
-      rows || !this._printClip || !this._printTable
+      rows || !this._printFold || !this._printClip || !this._printTable
         ? {
             ...(rows && { rows }),
+            ...(!this._printFold && { fold: true }),
             ...(!this._printClip && { clip: false }),
             ...(!this._printTable && { table: false }),
           }

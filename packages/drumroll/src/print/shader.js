@@ -51,8 +51,10 @@ export const EFFECTS = /** @type {const} */ ([
  *   press's, in the Runs block. Default false.
  * @property {boolean} [runTexture] With runs, the runs are in the runs texture: more than the
  *   Runs block holds (blockHolds). Default false.
- * @property {{clip?: false, table?: false}} [runSplit] Internal, for A/Bs of what the print's run
- *   work costs (each the wrong picture): no clip reads; every pixel's colour from run 0's table.
+ * @property {{clip?: false, table?: false, fold?: true}} [runSplit] Internal, for A/Bs of what the
+ *   print's run work costs: no clip reads; every pixel's colour from run 0's table (each the wrong
+ *   picture); fold, an own sheet's rows folded on the CPU into two vec4s an ink (mode 3: cos and sin
+ *   of the angle, cell, screen shown; the phase) instead of worked out per pixel.
  * @property {boolean} [still] The effects' fields don't move from pull to pull (nothing boils), so
  *   they're baked with the still fields: the print reads one texture per four fields instead of the
  *   noise texture per field. Pinned pixels still read the noise texture.
@@ -430,7 +432,7 @@ void main() {
   const row = !layout.run
     ? (/** @type {number} */ k) => `runData[rb + ${k}]`
     : (/** @type {number} */ k) => `runData[${k}]`;
-  const own = layout.run && config.runRows ? { R, head: n * RUN_INK_VEC4 + 1 } : null;
+  const own = layout.run && config.runRows ? { R, head: n * RUN_INK_VEC4 + 1, fold: !!split.fold } : null;
   for (let i = 0; i < n; i++)
     s += inkSource(
       i,
@@ -495,7 +497,7 @@ function mixSource(n, runs, own = true) {
  * keep their rows there (only the kind's place changes).
  * @param {number} i
  * @param {(typeof SCREENS)[number][]} kinds
- * @param {{R: (i: string) => string, head: number}} own
+ * @param {{R: (i: string) => string, head: number, fold?: boolean}} own
  * @param {(k: number) => string} P
  */
 function ownRows(i, kinds, own, P) {
@@ -518,6 +520,16 @@ function ownRows(i, kinds, own, P) {
     p2${i} = ${R(`rb${i} + 2`)};
     cs${i} = ${R(`rb${i} + 3`)};
     fl${i} = ${R(`rb${i} + 4`)};
+  }${
+    own.fold
+      ? ` else if (rmode == 3) {
+    vec4 fa${i} = ${R(`roff + ${2 * i}`)};
+    p1${i} = ${R(`roff + ${2 * i + 1}`)};
+    p2${i} = p1${i};
+    cs${i} = vec4(fa${i}.z, fa${i}.z, fa${i}.w, fa${i}.w);
+    fl${i} = vec4(fa${i}.xy, fl${i}.zw);
+  }`
+      : ""
   } else if (rmode == 1) {
     vec4 sc${i} = roff >= 0 ? ${R(`roff + ${i}`)} : vec4(runData[${head + 1 + (i >> 2)}].${"xyzw"[i & 3]}, fl${i}.xyw);
 `;
@@ -573,8 +585,9 @@ const WOBBLE_AMP = 0.6;
  * @param {boolean} lean The edges' fields are read at one point where they don't show.
  * @param {(k: number) => string} row The run's k-th vec4.
  * @param {boolean} [clip] Ink stays on its run's paper (false: a runSplit A/B).
- * @param {{R: (i: string) => string, head: number} | null} [own] With runRows: the pixel's run's
- *   rows over the press's (R reads the run data, head is where the header's flags are).
+ * @param {{R: (i: string) => string, head: number, fold?: boolean} | null} [own] With runRows: the
+ *   pixel's run's rows over the press's (R reads the run data, head is where the header's flags
+ *   are; fold, the runSplit A/B).
  */
 function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, row, clip = true, own = null) {
   const kinds = Array.isArray(screen) ? screen : [screen];
