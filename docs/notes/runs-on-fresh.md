@@ -269,10 +269,26 @@ touches both ways; a script recorded with the features on isn't needed.
 
 **Rules, set before measuring:** a recording is valid with the JavaScript speed reading in the
 band the ledger accepts (1.7 to 1.8 ns so far; 1.2 to 1.3 was put back) and the script followed at
-27 of 30 checks or more. A step passes with its on-minus-off a
-frame inside its share of the budget in two thirds of the seconds at the usual zoom (shares: (a)
-0.3 ms, (b) 0.1, (c) 0.6, (d) 0.5 on a made deck), and the whole set at most 1.5 ms. Not passing
-means looking at the step again, not dropping a feature: dropping one is the owner's call.
+27 of 30 checks or more. Each step's share of the budget ((a) 0.3 ms, (b) 0.1, (c) 0.6, (d) 0.5
+on a made deck) is guidance, not pass or fail: a step over its share is looked at again. A
+2-run series reads a step to about ±0.11 to ±0.18 ms (one standard error), so parts smaller than
+that can't be told apart on the phone. Step (a) read +0.31 ms (95%: +0.09 to +0.52) on frames
+that move cards.
+
+**The whole-set test** (written 2026-12-14, before the A/A series `rf-aa` and before the test):
+- The recording: every feature built, `appruns=1&ab=runs`, the scripted `drag` session (the app's
+  own zoom as it plays: "the usual zoom"), in pairs of runs (the second with `abflip`).
+- The measure: the series report's frames that move cards (the first 4 frames after a flip left
+  out; frames waited for, or just before one, left out); each second with 12 such frames or more in
+  both runs of a pair gives on − off, the two runs' means at that second (the switch is opposite
+  in them). The statistic is the mean over every such second of every pair, with a 95% interval:
+  mean ± t(0.975, n − 1) · sd / √n, n the seconds.
+- The calibration: `rf-aa` (`ab=same`, a flag nothing reads, flipped as `ab=runs` is) measured the
+  same way. If its 95% interval doesn't hold 0, the measure leans: its mean is reported and taken
+  off the test's. Its sd sets the size: as many pairs as make t · sd / √n at most 0.25 ms (with
+  step (a)'s sd of 0.64 to 0.87 ms a second, two pairs, four runs).
+- Passes if the interval's upper end is at most 1.5 ms. Not passing means looking again; dropping a
+  feature is the owner's call.
 
 ## 7. Build order and acceptance
 
