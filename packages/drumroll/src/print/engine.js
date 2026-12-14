@@ -9,14 +9,17 @@ import { NOISE_SIZE, NOISE_TILE, TILE_NOISE_FRAGMENT } from "./noise.js";
 import { bakeRegion, bakeTransform, onItsSheet, place, wrap } from "./place.js";
 import { bayerMatrix, ellipticalTable, LUT_SIZE, SCREENS } from "./screens.js";
 import {
+  BLOCK_VEC4,
   bakeFragments,
-  blockRuns,
+  blockHolds,
   FULLSCREEN_VERTEX,
   plateLayout,
   printFragment,
   RUN_INK_VEC4,
   RUN_NUMBERS,
-  RUN_ROW,
+  RUN_TEX_WIDTH,
+  RUN_VEC4,
+  runHeader,
   stillBakeFragment,
   stillFieldBase,
   stillFields,
@@ -61,8 +64,12 @@ const BAKES_KEPT = 3;
 /** @param {WebGL2RenderingContext} gl */
 export function createEngine(gl) {
   const vao = gl.createVertexArray();
-  /** Work done beyond the print itself, counted (for benches). */
-  const stats = { bakes: 0, tables: 0, compiles: 0, blockFull: 0 };
+  /**
+   * Work done beyond the print itself, counted (for benches). `waited`: programs a print had to
+   * wait for (compiled when first used, not ready in idle time); `texture`: prints whose runs were
+   * past the Runs block.
+   */
+  const stats = { bakes: 0, tables: 0, compiles: 0, waited: 0, texture: 0 };
   /** `pending`: a print with runs' own screens waits for its program, the press's screens standing in. */
   const status = { pending: false };
   /** Programs being built in idle time, by fragment. @type {Map<string, ReturnType<typeof programLater>>} */
@@ -90,15 +97,26 @@ export function createEngine(gl) {
   const prog = (/** @type {string} */ fragment) => {
     let p = programs.get(fragment);
     if (!p) {
-      p = program(gl, FULLSCREEN_VERTEX, fragment);
+      const l = later.get(fragment);
+      if (l) {
+        if (!l.ready()) stats.waited++;
+        l.start();
+        later.delete(fragment);
+        p = l.finish();
+      } else {
+        p = program(gl, FULLSCREEN_VERTEX, fragment);
+        stats.waited++;
+      }
       stats.compiles++;
       programs.set(fragment, p);
     }
     return p;
   };
   const ubo = gl.createBuffer();
-  /** Every run's info and rows (shader.js RUN_ROW), grown as needed. */
-  const runTex = { texture: /** @type {WebGLTexture | null} */ (null), width: 0, rows: 0 };
+  /** The runs past the Runs block (shader.js RUN_TEX_WIDTH), grown as needed. */
+  const runTex = { texture: /** @type {WebGLTexture | null} */ (null), rows: 0 };
+  /** The Runs block's data, kept for the next print. */
+  let blockData = new Float32Array(0);
   /**
    * What a shader configuration needs, made once: the print's source, its bakes' sources and
    * layout. Keyed by the configuration; the last configuration seen is checked first.
@@ -401,18 +419,17 @@ export function createEngine(gl) {
   }
 
   /**
-   * Every run's texels (shader.js RUN_ROW) into the runs texture, grown to hold them.
-   * @param {Float32Array} data `count` runs of `stride` RGBA texels.
-   * @param {number} count @param {number} stride
+   * The runs and their extras into the runs texture, grown to hold them.
+   * @param {Float32Array} data `count` RGBA texels.
+   * @param {number} count
    */
-  function uploadRuns(data, count, stride) {
-    const width = RUN_ROW * stride;
-    const rows = Math.ceil(count / RUN_ROW);
-    if (!runTex.texture || runTex.width !== width || runTex.rows < rows) {
+  function uploadRuns(data, count) {
+    const width = RUN_TEX_WIDTH;
+    const rows = Math.ceil(count / width);
+    if (!runTex.texture || runTex.rows < rows) {
       if (runTex.texture) gl.deleteTexture(runTex.texture);
       runTex.texture = gl.createTexture();
-      runTex.width = width;
-      runTex.rows = Math.max(rows, runTex.rows * 2, 4);
+      runTex.rows = Math.max(rows, runTex.rows * 2, 1);
       gl.bindTexture(gl.TEXTURE_2D, runTex.texture);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, runTex.rows, 0, gl.RGBA, gl.FLOAT, null);
       // Read by texelFetch only; a float texture is complete unfiltered.
@@ -422,8 +439,8 @@ export function createEngine(gl) {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    // One row: only the runs there are.
-    const w = rows === 1 ? count * stride : width;
+    // One row: only the texels there are.
+    const w = rows === 1 ? count : width;
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, rows, gl.RGBA, gl.FLOAT, data.subarray(0, w * rows * 4));
   }
 
@@ -452,95 +469,163 @@ export function createEngine(gl) {
     ]);
     const wanted = use.map((u) => (u.length > 1 ? u : u[0]));
     const several = use.some((u) => u.length > 1);
-    // runSplit (an A/B's): "press" rows are run 0's from the Runs block, as without own rows;
-    // "block" only while the runs fit it.
+    // runSplit (an A/B's): rows "press" leaves every run's rows the press's; "texture" puts the
+    // runs in the runs texture however few; "read" reads an own sheet's rows as place.js makes
+    // them instead of working them out per pixel.
     const { runSplit: ask, ...asked } = /** @type {any} */ (o.config);
-    const base = { ...asked, runs: runs.length > 1 ? 2 : 1 };
+    const many = runs.length > 1;
+    const base = { ...asked, runs: many ? 2 : 1 };
     const own = !several || made(prepared({ ...base, screens: wanted, runRows: true }).fragment);
     status.pending = !own;
     /** @type {Map<Run["drums"], Map<string, any>>} */
     const seen = new Map();
-    const placed = runs.map((r, k) => {
-      const mine = own && r.screens ? r.screens : null;
+    /** A run's drums placed (its own screens' cell and angle in), before its own sheet. */
+    const placeOf = (/** @type {Run} */ r, /** @type {number} */ k, /** @type {any} */ mine) => {
       const key = mine ? JSON.stringify(mine) : "";
       let by = seen.get(r.drums);
       if (!by) {
         by = new Map();
         seen.set(r.drums, by);
       }
-      const at = { drums: n, screens: mine ? kinds[k] : press, pinned: o.config.pinned };
       let st = by.get(key);
       if (!st) {
         const drums = r.drums.map((d, i) =>
           mine?.[i] ? { ...d, cell: mine[i].cell, angle: mine[i].angle } : { ...d },
         );
         st = /** @type {any} */ ({ ...o.state, drums });
-        place(st, at, size);
+        place(st, { drums: n, screens: mine ? kinds[k] : press, pinned: o.config.pinned }, size);
         by.set(key, st);
       }
-      return r.frame && (r.ownSheet || r.pivot) ? onItsSheet(st, at, r.frame, r) : st;
+      return st;
+    };
+    const st0 = placeOf(runs[0], 0, null);
+    // How each run's rows are made (shader.js RUN_VEC4): 0 the press's; 1 on its own sheet, worked
+    // out per pixel from its corner, turn and size; 2 read, as place.js makes them (its own
+    // registration, or its own screens on the press's sheet).
+    const mineOf = (/** @type {Run} */ r) => (own && r.screens ? r.screens : null);
+    const modes = runs.map((r, k) => {
+      if (!many || k === 0 || ask?.rows === "press") return 0;
+      if (r.pivot || r.drums !== runs[0].drums || (mineOf(r) && !(r.ownSheet && r.frame))) return 2;
+      return r.ownSheet && r.frame ? (ask?.rows === "read" ? 2 : 1) : 0;
     });
-    // Any number of runs above one compiles the same source (each pixel reads its run's texels);
-    // each ink's rows are the pixel's run's once a run's differ from the press's.
-    const rowsAsk = ask?.rows === "block" && runs.length > blockRuns(n) ? undefined : ask?.rows;
-    const split = ask && {
-      ...(rowsAsk && rowsAsk !== "press" && { rows: rowsAsk }),
-      ...(ask.clip === false && { clip: false }),
-      ...(ask.table === false && { table: false }),
-    };
-    if (ask?.rows === "block" && rowsAsk !== "block") stats.blockFull++;
-    const config = {
-      ...base,
-      screens: own ? wanted : press,
-      runRows: rowsAsk !== "press" && runs.length > 1 && placed.some((q) => q.drums !== placed[0].drums),
-      ...(split && Object.keys(split).length > 0 && { runSplit: split }),
-    };
-    const block = config.runSplit?.rows === "block" && runs.length > 1;
     // A drum with several kinds: each run's place in the list, with its invert flag.
     const code = (/** @type {number} */ k, /** @type {number} */ i) =>
       own && use[i].length > 1 ? 2 * use[i].indexOf(kinds[k][i]) : 0;
+    // The runs' vec4s, then their extras.
+    let count = many ? runs.length * RUN_VEC4 : 0;
+    const extra = runs.map((r, k) => {
+      const at = count;
+      if (modes[k] === 2) count += n * RUN_INK_VEC4;
+      else if (modes[k] === 1 && mineOf(r)) count += n;
+      else return -1;
+      return at;
+    });
+    const header = runHeader(n);
+    const texture = many && (count > blockHolds(n) || ask?.rows === "texture");
+    const split = ask && {
+      ...(ask.clip === false && { clip: false }),
+      ...(ask.table === false && { table: false }),
+    };
+    const config = {
+      ...base,
+      screens: own ? wanted : press,
+      runRows: modes.some((m) => m > 0),
+      ...(texture && { runTexture: true }),
+      ...(split && Object.keys(split).length > 0 && { runSplit: split }),
+    };
+    // Past the Runs block the print reads the runs texture, another program: made in idle time
+    // while the runs fit, so crossing over doesn't wait for it.
+    if (many && !texture) made(prepared({ ...config, runTexture: true }).fragment);
+    if (texture) stats.texture++;
     const prep = prepared(config);
     const p = prog(prep.fragment);
     prep.units ??= samplers(p.program);
     return preserving(
       gl,
       () => {
-        const st = placed[0];
+        const st = st0;
         const baked = bake(config, { ...o.state, view: st.textureView ?? o.state.view }, size);
         const tb = tables(runs, o.state.yn ?? 1.6);
 
-        // Per run: its info, then per ink five vec4s. The Runs block holds the press's (run 0);
-        // with runs, the runs texture holds them all, a row after another (whole rows).
+        // The Runs block: run 0's info, then its rows per ink (five vec4s); with runs, the header's
+        // flags and cells and (while they fit) the runs and extras.
         const stride = n * RUN_INK_VEC4 + 1;
-        const many = runs.length > 1;
-        const data = new Float32Array((many ? Math.ceil(runs.length / RUN_ROW) * RUN_ROW : 1) * stride * 4);
-        runs.forEach((r, k) => {
-          const base = k * stride * 4;
-          const [bx, by, bz] = tb.at[k];
-          // No runs: (table, tint). Runs: (the table's depth, the drums it prints with, its x, y), in
-          // texels.
-          data.set(many ? [bz, r.mask ?? 0, bx, by] : [0, r.tint ?? 1, 0, 0], base);
-          placed[k].drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
-            const at = base + (1 + i * RUN_INK_VEC4) * 4;
-            data.set(d.misregister, at);
-            data.set(d.phase, at + 4);
-            data.set(d.phasePin ?? d.phase, at + 8);
-            data.set(
-              [d.cellShown, d.cellPin ?? d.cellShown, d.screenShown, d.screenPin ?? d.screenShown],
-              at + 12,
-            );
-            data.set([Math.cos(d.angle), Math.sin(d.angle), d.visible, d.invert + code(k, i)], at + 16);
-          });
+        const size4 = !many ? stride : texture ? header : BLOCK_VEC4;
+        if (blockData.length !== size4 * 4) blockData = new Float32Array(size4 * 4);
+        const block = blockData;
+        const [bx0, by0, bz0] = tb.at[0];
+        block.set(many ? [bz0, runs[0].mask ?? 0, bx0, by0] : [0, runs[0].tint ?? 1, 0, 0], 0);
+        /** An ink's five rows, as place.js left its drum. */
+        const rows = (
+          /** @type {Float32Array} */ to,
+          /** @type {number} */ at,
+          /** @type {any} */ d,
+          /** @type {number} */ c,
+        ) => {
+          to.set(d.misregister, at);
+          to.set(d.phase, at + 4);
+          to.set(d.phasePin ?? d.phase, at + 8);
+          to.set(
+            [d.cellShown, d.cellPin ?? d.cellShown, d.screenShown, d.screenPin ?? d.screenShown],
+            at + 12,
+          );
+          to.set([Math.cos(d.angle), Math.sin(d.angle), d.visible, d.invert + c], at + 16);
+        };
+        st.drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
+          rows(block, (1 + i * RUN_INK_VEC4) * 4, d, code(0, i));
         });
-        gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
-        if (block) {
-          const all = new Float32Array(blockRuns(n) * stride * 4);
-          all.set(data.subarray(0, runs.length * stride * 4));
-          gl.bufferData(gl.UNIFORM_BUFFER, all, gl.DYNAMIC_DRAW);
-        } else {
-          gl.bufferData(gl.UNIFORM_BUFFER, many ? data.subarray(0, stride * 4) : data, gl.DYNAMIC_DRAW);
-          if (many) uploadRuns(data, runs.length, stride);
+        if (many) {
+          const mode = st.view?.zoomedOut ?? o.state.view?.zoomedOut ?? "fade";
+          block.set([mode === "coarsen" ? 1 : 0, mode === "fade" ? 1 : 0, 0, 0], stride * 4);
+          st.drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
+            block[(stride + 1) * 4 + i] = d.cell;
+          });
+          const data = texture
+            ? new Float32Array(
+                (count > RUN_TEX_WIDTH ? Math.ceil(count / RUN_TEX_WIDTH) * RUN_TEX_WIDTH : count) * 4,
+              )
+            : block.subarray(header * 4);
+          runs.forEach((r, k) => {
+            const at = k * RUN_VEC4 * 4;
+            const [bx, by, bz] = tb.at[k];
+            const f = r.frame;
+            data.set([bz, r.mask ?? 0, bx, by], at);
+            data.set(
+              f ? [f.corner[0], f.corner[1], Math.cos(f.turn), Math.sin(f.turn)] : [0, 0, 1, 0],
+              at + 4,
+            );
+            data.set([f ? f.scale : 1, modes[k], extra[k] + 1, 0], at + 8);
+            if (modes[k] === 2) {
+              const mine = mineOf(r);
+              const stk = placeOf(r, k, mine);
+              const q =
+                r.frame && (r.ownSheet || r.pivot)
+                  ? onItsSheet(
+                      stk,
+                      { drums: n, screens: mine ? kinds[k] : press, pinned: o.config.pinned },
+                      r.frame,
+                      r,
+                    )
+                  : stk;
+              q.drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
+                rows(data, (extra[k] + i * RUN_INK_VEC4) * 4, d, code(k, i));
+              });
+            } else if (extra[k] >= 0) {
+              const mine = /** @type {any[]} */ (mineOf(r));
+              st.drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
+                const m = mine[i];
+                const a = m ? m.angle : d.angle;
+                data.set(
+                  [m ? m.cell : d.cell, Math.cos(a), Math.sin(a), d.invert + code(k, i)],
+                  (extra[k] + i) * 4,
+                );
+              });
+            }
+          });
+          if (texture) uploadRuns(data, count);
         }
+        gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
+        gl.bufferData(gl.UNIFORM_BUFFER, block, gl.DYNAMIC_DRAW);
 
         // Make every texture first: making one runs its own program.
         const fixed = {
