@@ -1719,10 +1719,9 @@ void main() { o = texture(t, v); }`,
   //   &ab=runs         (with appruns=1) every run feature on and off in turn; ab=runsTint,
   //                    runsNumber, runsBand, runsPrint one part of them (the rest on).
   //   &ab=printRows    (with appruns=1) one part of the print's run work, all else on: each ink's
-  //                    rows at the pixel's run (off: the press's, from the uniform block); ab=
-  //                    printTexture those rows from the runs texture (off: the same rows from the
-  //                    uniform block, the same print); printFetch read at the pixel's run (off: as
-  //                    many reads at run 0's); printClip the clip reads; printTable the run's table.
+  //                    rows at the pixel's run (off: the press's); ab=printBlock the runs in the
+  //                    uniform block while they fit (off: in the runs texture, the same print);
+  //                    printClip the clip reads; printTable the run's table.
   //   &ab=same         a switch that changes nothing (each flip as above): the A/A.
   //   &runs=4&alt=canvas:plain  plays it four times, the alternative on every second run
   //                    (alt=port:8098 takes turns with the recorder on that port); the Mac compares
@@ -2115,9 +2114,9 @@ void main() { o = texture(t, v); }`,
   // ab=runs flips every run feature; ab=runsTint, runsNumber, runsBand or runsPrint one part of
   // them, the rest on (the engine's art._runs<Part>).
   const RUNS_AB = /^runs(Tint|Number|Band|Print)?$/.test(AB ?? "");
-  // ab=printRows, printTexture, printFetch, printClip or printTable: one part of the print's run
-  // work (the engine's art._print<Part>; only the print changes, so nothing is emitted again).
-  const PRINT_AB = /^print(Rows|Texture|Fetch|Clip|Table)$/.test(AB ?? "");
+  // ab=printRows, printBlock, printClip or printTable: one part of the print's run work (the
+  // engine's art._print<Part>; only the print changes, so nothing is emitted again).
+  const PRINT_AB = /^print(Rows|Block|Clip|Table)$/.test(AB ?? "");
   // ab=same flips a flag nothing reads, with changed() as the run switches do: both halves do the
   // same work, so its on − off is the measure's own spread (an A/A).
   const SAME_AB = AB === "same";
@@ -2559,7 +2558,7 @@ void main() { o = texture(t, v); }`,
             R.art.draw();
             R.art.press.print();
           }
-          rec.printSwitch = { blockFull: R.art.press.plateEngine?.().stats.blockFull ?? null };
+          rec.printSwitch = { texture: R.art.press.plateEngine?.().stats.texture ?? null };
         } catch (e) {
           rec.errors.push(`${AB}: ${e}`);
         }
@@ -2608,8 +2607,8 @@ void main() { o = texture(t, v); }`,
       }
     }
     copyCheck(rec);
-    // printTexture: prints whose runs didn't fit the uniform block (read from the texture both halves).
-    if (PRINT_AB && rec.printSwitch) rec.printSwitch.blockFull = (R.art?.press.plateEngine?.().stats.blockFull ?? 0) - (rec.printSwitch.blockFull ?? 0);
+    // Prints whose runs were in the runs texture (past the uniform block, or printBlock's off half).
+    if (PRINT_AB && rec.printSwitch) rec.printSwitch.texture = (R.art?.press.plateEngine?.().stats.texture ?? 0) - (rec.printSwitch.texture ?? 0);
     leanCheck(rec);
     printCheck(rec);
     platesCheck(rec);
