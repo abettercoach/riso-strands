@@ -1690,6 +1690,8 @@ void main() { o = texture(t, v); }`,
   //                    A captured or played page is alone: its live connections never open.
   //   ?appruns=1       the app's per-card run features on (it turns them off under engine=beta);
   //                    every recording says whether they were on (appRuns) and each frame's runs.
+  //   &ab=runs         (with appruns=1) every run feature on and off in turn; ab=runsTint,
+  //                    runsNumber, runsBand, runsPrint one part of them (the rest on).
   //   &runs=4&alt=canvas:plain  plays it four times, the alternative on every second run
   //                    (alt=port:8098 takes turns with the recorder on that port); the Mac compares
   //                    the runs, the same second of the session in each.
@@ -2078,6 +2080,9 @@ void main() { o = texture(t, v); }`,
   const AB_BLOCK = 1000;
   // ?abflip: off first.
   const AB_FLIP = new URLSearchParams(location.search).get("abflip") ? 1 : 0;
+  // ab=runs flips every run feature; ab=runsTint, runsNumber, runsBand or runsPrint one part of
+  // them, the rest on (the engine's art._runs<Part>).
+  const RUNS_AB = /^runs(Tint|Number|Band|Print)?$/.test(AB ?? "");
   const abSet = (/** @type {any} */ rec) => {
     const art = R.art;
     if (!AB || !art || !(`_${AB}` in art)) return -1;
@@ -2086,7 +2091,7 @@ void main() { o = texture(t, v); }`,
     art[`_${AB}`] = !!on;
     // Pictures drawn or not, run options honoured or ignored (with appruns=1 the app gives them in
     // both halves): what the artwork emitted before the flip no longer holds.
-    if ((AB === "pictures" || AB === "runs") && was !== !!on) art.changed();
+    if ((AB === "pictures" || RUNS_AB) && was !== !!on) art.changed();
     return on;
   };
   // After a recording that flipped the press's own copy: on this device, the canvas as p5's
@@ -2330,7 +2335,7 @@ void main() { o = texture(t, v); }`,
     const F = rec.frames;
     if (!AB || !F.some((/** @type {number[]} */ f) => f[16] >= 0)) return;
     if (R.art) R.art[`_${AB}`] = !DIAGS.includes(AB) && !OFF_AFTER.includes(AB);
-    if (AB === "pictures" || AB === "runs") R.art?.changed();
+    if (AB === "pictures" || RUNS_AB) R.art?.changed();
     const mean = (/** @type {number[]} */ v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : Number.NaN);
     const med = (/** @type {number[]} */ v) => [...v].sort((x, y) => x - y)[v.length >> 1];
     /** Per block: the intervals after frames that moved cards and weren't waited for. @type {{on: number, ms: number[]}[]} */
@@ -2497,8 +2502,8 @@ void main() { o = texture(t, v); }`,
     // Pictures: what there is when the clock starts, the artwork drawn once with them and once
     // without (so nothing is compiled in the first second of either).
     if (AB === "pictures" && R.art && !("_pictures" in R.art)) rec.errors.push("ab=pictures: not a switch of this engine");
-    if (AB === "runs" && R.art && !("_runs" in R.art)) rec.errors.push("ab=runs: not a switch of this engine");
-    if (AB === "runs" && !(/** @type {any} */ (globalThis).RISO_RUNS)) rec.errors.push("ab=runs with the app's run features off: add appruns=1");
+    if (RUNS_AB && R.art && !(`_${AB}` in R.art)) rec.errors.push(`ab=${AB}: not a switch of this engine`);
+    if (RUNS_AB && !(/** @type {any} */ (globalThis).RISO_RUNS)) rec.errors.push(`ab=${AB} with the app's run features off: add appruns=1`);
     if (PICTURES) {
       try {
         rec.pictures = picturesNow(true);
