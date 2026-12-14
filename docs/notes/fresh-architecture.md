@@ -7,6 +7,21 @@
 >   - `drumroll-layout` replaces riso-artwork.
 > - The names below are the proposal's placeholders.
 
+> **Where it stands (2026-12-14).** Built on the local branch `next/fresh` (not pushed; 85 commits
+> ahead of `main` when written) and released for the app to try as 0.3.0-fresh.4 and 0.3.0-fresh.5
+> (`packages/riso-strands/CHANGELOG.md`; what the app should take is in `for-the-app-agent.md`).
+> Speed work stopped there by the owner's choice. On the owner's iPhone, in the app's scripted
+> drag session with fresh.5's code: 17.2 ms a frame (58 fps), 31% of frames late at the usual zoom,
+> against the goal of 16.7 ms; the app's production release ran at about 20–22 fps. What was tried
+> after fresh.5 and gave no frame time (the same print, 0 bytes different on the phone): leaving
+> out an ink with nothing on its plate, the overprint table's reads where their weight is 0, and
+> the noise read from one-channel copies. A frame moved by about a third of what the print's own
+> GPU time moved. The lever left, if this is reopened: the print's wander, about 0.3 ms a frame
+> over a session and 0.8 zoomed in when left out (a diagnostic, not the same print); a way to skip
+> its reads where they can't change the print is untried. The recorder's switches for all of this
+> are in `tools/bench-app/phone-record.page.js` (`ab=`). Placed images are on `feat/images-1a`,
+> paused: `docs/notes/images.md` there.
+
 **Status:** proposal for the owner, 2026-12-10. Not a decision. Each part that touches the public API,
 the look, dependencies or process is the owner's call (working agreement), and every speed claim
 below is a **prediction** to be checked on the recorded sessions and the iPhone before anything is
