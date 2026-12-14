@@ -1,7 +1,15 @@
 // The press: what a sketch makes and draws into (ADR-0005). It owns one drum per ink, keeps the
 // overlap colors current, and prints through the generated shader.
 
-import { createEngine, getInk, linearToSrgb8, MAX_DRUMS, neugebauerPrimaries, xyzToLab } from "drumroll";
+import {
+  createEngine,
+  getInk,
+  linearToSrgb8,
+  MAX_DRUMS,
+  MAX_RUNS,
+  neugebauerPrimaries,
+  xyzToLab,
+} from "drumroll";
 import { createCopy } from "./copy.js";
 import { createComposer } from "./print/compose.js";
 import { fit } from "./print/draw.js";
@@ -304,10 +312,13 @@ export class Press {
     /**
      * Plates drawn for every drum at once (the drumroll ADR), standing in for the drums' own
      * buffers: `versions` is each drum's version when they were drawn, `unpacked` whether the
-     * drums' buffers have them yet. Internal: see setPlates().
-     * @type {{textures: WebGLTexture[], versions: number[], unpacked: boolean} | null}
+     * drums' buffers have them yet, `runs` how many runs their run numbers count. Internal: see
+     * setPlates().
+     * @type {{textures: WebGLTexture[], versions: number[], unpacked: boolean, runs: number} | null}
      */
     this.plates = null;
+    /** Most runs one print holds, the press's included. Internal: for the artwork's numbering. */
+    this.maxRuns = MAX_RUNS;
     /**
      * Drumroll's print engine, made when plates are first printed.
      * @type {ReturnType<typeof createEngine> | null}
@@ -414,14 +425,21 @@ export class Press {
    * plateLayout({ perInk: true }). Until something else writes to a drum, the press prints straight
    * from them; a drum's own buffer gets its plate when it is read or written to.
    * @param {WebGLTexture[]} textures
+   * @param {unknown[]} [runs] By run number, what the marks plate's run numbers stand for (0 the
+   *   press's own). For now each prints as the press's.
    */
-  setPlates(textures) {
+  setPlates(textures, runs = [null]) {
     for (const d of this.drums) {
       d.writes = [];
       d.fresh = false;
       d.version++;
     }
-    this.plates = { textures, versions: this.drums.map((d) => d.version), unpacked: false };
+    this.plates = {
+      textures,
+      versions: this.drums.map((d) => d.version),
+      unpacked: false,
+      runs: Math.min(Math.max(runs.length, 1), MAX_RUNS),
+    };
   }
 
   /**
@@ -752,7 +770,7 @@ export class Press {
             lean: this._lean,
           },
           state: this.state,
-          runs: [{ drums: this.state.drums, primaries: this.state.P }],
+          runs: new Array(plates.runs).fill({ drums: this.state.drums, primaries: this.state.P }),
           plates: plates.textures,
           target: {
             fb: this.cache.framebuffer,
