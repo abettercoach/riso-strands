@@ -337,6 +337,12 @@ export function createDrawing(gl) {
             inksNow = amountsNow = "";
           }
           if (d.image) {
+            // Units 2 and 3 are given back only as the frame says it takes them: a picture draw in
+            // a frame that doesn't would leave them changed.
+            if (!f.pictures || (d.image1 && f.pictures < 2))
+              throw new Error(
+                "drumroll: a frame with picture draws says how many units they take (frame.pictures)",
+              );
             if (d.image !== imageNow) {
               imageNow = d.image;
               gl.activeTexture(gl.TEXTURE2);

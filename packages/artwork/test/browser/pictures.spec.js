@@ -1260,3 +1260,36 @@ test("a separation of several inks standing by prints no ink on a drum whose ink
   // Then each ink on its new drum.
   expect(r.after).toEqual([d2, d1, d3]);
 });
+
+test("a frame whose picture draws don't say what units they take can't be drawn: units 2 and 3 keep what they held", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `${PRELUDE(60, 40)}
+     ${FIVE}
+     return (async () => {
+       const { src } = colour(20, 20);
+       const images = { p: { src, width: 20, height: 20 } };
+       art5.place(doc5([{ type: "image", image: "p", x: 10, y: 10, w: 20, h: 20, separation: { style: "channels", channels: { c: "b", k: "g" } } }], images));
+       await settle5();
+       const mine = [gl.createTexture(), gl.createTexture()];
+       const bound = () => [2, 3].map((u) => { gl.activeTexture(gl.TEXTURE0 + u); return gl.getParameter(gl.TEXTURE_BINDING_2D); });
+       const run = (strip) => {
+         [2, 3].forEach((u, i) => { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, mine[i]); });
+         gl.activeTexture(gl.TEXTURE0);
+         const f = art5.buildFrame().frame;
+         if (strip) delete f.pictures;
+         let threw = null;
+         try { art5.drawing.draw(art5.plates, f, { flipY: true }); } catch (e) { threw = String(e.message); }
+         const b = bound();
+         return { units: f.pictures ?? 0, threw, kept: b[0] === mine[0] && b[1] === mine[1] };
+       };
+       return { declared: run(false), stripped: run(true) };
+     })();`,
+  );
+  // The control: as the artwork builds it, it draws and both units are given back.
+  expect(r.declared).toEqual({ units: 2, threw: null, kept: true });
+  expect(r.stripped.threw).toMatch(/frame\.pictures/);
+  expect(r.stripped.kept).toBe(true);
+});
