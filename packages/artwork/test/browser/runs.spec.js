@@ -1,7 +1,7 @@
 // A placement's run (frame.js): its tint multiplies the ink it puts down (pass 2), and a run the
 // print reads gets a number that its paper carries onto the marks plate up to its edge (pass 1 and
-// its second step). Each run prints as the press's for now, so the print is the press's but for
-// the tint.
+// its second step). What the print does with it (its own inks, paper, sheet and registration):
+// runs-own.spec.js.
 import { expect, test } from "@playwright/test";
 import { sketch } from "./helpers.js";
 
@@ -148,15 +148,21 @@ test("runs: a paper carries its run up to its rounded edge, under nearer papers'
   expect(r.near).toBeLessThan(10);
 });
 
-test("runs: with runs only numbered (each the press's), the print is the press's, byte for byte", async ({
+test("runs: numbered runs with the press's registration and nothing shifted print as the press, byte for byte", async ({
   page,
 }) => {
   const r = await sketch(
     page,
     `${SCENE}
+     // Nothing moves ink across an edge, so keeping it on its paper changes nothing; each run's
+     // rows are read from the runs texture (a registration of its own, the press's values).
+     for (const d of press.drums) { d.offset = [0, 0]; d.rotation = 0; }
+     press.boil.registration = 0;
+     press.effects = { ...press.effects, edges: false };
      table();
-     for (let i = 0; i < 5; i++) art.place(card(), { x: -40 + i * 60, y: 20 + (i % 2) * 50, rotate: i * 11, run: { ownSheet: true } });
-     art.place(card(), { x: 150, y: 110, scale: 0.6, pinned: true, run: { ownSheet: true } });
+     const run = { registration: [{}, {}, {}] };
+     for (let i = 0; i < 5; i++) art.place(card(), { x: -40 + i * 60, y: 20 + (i % 2) * 50, rotate: i * 11, run });
+     art.place(card(), { x: 150, y: 110, scale: 0.6, pinned: true, run });
      const out = [];
      for (const zoom of [2, 1, 0.5, 0.2]) {
        press.view = { x: 20, y: 10, zoom };
@@ -220,13 +226,13 @@ test("runs: 400 on the canvas, each read back at its card, and printed by its ow
      // On the canvas: a point inside each card's black rect (card units 30, 25).
      const at = (i) => [Math.floor(((i % 20) * 160 + 30) * 0.25), Math.floor((Math.floor(i / 20) * 120 + 25) * 0.25)];
      const numbers = cards.map((_, i) => m.at(...at(i)));
-     const own = cards.filter((c, i) => built.runs[numbers[i]] === c.run).length;
-     // The print, each run its own: every third with tint 0, the next with its own ink set (every
-     // primary white: a table of its own), the rest as the press's.
+     const own = cards.filter((c, i) => built.runs[numbers[i]]?.run === c.run).length;
+     // The print, each run its own: two in every three with an ink set of their own (every
+     // primary white: a table each), the rest as the press's.
      const eng = press.plateEngine();
      const print0 = eng.print;
      const white = (P, k) => (Array.isArray(P[0]) ? P.map((c) => c.map(() => 1 - k * 1e-6)) : Array.from(P, () => 1 - k * 1e-6));
-     eng.print = (o) => print0({ ...o, runs: o.runs.map((run, k) => (k === 0 ? run : k % 3 === 1 ? { ...run, tint: 0 } : k % 3 === 2 ? { ...run, primaries: white(run.primaries, k) } : run)) });
+     eng.print = (o) => print0({ ...o, runs: o.runs.map((run, k) => (k === 0 || k % 3 === 0 ? run : { ...run, primaries: white(run.primaries, k) })) });
      const tablesBefore = eng.stats.tables;
      press.print();
      const tables = eng.stats.tables - tablesBefore;
@@ -236,15 +242,15 @@ test("runs: 400 on the canvas, each read back at its card, and printed by its ow
      const light = (x, y) => { const o = ((599 - y) * 800 + x) * 4; return px[o] + px[o + 1] + px[o + 2] > 450; };
      let wrong = 0, dark = 0;
      cards.forEach((_, i) => { const n = numbers[i]; const l = light(...at(i)); if (l !== (n % 3 !== 0)) wrong++; if (!l) dark++; });
-     return { runs: art.stats.runs, distinct: new Set(numbers).size, own, wrong, dark, tables, farNumbered: far.filter((c) => built.runs.includes(c.run)).length };`,
+     return { runs: art.stats.runs, distinct: new Set(numbers).size, own, wrong, dark, tables, farNumbered: far.filter((c) => built.runs.some((e) => e?.run === c.run)).length };`,
   );
   expect(r.runs).toBe(400); // the three off the canvas aren't numbered
   expect(r.farNumbered).toBe(0);
   expect(r.distinct).toBe(400);
   expect(r.own).toBe(400); // each card's plate pixel carries its own run's number
-  expect(r.tables).toBe(1); // one texture for every ink set: the press's and 133 white ones
+  expect(r.tables).toBe(1); // one texture for every ink set: the press's and 267 white ones
   expect(r.dark).toBeGreaterThan(120);
-  expect(r.wrong).toBe(0); // each card printed by its own run's tint and table
+  expect(r.wrong).toBe(0); // each card printed by its own run's table
 });
 
 test("runs: past 255 the run number takes the marks plate's alpha as its high byte", async ({ page }) => {
