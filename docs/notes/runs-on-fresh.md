@@ -172,9 +172,9 @@ risk in per-card kinds) holds. Five details don't:
    Ownership is then by paper rects pass 1 accepts (solid, unclipped, 40 × 40 px or more); the runs
    line counted any shape that knocks out every drum. Owner's call if a case appears.
 3. **16 runs is too few.** The drag session puts 12 on screen, a hand session 23, and a deck may
-   deal 300. At five drums a run takes 26 vec4s, so a 16 KB block holds 39; a smaller row holds more.
-   Runs are numbered for placements that can show (their box on the canvas); past the limit the
-   rest print as the press's run, counted in the stats.
+   deal 300. Runs are numbered for placements that can show (a paper whose box reaches the canvas).
+   Built with no limit (the owner, §8): the run number takes two bytes of the marks plate, and
+   each run's info and rows are a row of a float texture that grows with them.
 4. **The clip is a read, not a table field.** "Ink stays on its own paper" reads the run at each
    ink's misregistered spot: one more texel read per ink where it has coverage. With every card a
    run (own sheet) and the press misregistered, it applies at every card edge in the app.
@@ -318,13 +318,29 @@ inks, within 0.5 ms (the spike's +73% case is the one to watch).
 
 ## 8. For the owner (rule 8)
 
-- `board` on fresh: keep accepting it with no effect (documented as such), or drop it. Nothing for
-  the app either way; today it is silently ignored.
-- Past the run limit, the rest of the placements print as the press's run: right, or another
-  fallback?
-- Ownership by paper rects (fresh's pass 1) rather than any shape knocking out every drum.
-- The names stay as approved on 2026-12-08 (`run`, `tint`, `inks`, `screens` with `kind`, `lpi`,
-  `angle`, `registration` with `offset`, `rotation`, `paper`, `ownSheet`, `display.texture`
+Answered 2026-12-14 13:00 UTC.
+
+- **Ownership** by paper rects (fresh's pass 1) rather than any shape knocking out every drum: yes.
+- **The run limit**: "why is there a limit? there can't be a limit." So none, and no fallback:
+  - The run number is 16 bits, the marks plate's blue and alpha (its red and green are the pinned
+    mark, blended by pass 2, so they can't carry it). 65,535 runs besides the press's: reaching it
+    takes that many placements with their own run, each with a paper on the canvas, at once. With
+    4,000 a frame already takes 0.4 s on a Mac (nothing kept), so a sketch can't get there; past
+    it the print throws, saying how many it got.
+  - Each run's info and rows are texels of an RGBA32F texture, 64 runs a row, uploaded with
+    `texImage2D` and read with `texelFetch`: sampleable in WebGL2 with no extension. Runs.11's
+    iPhone failure was rendering into a float framebuffer, which this never does. Fresh's masks
+    texture is RGBA32F made the same way and already runs on the iPhone.
+  - The overprint tables of distinct ink sets are 2 × 2 bricks side by side in one 3D texture, then
+    row on row, then stacked: over a million sets where 3D textures reach 2048 (Apple's GPUs), over
+    260,000 at six inks on the least WebGL2 allows (256).
+  - `MAX_RUNS`, the count of runs past it and `press.maxRuns` are gone.
+- **`board`**: dropped. `riso.artwork(press, { board })` throws: "there's no `board` option: remove
+  it. Every frame is drawn whole, which is what the board did." The app's `{ exact: false }` (from
+  `?exact=0`) is inside `board`, so it goes with it (`for-the-app-agent.md`). The recorder takes
+  `board` out where the engine rejects it, and says so in the recording.
+- **Names**: unchanged, as approved on 2026-12-08 (`run`, `tint`, `inks`, `screens` with `kind`,
+  `lpi`, `angle`, `registration` with `offset`, `rotation`, `paper`, `ownSheet`, `display.texture`
   "sheet" | "canvas"). `_runs` is an internal switch, not public.
 
 ## 9. Not done

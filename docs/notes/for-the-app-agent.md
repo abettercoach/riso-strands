@@ -3,6 +3,18 @@
 A running list, kept on the library's side. Nothing here has been changed in the app's repo.
 Newest first; an item leaves the list when the app has taken it.
 
+## 2026-12-14
+
+### 4. Before taking a release with per-card runs on fresh: remove `board`
+
+- The run features are being rebuilt on the fresh line (`feat/runs-on-fresh`), not released yet.
+  Fresh draws every frame whole, so it has no `board`: `riso.artwork(press, { board })` throws,
+  saying to remove it.
+- In `public/play.js`, where the artwork is made, `board` is passed while `window.RISO_RUNS` is on:
+  `true`, or `{ exact: false }` with `?exact=0`. Remove the whole `board` option (with it the
+  `?exact=0` address option, which only set `exact` inside it). The other options stay.
+- Nothing else in the run options changes: `run: { tint, ownSheet, inks, screens }` as today.
+
 ## 2026-12-13
 
 ### 3. Take 0.3.0-fresh.5 in place of 0.3.0-fresh.3: the same picture for less
