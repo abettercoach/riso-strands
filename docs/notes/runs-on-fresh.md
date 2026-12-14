@@ -449,3 +449,16 @@ fetches, in the page: every third value the deck's, the others in one of two ink
 screen kind combinations (up to 2, 3 and 2 kinds on drums 0, 1 and 2). Mac, its recording, print on
 − off +0.36 ± 0.04 ms, against +0.17 ± 0.03 for the shipped deck.
 
+
+A held measure (the recorder's `?hold=8.8,13.5,17&holdfor=30`): the played session stops at each
+point with the app's clock standing still, so the scene does (the landing's fade at 8.8 s, zoomed in
+at 13.5 s, a card in hand at the usual zoom at 17 s); the artwork is drawn every frame as when a card
+moves, the GPU is waited for in every frame, and the switch is set per block of 8 frames, on off
+off on (the first 2 frames of a block and the first 2 blocks dropped). Blocks 2j and 2j + 1 are
+paired: on − off of a frame's script and GPU waits one after the other, so a part's cost, not the
+share of it a frame that overlaps them shows. Mac, the A/A (`ab=same`) with 30 s holds: 0.05 ±
+0.33, 0.02 ± 0.25, −0.03 ± 0.31 ms (95%) for the whole frame, the print's GPU wait 0.06 ± 0.15,
+0.00 ± 0.08, 0.07 ± 0.14; the Mac's held frames carry a slow noise (one frame's work correlates
+0.6 with the next's) that pairs of 8-frame blocks only partly cancel. `_printFold` (off): an own
+sheet's rows folded on the CPU into two vec4s an ink, between reading place.js's five and working
+them out per pixel; the split's plans are `rf-h-*`.
