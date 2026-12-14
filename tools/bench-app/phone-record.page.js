@@ -1692,6 +1692,7 @@ void main() { o = texture(t, v); }`,
   //                    every recording says whether they were on (appRuns) and each frame's runs.
   //   &ab=runs         (with appruns=1) every run feature on and off in turn; ab=runsTint,
   //                    runsNumber, runsBand, runsPrint one part of them (the rest on).
+  //   &ab=same         a switch that changes nothing (each flip as above): the A/A.
   //   &runs=4&alt=canvas:plain  plays it four times, the alternative on every second run
   //                    (alt=port:8098 takes turns with the recorder on that port); the Mac compares
   //                    the runs, the same second of the session in each.
@@ -2083,15 +2084,19 @@ void main() { o = texture(t, v); }`,
   // ab=runs flips every run feature; ab=runsTint, runsNumber, runsBand or runsPrint one part of
   // them, the rest on (the engine's art._runs<Part>).
   const RUNS_AB = /^runs(Tint|Number|Band|Print)?$/.test(AB ?? "");
+  // ab=same flips a flag nothing reads, with changed() as the run switches do: both halves do the
+  // same work, so its on − off is the measure's own spread (an A/A).
+  const SAME_AB = AB === "same";
   const abSet = (/** @type {any} */ rec) => {
     const art = R.art;
+    if (SAME_AB && art && !("_same" in art)) art._same = true;
     if (!AB || !art || !(`_${AB}` in art)) return -1;
     const on = (1 + AB_FLIP + Math.floor((now() - rec.t0) / AB_BLOCK)) % 2;
     const was = art[`_${AB}`];
     art[`_${AB}`] = !!on;
     // Pictures drawn or not, run options honoured or ignored (with appruns=1 the app gives them in
     // both halves): what the artwork emitted before the flip no longer holds.
-    if ((AB === "pictures" || RUNS_AB) && was !== !!on) art.changed();
+    if ((AB === "pictures" || RUNS_AB || SAME_AB) && was !== !!on) art.changed();
     return on;
   };
   // After a recording that flipped the press's own copy: on this device, the canvas as p5's
@@ -2335,7 +2340,7 @@ void main() { o = texture(t, v); }`,
     const F = rec.frames;
     if (!AB || !F.some((/** @type {number[]} */ f) => f[16] >= 0)) return;
     if (R.art) R.art[`_${AB}`] = !DIAGS.includes(AB) && !OFF_AFTER.includes(AB);
-    if (AB === "pictures" || RUNS_AB) R.art?.changed();
+    if (AB === "pictures" || RUNS_AB || SAME_AB) R.art?.changed();
     const mean = (/** @type {number[]} */ v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : Number.NaN);
     const med = (/** @type {number[]} */ v) => [...v].sort((x, y) => x - y)[v.length >> 1];
     /** Per block: the intervals after frames that moved cards and weren't waited for. @type {{on: number, ms: number[]}[]} */
