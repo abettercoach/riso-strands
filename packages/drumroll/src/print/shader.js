@@ -34,7 +34,9 @@ export const EFFECTS = /** @type {const} */ ([
 /**
  * @typedef {object} ShaderConfig
  * @property {number} inks 1–6.
- * @property {(typeof SCREENS)[number][]} screens One per ink.
+ * @property {((typeof SCREENS)[number] | (typeof SCREENS)[number][])[]} screens One per ink: its kind,
+ *   or with runs the kinds its runs use on screen (each pixel screens by its run's, the kind's place
+ *   in this list kept with the invert flag in the run's rows: invert + 2 · place).
  * @property {Effect[]} [effects]
  * @property {("edges" | "sheet")[]} [boiling] Static fields that boil, so aren't baked.
  * @property {boolean} [pinned] The plates carry a pinned mark: those pixels' screen and texture are
@@ -265,7 +267,10 @@ export function printFragment(config) {
   const runs = config.runs ?? 1;
   if (!(n >= 1 && n <= 6)) throw new Error(`drumroll: 1 to 6 inks, got ${n}`);
   if (screens.length !== n) throw new Error("drumroll: one screen per ink");
-  for (const s of screens) if (!SCREENS.includes(s)) throw new Error(`drumroll: unknown screen "${s}"`);
+  for (const s of screens.flat())
+    if (!SCREENS.includes(s)) throw new Error(`drumroll: unknown screen "${s}"`);
+  if (runs < 2 && screens.some((s) => Array.isArray(s) && s.length > 1))
+    throw new Error("drumroll: more than one screen kind per ink needs runs");
   for (const e of effects) if (!EFFECTS.includes(e)) throw new Error(`drumroll: unknown effect "${e}"`);
   const fx = new Set(effects);
   const pinned = !!config.pinned;
@@ -337,9 +342,10 @@ ${layout.run ? "uniform highp sampler2D uRuns;\nuniform vec2 uTableSize;\n" : ""
   for (let k = 0; k < stillTex; k++) s += `uniform sampler2D uStill${k};\n`;
   if (pinned) for (let k = 0; k < stillTex; k++) s += `uniform sampler2D uStillPin${k};\n`;
   if (bakes > 0 || stillTex > 0) s += "uniform vec3 uBakeXf;\nuniform vec2 uBakeSize;\n";
-  if (screens.includes("grain")) s += "uniform sampler2D uBlue;\n";
-  if (screens.includes("elliptical")) s += "uniform sampler2D uLut;\n";
-  if (screens.includes("bayer")) s += "uniform sampler2D uBayer;\n";
+  const kinds = screens.flat();
+  if (kinds.includes("grain")) s += "uniform sampler2D uBlue;\n";
+  if (kinds.includes("elliptical")) s += "uniform sampler2D uLut;\n";
+  if (kinds.includes("bayer")) s += "uniform sampler2D uBayer;\n";
   if (fx.has("pinholes")) s += "uniform vec3 uPins;\n";
   s += `out vec4 color;
 void main() {
@@ -438,7 +444,8 @@ const WOBBLE_AMP = 0.6;
 /**
  * One ink's coverage, as GLSL statements that define `a<i>`.
  * @param {number} i
- * @param {(typeof SCREENS)[number]} screen
+ * @param {(typeof SCREENS)[number] | (typeof SCREENS)[number][]} screen One kind, or the kinds
+ *   chosen per pixel by the run's code.
  * @param {Set<Effect>} fx
  * @param {Map<string, string>} baked
  * @param {ReturnType<typeof plateLayout>} layout
@@ -449,7 +456,11 @@ const WOBBLE_AMP = 0.6;
  * @param {(k: number) => string} row The run's k-th vec4.
  */
 function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, row) {
-  const tu = fx.size > 0 || screen === "grain";
+  const kinds = Array.isArray(screen) ? screen : [screen];
+  // Several kinds: the run's code rides on its invert flag (invert + 2 · the kind's place).
+  const many = kinds.length > 1;
+  const inv = many ? `inv${i}` : `fl${i}.w`;
+  const tu = fx.size > 0 || kinds.includes("grain");
   const solid = fx.has("mottle");
   const P = (/** @type {number} */ k) => row(1 + i * RUN_INK_VEC4 + k);
   const plate = layout.ink[i];
@@ -462,7 +473,13 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, row
   vec4 mr${i} = ${P(0)};
   vec4 cs${i} = ${P(3)};
   vec4 fl${i} = ${P(4)};
-  float scr${i} = ${pick(`cs${i}.z`, `cs${i}.w`)};
+  float scr${i} = ${pick(`cs${i}.z`, `cs${i}.w`)};${
+    many
+      ? `
+  int kc${i} = int(fl${i}.w * 0.5);
+  float inv${i} = fl${i}.w - 2.0 * float(kc${i});`
+      : ""
+  }
   float cell${i} = ${pick(`cs${i}.x`, `cs${i}.y`)};
   vec4 ph${i} = ${pick(P(1), P(2))};
   // Misregistration: this pass's sheet turned about the sheet's centre and shifted; outside the
@@ -525,7 +542,7 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, row
 `;
   }
   s += `  // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
-  float v${i} = mix(raw${i}, 1.0 - raw${i}, fl${i}.w) * in${i} * fl${i}.z${layout.run ? "" : " * runInfo.y"};
+  float v${i} = mix(raw${i}, 1.0 - raw${i}, ${inv}) * in${i} * fl${i}.z${layout.run ? "" : " * runInfo.y"};
 `;
   if (cut) {
     const c = layout.cuts[i];
@@ -551,7 +568,7 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, row
   vec2 od${i} = vec2(reach${i} * 0.7071, reach${i} * 0.7071) / size;
   vec2 oe${i} = vec2(reach${i} * 0.7071, 0.0 - reach${i} * 0.7071) / size;
   float near${i} = (${taps.join(" + ")}) * 0.125;
-  float solid${i} = smoothstep(0.72, 0.98, min(mix(near${i}, 1.0 - near${i}, fl${i}.w), v${i}));
+  float solid${i} = smoothstep(0.72, 0.98, min(mix(near${i}, 1.0 - near${i}, ${inv}), v${i}));
 `;
   }
   s += `  v${i} = clamp(v${i} + uSpread * 4.0 * v${i} * (1.0 - v${i}), 0.0, 1.0);\n`;
@@ -561,10 +578,13 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, row
     s += `  float rag${i} = (${field} - 0.5) * A(fxEdges);\n`;
   }
   const rot = `vec2(fl${i}.x * sp${i}.x - fl${i}.y * sp${i}.y, fl${i}.y * sp${i}.x + fl${i}.x * sp${i}.y) / cell${i} + ph${i}.xy`;
-  if (screen === "dot") {
-    // Euclidean dot: each pixel gets its rank, the share of the cell a dot covers when its edge
-    // reaches this pixel; ink goes where rank < tone, so the inked area equals the tone.
-    s += `  vec2 f${i} = fract(${rot}) * 2.0 - 1.0;
+  /** The screen of one kind: a${i} from v${i}, then the fade toward the tone. @param {(typeof SCREENS)[number]} kind */
+  const screenOf = (kind) => {
+    let o = "";
+    if (kind === "dot") {
+      // Euclidean dot: each pixel gets its rank, the share of the cell a dot covers when its edge
+      // reaches this pixel; ink goes where rank < tone, so the inked area equals the tone.
+      o += `  vec2 f${i} = fract(${rot}) * 2.0 - 1.0;
   float fa${i} = abs(f${i}.x);
   float fb${i} = abs(f${i}.y);
   float hole${i} = step(1.0, fa${i} + fb${i});
@@ -576,19 +596,19 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, row
   float aa${i} = k${i} * 2.5 / cell${i};
   a${i} = max(smoothstep(0.0 - aa${i}, aa${i}, v${i} - rank${i}${fx.has("edges") ? ` + rag${i} * 0.2 * k${i}` : ""}) * step(0.004, v${i}), step(0.996, v${i}));
 `;
-  } else if (screen === "square" || screen === "elliptical") {
-    s += `  vec2 f${i} = fract(${rot}) * 2.0 - 1.0;
+    } else if (kind === "square" || kind === "elliptical") {
+      o += `  vec2 f${i} = fract(${rot}) * 2.0 - 1.0;
   float fa${i} = abs(f${i}.x);
   float fb${i} = abs(f${i}.y);
 `;
-    if (screen === "square") {
-      s += `  float spot${i} = fa${i} + fb${i};
+      if (kind === "square") {
+        o += `  float spot${i} = fa${i} + fb${i};
   float th${i} = mix(sqrt(2.0 * v${i}), 2.0 - sqrt(2.0 - 2.0 * v${i}), step(0.5, v${i}));
   float slope${i} = 2.8284271 / cell${i};
 `;
-    } else {
-      const E = lit(STRETCH);
-      s += `  float ca${i} = 1.0 - fa${i};
+      } else {
+        const E = lit(STRETCH);
+        o += `  float ca${i} = 1.0 - fa${i};
   float cb${i} = 1.0 - fb${i};
   float d${i} = max(sqrt(fa${i} * fa${i} + fb${i} * fb${i} * ${E}), 0.0001);
   float c${i} = max(sqrt(ca${i} * ca${i} + cb${i} * cb${i} * ${E}), 0.0001);
@@ -600,34 +620,43 @@ function inkSource(i, screen, fx, baked, layout, pinned, cut, stillAt, lean, row
   float k${i} = min(floor(lq${i}), ${lit(LUT_SIZE - 2)});
   float th${i} = mix(texelFetch(uLut, ivec2(int(k${i}), 0), 0).r, texelFetch(uLut, ivec2(int(k${i}) + 1, 0), 0).r, lq${i} - k${i});
 `;
-    }
-    s += `  float w${i} = slope${i} * 0.7;
+      }
+      o += `  float w${i} = slope${i} * 0.7;
   a${i} = max(smoothstep(0.0 - w${i}, w${i}, th${i} - spot${i}${fx.has("edges") ? ` + rag${i} * 0.05 * cell${i} * slope${i}` : ""}) * step(0.004, v${i}), step(0.996, v${i}));
 `;
-  } else if (screen === "bayer") {
-    // Ordered dither, square to the sheet as a 1-bit master is; each ink's matrix offset.
-    s += `  vec2 bc${i} = mod(floor(sp${i} / cell${i} + ph${i}.xy) + ph${i}.zw + vec2(${lit(3 * i)}, ${lit(5 * i)}), 8.0);
+    } else if (kind === "bayer") {
+      // Ordered dither, square to the sheet as a 1-bit master is; each ink's matrix offset.
+      o += `  vec2 bc${i} = mod(floor(sp${i} / cell${i} + ph${i}.xy) + ph${i}.zw + vec2(${lit(3 * i)}, ${lit(5 * i)}), 8.0);
   float th${i} = texture(uBayer, (bc${i} + 0.5) / 8.0).r;
   a${i} = step(th${i}, v${i}) * step(0.004, v${i});
 `;
-  } else if (screen === "line") {
-    s += `  float r${i} = (fl${i}.y * sp${i}.x + fl${i}.x * sp${i}.y) / cell${i} + ph${i}.x;
+    } else if (kind === "line") {
+      o += `  float r${i} = (fl${i}.y * sp${i}.x + fl${i}.x * sp${i}.y) / cell${i} + ph${i}.x;
   float f${i} = fract(r${i}) * 2.0 - 1.0;
   float aa${i} = 2.0 / cell${i};
   a${i} = max(smoothstep(0.0 - aa${i}, aa${i}, v${i} - abs(f${i})${rag(0.12)}) * step(0.004, v${i}), step(0.996, v${i}));
 `;
-  } else if (screen === "grain") {
-    // FM grain: a blue-noise threshold, one grain per texture unit.
-    s += `  vec4 gr${i} = A(grain);
+    } else if (kind === "grain") {
+      // FM grain: a blue-noise threshold, one grain per texture unit.
+      o += `  vec4 gr${i} = A(grain);
   vec2 g${i} = mod(floor(su${i} + gr${i}.xy) + gr${i}.zw + vec2(${lit(17 * i)}, ${lit(29 * i)}), 64.0);
   float th${i} = texture(uBlue, (g${i} + 0.5) / 64.0).r;
   a${i} = step(th${i}, v${i} - 0.002${rag(0.03)}) * step(0.004, v${i});
 `;
-  } else {
-    s += `  a${i} = v${i};\n`;
+    } else {
+      o += `  a${i} = v${i};\n`;
+    }
+    // Zoomed far out (fade), the screen gives way to the tone it averages to.
+    if (kind !== "solid") o += `  a${i} = mix(v${i}, a${i}, scr${i});\n`;
+    return o;
+  };
+  if (!many) s += screenOf(kinds[0]);
+  else {
+    kinds.forEach((kind, c) => {
+      s += `  ${c ? "} else " : ""}if (kc${i} == ${c}) {\n${screenOf(kind)}`;
+    });
+    s += "  }\n";
   }
-  // Zoomed far out (fade), the screen gives way to the tone it averages to.
-  if (screen !== "solid") s += `  a${i} = mix(v${i}, a${i}, scr${i});\n`;
   if (cut) s += `  a${i} = mix(a${i}, a${i} * cutw${i}, isCut${i});\n`;
   // The ink film varies; the stencil doesn't. These multiply the screened coverage.
   if (fx.has("streaks"))
