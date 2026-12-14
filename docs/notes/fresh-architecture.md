@@ -12,7 +12,13 @@
 > (`packages/riso-strands/CHANGELOG.md`; what the app should take is in `for-the-app-agent.md`).
 > Speed work stopped there by the owner's choice. On the owner's iPhone, in the app's scripted
 > drag session with fresh.5's code: 17.2 ms a frame (58 fps), 31% of frames late at the usual zoom,
-> against the goal of 16.7 ms; the app's production release ran at about 20–22 fps. What was tried
+> against the goal of 16.7 ms; the app's production release ran at about 20–22 fps.
+> **Every one of these numbers was taken with the app's per-card run features off:** the app turns
+> them off when it is given this engine (`engine=beta`), because the fresh line doesn't have them.
+> Card fades by `run.tint`, a card's own inks (`run.inks`) and screens (`run.screens`),
+> `run.ownSheet` and `press.display.texture = "canvas"` exist only on `next/runs`. What they cost
+> on fresh is unmeasured (the design predicts per-run inks and screens at one ink set's cost, by a
+> table the print reads per pixel; spike 17's combined shader cost 10.5 ms against 6.08). What was tried
 > after fresh.5 and gave no frame time (the same print, 0 bytes different on the phone): leaving
 > out an ink with nothing on its plate, the overprint table's reads where their weight is 0, and
 > the noise read from one-channel copies. A frame moved by about a third of what the print's own
