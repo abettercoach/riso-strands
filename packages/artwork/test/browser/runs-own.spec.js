@@ -713,15 +713,15 @@ test("a run's new screens compile when the page is idle; the press's screens sta
   expect(r.pendingAfter).toBe(false);
 });
 
-test("the print's run-work switches: each compiles; the rows from the uniform block print as from the runs texture", async ({
+test("the print's run-work switches: each compiles; the runs texture prints as the uniform block, and an own sheet's rows read as worked out", async ({
   page,
 }) => {
   const r = await sketch(
     page,
-    `p.resizeCanvas(320, 200);
+    `p.resizeCanvas(460, 200);
      ${OFF}
      ${SHOT}
-     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue"], screens: ["dot", "line", "dot"], units: "px", seed: 3 });
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue"], screens: ["dot", "line", "bayer"], units: "px", seed: 3 });
      press.effects = off; press.boil.rate = 0; press.boil.registration = 0;
      const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 120, h: 120, items: [
        { type: "rect", x: 0, y: 0, w: 120, h: 120, swatch: "paper", knockout: true },
@@ -730,28 +730,85 @@ test("the print's run-work switches: each compiles; the rows from the uniform bl
      const art = riso.artwork(press);
      art.place(card, { x: 20, y: 30, pinned: true, run: { ownSheet: true } });
      art.place(card, { x: 170, y: 40, pinned: true, rotate: 12, run: { ownSheet: true, inks: ["teal", null, null], registration: [{ offset: [2, 1] }] } });
+     // Its own screens on its own sheet: drum 0 a line among the press's dots, drum 2 its own ruling.
+     art.place(card, { x: 320, y: 50, pinned: true, rotate: -20, run: { ownSheet: true, screens: [{ kind: "line", lpi: 30, angle: 20 }, null, { lpi: 18 }] } });
      return (async () => {
        const all = await shot(press, art);
        const out = {};
        let most = 0, n = 0;
-       for (const part of ["Rows", "Texture", "Fetch", "Clip", "Table"]) {
+       const t0 = press.plateEngine().stats.texture;
+       for (const part of ["Rows", "Block", "Sheet", "Clip", "Table"]) {
          art["_print" + part] = false;
          const a = await shot(press, art);
          art["_print" + part] = true;
          out[part] = diff(a, all);
-         if (part === "Texture") for (let i = 0; i < a.length; i++) if (a[i] !== all[i]) { n++; most = Math.max(most, Math.abs(a[i] - all[i])); }
+         if (part === "Block") for (let i = 0; i < a.length; i++) if (a[i] !== all[i]) { n++; most = Math.max(most, Math.abs(a[i] - all[i])); }
        }
+       out.textureBytes = n;
+       out.textureMost = most;
+       out.texturePrints = press.plateEngine().stats.texture - t0;
        out.again = diff(await shot(press, art), all);
-       out.blockBytes = n;
-       out.blockMost = most;
-       out.blockFull = press.plateEngine().stats.blockFull;
        return out;
      })();`,
   );
   console.log(JSON.stringify(r));
-  expect(r.Texture).toBeLessThan(0.01);
-  expect(r.blockMost).toBeLessThanOrEqual(2);
-  expect(r.blockFull).toBe(0);
+  expect(r.Block).toBeLessThan(0.01);
+  // Worked out per pixel in float32 against folded on the CPU in double: the screens' edges round
+  // differently here and there.
+  expect(r.Sheet).toBeLessThan(0.05);
+  expect(r.textureMost).toBeLessThanOrEqual(1);
+  expect(r.texturePrints).toBeGreaterThan(0);
   expect(r.Rows).toBeGreaterThan(0.1);
   expect(r.again).toBe(0);
+});
+
+test("past what the uniform block holds the runs move to the runs texture mid-session: no visible change, no wait for a program", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(440, 440);
+     ${OFF}
+     const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+     const W = p.width, H = p.height;
+     const read = () => { const gl = p.drawingContext; const a = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink"], screens: ["dot", "line"], units: "px", seed: 3 });
+     press.effects = off; press.boil.rate = 0; press.boil.registration = 0;
+     const big = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 100, h: 100, items: [
+       { type: "rect", x: 0, y: 0, w: 100, h: 100, swatch: "paper", knockout: true },
+       { type: "ellipse", x: 8, y: 8, w: 84, h: 84, inks: { 0: 0.5, 1: 0.3 } } ] }] };
+     const small = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 10, h: 10, items: [
+       { type: "rect", x: 0, y: 0, w: 10, h: 10, swatch: "paper", knockout: true },
+       { type: "rect", x: 2, y: 2, w: 6, h: 6, inks: { 0: 0.4 } } ] }] };
+     const art = riso.artwork(press);
+     art.place(big, { x: 10, y: 10, pinned: true, rotate: 8, run: { ownSheet: true, inks: ["blue", null] } });
+     // Small cards on their own sheets, away from the big one: 3 vec4s each.
+     const slots = [];
+     for (let y = 130; y < 430; y += 12) for (let x = 4; x < 430; x += 12) slots.push([x, y]);
+     const holds = Math.floor((1024 - 13) / 3) - 1;
+     const before = holds - 6;
+     for (let i = 0; i < before - 1; i++) art.place(small, { x: slots[i][0], y: slots[i][1], pinned: true, run: { ownSheet: true } });
+     const eng = press.plateEngine();
+     return (async () => {
+     const frame = async (n = 1) => { for (let i = 0; i < n; i++) { art.draw(); press.print(); await tick(10); } };
+     await frame(40);
+     const s0 = { ...eng.stats };
+     const a = read();
+     const runsBefore = art.stats.runs;
+     for (let i = before - 1; i < holds + 10; i++) art.place(small, { x: slots[i][0], y: slots[i][1], pinned: true, run: { ownSheet: true } });
+     await frame(1);
+     const s1 = { ...eng.stats };
+     const b = read();
+     let n = 0, most = 0;
+     for (let y = 0; y < 125; y++) for (let x = 0; x < W; x++) { const k = ((H - 1 - y) * W + x) * 4; for (let c = 0; c < 3; c++) { const d = Math.abs(a[k + c] - b[k + c]); if (d) { n++; most = Math.max(most, d); } } }
+     return { holds, runsBefore, runsAfter: art.stats.runs, textureBefore: s0.texture, textureAfter: s1.texture, waited: s1.waited - s0.waited, compiles: s1.compiles - s0.compiles, bytes: n, most };
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  expect(r.runsBefore).toBeLessThan(r.holds);
+  expect(r.runsAfter).toBeGreaterThan(r.holds);
+  expect(r.textureBefore).toBe(0);
+  expect(r.textureAfter).toBe(1);
+  expect(r.waited).toBe(0);
+  expect(r.most).toBeLessThanOrEqual(1);
 });

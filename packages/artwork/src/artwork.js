@@ -205,14 +205,14 @@ export class Art {
     this._runsPrint = true;
     /**
      * Parts of the print's run work, for A/Bs on a device (each false: that part left out, all
-     * else as it is; no changed() needed): each ink's rows at the pixel's run (false: the press's,
-     * from the uniform block), those rows from the runs texture (false: the same rows from the
-     * uniform block, while the runs fit), read at the pixel's run (false: as many reads at run
-     * 0's), the clip reads, and the run's own overprint table (false: run 0's).
+     * else as it is; no changed() needed): each ink's rows at the pixel's run (false: the press's),
+     * the runs in the uniform block while they fit (false: in the runs texture however few), an
+     * own sheet's rows worked out per pixel (false: read, five vec4s an ink, as place.js makes
+     * them), the clip reads, and the run's own overprint table (false: run 0's).
      */
     this._printRows = true;
-    this._printTexture = true;
-    this._printFetch = true;
+    this._printBlock = true;
+    this._printSheet = true;
     this._printClip = true;
     this._printTable = true;
     /** Bumped by changed(): nothing emitted before is kept. */
@@ -380,10 +380,10 @@ export class Art {
     const v = press.view;
     const rows = !this._printRows
       ? "press"
-      : !this._printTexture
-        ? "block"
-        : !this._printFetch
-          ? "first"
+      : !this._printBlock
+        ? "texture"
+        : !this._printSheet
+          ? "read"
           : null;
     press._runSplit =
       rows || !this._printClip || !this._printTable
