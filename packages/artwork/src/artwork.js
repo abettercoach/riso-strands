@@ -109,9 +109,10 @@ export class Placed {
           /** @type {any} */ (this.run)[k] = v;
           ran = true;
         }
-    // Moving to where it is changes nothing, so the next draw can be skipped.
+    // Moving to where it is changes nothing, so the next draw can be skipped; nor does a run
+    // while runs are off (changed() when they go on again).
     if (moved) this.rev++;
-    if (moved || ran) this.art.moved();
+    if (moved || (ran && this.art._runs)) this.art.moved();
   }
 
   /**

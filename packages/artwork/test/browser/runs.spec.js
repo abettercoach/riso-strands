@@ -92,12 +92,17 @@ test("runs: a tint change keeps every placement's rows, and redraws", async ({ p
      const again = draw();
      cards[3].move({ x: cards[3].x + 5 });
      const moved = draw();
-     return { tint, again, moved, placements: art.placed.length, same: same(a.frame.instances, b.frame.instances) && same(a.frame.place, b.frame.place),
+     // With runs off, a run changing changes nothing, as before runs.
+     art._runs = false; art.changed(); draw();
+     cards[2].move({ run: { tint: 0.7 } });
+     const off = draw();
+     return { tint, again, moved, off, placements: art.placed.length, same: same(a.frame.instances, b.frame.instances) && same(a.frame.place, b.frame.place),
        tints: Array.from(a.frame.place.filter((_, i) => i % 4 === 3)).filter((t) => t !== 1).length };`,
   );
   expect(r.tint).toEqual({ drawn: true, kept: r.placements });
   expect(r.again.drawn).toBe(false); // the same tint again changes nothing
   expect(r.moved).toEqual({ drawn: true, kept: r.placements - 1 });
+  expect(r.off.drawn).toBe(false);
   expect(r.same).toBe(true);
   expect(r.tints).toBeGreaterThan(0);
 });
