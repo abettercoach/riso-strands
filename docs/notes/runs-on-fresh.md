@@ -462,3 +462,32 @@ share of it a frame that overlaps them shows. Mac, the A/A (`ab=same`) with 30 s
 0.6 with the next's) that pairs of 8-frame blocks only partly cancel. `_printFold` (off): an own
 sheet's rows folded on the CPU into two vec4s an ink, between reading place.js's five and working
 them out per pixel; the split's plans are `rf-h-*`.
+
+The print by run (`_printDraws`, engine `rf-i`): the iPhone's held split put the print's run work
+at 3.7 ms, 2.5 of it the own sheet's rows worked out per pixel and 1.0 the clip, while reading the
+same rows folded cost 0.6 more: per-pixel run data, not the arithmetic. So no run data per pixel:
+after pass 2 a depth step writes each pixel's run into the plates' depth buffer (the press's run
+everywhere at its depth, then each run's box, where the marks plate says the pixel is that run's,
+at its own depth), and the print draws each run's box with the depth test EQUAL, the run's values
+uniform in its draw (two ranges of one uniform buffer: its Draw block, with its box, depth, number
+and its clip's edges, and its Runs block as one run's, its info and rows, an own sheet's folded on
+the CPU; every read at a fixed place), its screen kinds compiled in (a made deck's three kind sets
+are three programs). Each pixel is printed once, by the run the marks plate gives
+it; the plates are unchanged. Pass 1's paper depths would not do: a placement's papers sit at
+different depths (the settled paper, the others behind it), and the corner band writing depth
+would cut pass 2's shapes in the band. It needs the plates and the print the same size (the app's
+are: 786 × 1390); otherwise, and until its programs are made, the print reads per pixel as before.
+The clip reads the marks plate only within reach of an edge: its papers' and their clips', and
+those of cards over it within 48 px (rounded rects, at most 12; more read everywhere), the reach
+being the turn about the sheet's centre at its farthest, the shift, the wander and 3 px. In the
+app's scenes about half the runs read only near their edges; the rest are deep in the deck and
+pile, under more than 12 edges, with few pixels showing. On the Mac, held, the print by run against
+the per-pixel print is within ±0.2 ms either way (not a guide to the phone).
+
+Checked on the Mac: every pixel printed once, by its run (a read-back count: a pile of five runs
+with the press's misregistration and every effect, and 638 runs); the near-edge clip against
+reading everywhere, 0 px in every repeatable scene; against the per-pixel print, the shipped deck
+2 to 1,209 px differ a scene, at most 8 by more than 1 (single pixels at a screen's threshold, up
+to 99), the made deck at most 116 by more than 1, nearly all by 2 or 3 (one scene's most 11;
+single pixels at a threshold up to 155); without runs and with the draws off, byte for byte as
+rf-e (scene 0 of the bench isn't repeatable: its type sets differently from load to load).
