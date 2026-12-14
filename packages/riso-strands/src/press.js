@@ -325,6 +325,8 @@ export class Press {
      * @type {{textures: WebGLTexture[], versions: number[], unpacked: boolean, runs: (PlateRun | null)[]} | null}
      */
     this.plates = null;
+    /** Internal, for A/Bs: which parts of the print's run work to leave out (drumroll runSplit, set by the artwork). @type {object | null} */
+    this._runSplit = null;
     /** The last print with runs' own screens printed the press's while their print compiles. */
     this._screensPending = false;
     /** Overlap colors of runs' own ink sets and papers, by set. @type {Map<string, number[][]>} */
@@ -750,6 +752,7 @@ export class Press {
       this.printerKey,
       !!plates,
       this._lean,
+      this._runSplit,
       [p.width, p.height, pd],
       this.state.view,
       this.state.sheet,
@@ -783,6 +786,7 @@ export class Press {
             cut: this.cutUsed,
             perInk: true,
             lean: this._lean,
+            ...(this._runSplit && { runSplit: this._runSplit }),
           },
           state: this.state,
           runs: this.plateRuns(plates.runs, k, pd, jitter),

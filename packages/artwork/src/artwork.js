@@ -203,6 +203,18 @@ export class Art {
     this._runsNumber = true;
     this._runsBand = true;
     this._runsPrint = true;
+    /**
+     * Parts of the print's run work, for A/Bs on a device (each false: that part left out, all
+     * else as it is; no changed() needed): each ink's rows at the pixel's run (false: the press's,
+     * from the uniform block), those rows from the runs texture (false: the same rows from the
+     * uniform block, while the runs fit), read at the pixel's run (false: as many reads at run
+     * 0's), the clip reads, and the run's own overprint table (false: run 0's).
+     */
+    this._printRows = true;
+    this._printTexture = true;
+    this._printFetch = true;
+    this._printClip = true;
+    this._printTable = true;
     /** Bumped by changed(): nothing emitted before is kept. */
     this.epoch = 0;
     /** @type {ReturnType<typeof createDrawing> | null} */
@@ -366,6 +378,21 @@ export class Art {
     const press = this.press;
     const p = this.p;
     const v = press.view;
+    const rows = !this._printRows
+      ? "press"
+      : !this._printTexture
+        ? "block"
+        : !this._printFetch
+          ? "first"
+          : null;
+    press._runSplit =
+      rows || !this._printClip || !this._printTable
+        ? {
+            ...(rows && { rows }),
+            ...(!this._printClip && { clip: false }),
+            ...(!this._printTable && { table: false }),
+          }
+        : null;
     const darkest = this.darkest();
     const key = () =>
       JSON.stringify([

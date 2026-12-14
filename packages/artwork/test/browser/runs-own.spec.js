@@ -712,3 +712,46 @@ test("a run's new screens compile when the page is idle; the press's screens sta
   expect(r.own).toBeGreaterThan(5);
   expect(r.pendingAfter).toBe(false);
 });
+
+test("the print's run-work switches: each compiles; the rows from the uniform block print as from the runs texture", async ({
+  page,
+}) => {
+  const r = await sketch(
+    page,
+    `p.resizeCanvas(320, 200);
+     ${OFF}
+     ${SHOT}
+     const press = riso.createPress(p, { inks: ["black", "fluorescentPink", "blue"], screens: ["dot", "line", "dot"], units: "px", seed: 3 });
+     press.effects = off; press.boil.rate = 0; press.boil.registration = 0;
+     const card = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 120, h: 120, items: [
+       { type: "rect", x: 0, y: 0, w: 120, h: 120, swatch: "paper", knockout: true },
+       { type: "ellipse", x: 10, y: 10, w: 100, h: 100, inks: { 0: 0.5, 2: 0.3 } },
+       { type: "rect", x: 20, y: 40, w: 80, h: 60, inks: { 1: 0.6 } } ] }] };
+     const art = riso.artwork(press);
+     art.place(card, { x: 20, y: 30, pinned: true, run: { ownSheet: true } });
+     art.place(card, { x: 170, y: 40, pinned: true, rotate: 12, run: { ownSheet: true, inks: ["teal", null, null], registration: [{ offset: [2, 1] }] } });
+     return (async () => {
+       const all = await shot(press, art);
+       const out = {};
+       let most = 0, n = 0;
+       for (const part of ["Rows", "Texture", "Fetch", "Clip", "Table"]) {
+         art["_print" + part] = false;
+         const a = await shot(press, art);
+         art["_print" + part] = true;
+         out[part] = diff(a, all);
+         if (part === "Texture") for (let i = 0; i < a.length; i++) if (a[i] !== all[i]) { n++; most = Math.max(most, Math.abs(a[i] - all[i])); }
+       }
+       out.again = diff(await shot(press, art), all);
+       out.blockBytes = n;
+       out.blockMost = most;
+       out.blockFull = press.plateEngine().stats.blockFull;
+       return out;
+     })();`,
+  );
+  console.log(JSON.stringify(r));
+  expect(r.Texture).toBeLessThan(0.01);
+  expect(r.blockMost).toBeLessThanOrEqual(2);
+  expect(r.blockFull).toBe(0);
+  expect(r.Rows).toBeGreaterThan(0.1);
+  expect(r.again).toBe(0);
+});
