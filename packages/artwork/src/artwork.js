@@ -221,6 +221,16 @@ export class Art {
     this._printProbe = "";
     /** With _printDraws, each run's own rows (false: the press's, the same program: a probe). */
     this._printOwnRows = true;
+    // Probes of the print with runs (a phone's held A/Bs), each one difference: the same print
+    // twice; every print fragment a constant colour (false); the press's own table and brick
+    // (false); the table's place as without runs (false); the pin read as without runs (false);
+    // every run drawn with the print without runs' program (false).
+    this._printTwice = false;
+    this._printFlat = true;
+    this._printTableTex = true;
+    this._printTableMath = true;
+    this._printPinFetch = true;
+    this._printRunsProgram = true;
     this._printRows = true;
     this._printBlock = true;
     this._printSheet = true;
@@ -404,17 +414,28 @@ export class Art {
       !this._printClip ||
       !this._printTable ||
       this._printProbe ||
-      !this._printOwnRows
+      !this._printOwnRows ||
+      !this._printFlat ||
+      !this._printTableTex ||
+      !this._printTableMath ||
+      !this._printPinFetch ||
+      !this._printRunsProgram
         ? {
             ...(this._printDraws && { draws: this._printDraws }),
             ...(!this._printEdges && { edges: false }),
             ...((this._printProbe || !this._printOwnRows) && { probe: this._printProbe || "pressRows" }),
+            ...(!this._printFlat && { flat: true }),
+            ...(!this._printTableTex && { tableTex: false }),
+            ...(!this._printTableMath && { tableMath: false }),
+            ...(!this._printPinFetch && { pinFetch: false }),
+            ...(!this._printRunsProgram && { v0: true }),
             ...(rows && { rows }),
             ...(!this._printFold && { fold: true }),
             ...(!this._printClip && { clip: false }),
             ...(!this._printTable && { table: false }),
           }
         : null;
+    press._printTwice = !!this._printTwice;
     const darkest = this.darkest();
     const key = () =>
       JSON.stringify([

@@ -49,6 +49,15 @@ function rows(to, at, d, c) {
 }
 
 /** The check of the draws by run (runSplit draws "count"): see printDraws. */
+/**
+ * A probe: the print fragment writing a constant colour at its end. Its work is all still written
+ * (so its uniforms, blocks and samplers are all in use, and set and bound as before), but nothing
+ * reads it, so the GPU's compiler drops it.
+ * @param {string} source
+ */
+const flat = (source) =>
+  `${source.slice(0, source.lastIndexOf("}"))}  color = vec4(0.5, 0.5, 0.5, 1.0);\n}\n`;
+
 /** Overprint tables kept, so switching between a few ink sets doesn't rebuild one. */
 const TABLES_KEPT = 4;
 /** Sets of baked fields kept, one per shader configuration. */
@@ -179,7 +188,9 @@ export function createEngine(gl) {
       const sources = bakeFragments(config);
       const still = stillFields(config);
       prep = {
-        fragment: printFragment(config),
+        fragment: /** @type {any} */ (config).runSplit?.flat
+          ? flat(printFragment(config))
+          : printFragment(config),
         sources,
         still,
         groups: stillGroups(config),
@@ -497,7 +508,8 @@ export function createEngine(gl) {
     };
     gl.useProgram(p.program);
     if (!prep.bound) {
-      gl.uniformBlockBinding(p.program, gl.getUniformBlockIndex(p.program, "Runs"), 0);
+      const i = gl.getUniformBlockIndex(p.program, "Runs");
+      if (i !== gl.INVALID_INDEX) gl.uniformBlockBinding(p.program, i, 0);
       prep.bound = true;
     }
 
@@ -597,21 +609,32 @@ export function createEngine(gl) {
     const vertex = DRAW_VERTEX;
     /** @type {Map<string, Prepared>} */
     const byKinds = new Map();
+    // The shader's own probes: the pin read and the table's place as without runs; every print
+    // fragment a constant colour.
+    const shaderSplit = {
+      ...(!clip && { clip: false }),
+      ...(ask.pinFetch === false && { pinFetch: false }),
+      ...(ask.tableMath === false && { tableMath: false }),
+      ...(ask.flat && { flat: true }),
+    };
+    const runsPrep = (/** @type {number} */ k) =>
+      prepared({
+        ...base,
+        screens: kinds[k],
+        runDraw: true,
+        ...(Object.keys(shaderSplit).length > 0 && { runSplit: shaderSplit }),
+      });
     const preps = runs.map((_, k) => {
-      const key = kinds[k].join();
+      // A probe (v0): every run's draw with the print without runs' own program.
+      const key = ask.v0 ? "v0" : kinds[k].join();
       let pr = byKinds.get(key);
       if (!pr) {
-        pr = prepared({
-          ...base,
-          screens: kinds[k],
-          runDraw: true,
-          ...(!clip && { runSplit: { clip: false } }),
-        });
+        pr = ask.v0 ? prepared({ ...base, runs: 1 }) : runsPrep(k);
         byKinds.set(key, pr);
       }
       return pr;
     });
-    const run = /** @type {{plate: number, comp: string, hi?: string}} */ (preps[0].layout.run);
+    const run = /** @type {{plate: number, comp: string, hi?: string}} */ (runsPrep(0).layout.run);
     const depthFragment = runDepthFragment(run);
     const frags = [...new Set(preps.map((pr) => pr.fragment)), depthFragment, BASE_DEPTH_FRAGMENT];
     if (count) frags.push(COUNT_FRAGMENT);
@@ -663,7 +686,14 @@ export function createEngine(gl) {
         gl,
         () => {
           const baked = bake(base, { ...o.state, view: st0.textureView ?? o.state.view }, size);
-          const tb = tables(runs, o.state.yn ?? 1.6);
+          // A probe (tableTex false): the press's own table, its brick for every run.
+          const tb =
+            ask.tableTex === false
+              ? (() => {
+                  const one = tables([runs[0]], o.state.yn ?? 1.6);
+                  return { ...one, at: runs.map(() => one.at[0]) };
+                })()
+              : tables(runs, o.state.yn ?? 1.6);
           runs.forEach((r, k) => {
             const at = (k * stride) / 4;
             const f = /** @type {any} */ (r.frame);
@@ -682,7 +712,8 @@ export function createEngine(gl) {
               });
             const [bx, by, bz] = tb.at[probe === "pressTable" ? 0 : k];
             const info = at + up(drawBytes) / 4;
-            data.set([bz, r.mask ?? 0, bx, by], info);
+            // The print without runs reads its run's info as (0, tint, 0, 0).
+            data.set(ask.v0 ? [0, 1, 0, 0] : [bz, r.mask ?? 0, bx, by], info);
             drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
               rows(data, info + (1 + i * RUN_INK_VEC4) * 4, d, 0);
             });
@@ -879,6 +910,7 @@ export function createEngine(gl) {
       ...(ask.clip === false && { clip: false }),
       ...(ask.table === false && { table: false }),
       ...(ask.fold && modes.includes(3) && { fold: true }),
+      ...(ask.flat && { flat: true }),
     };
     const config = {
       ...base,

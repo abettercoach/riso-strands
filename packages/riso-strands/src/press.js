@@ -330,6 +330,8 @@ export class Press {
     this.plates = null;
     /** Internal, for A/Bs: which parts of the print's run work to leave out (drumroll runSplit, set by the artwork). @type {any} */
     this._runSplit = null;
+    /** Internal, a probe: the print made twice (set by the artwork). */
+    this._printTwice = false;
     /** The last print with runs' own screens printed the press's while their print compiles. */
     this._screensPending = false;
     /** Overlap colors of runs' own ink sets and papers, by set. @type {Map<string, number[][]>} */
@@ -780,7 +782,7 @@ export class Press {
     if (key !== this.lastKey || this._screensPending) {
       this.lastKey = key;
       if (plates) {
-        this.plateEngine().print({
+        const printing = {
           config: {
             inks: this.drums.length,
             screens: this.screens,
@@ -803,7 +805,10 @@ export class Press {
             width: Math.floor(this.cache.width * this.cache.density),
             height: Math.floor(this.cache.height * this.cache.density),
           },
-        });
+        };
+        this.plateEngine().print(printing);
+        // A probe (the artwork's _printTwice): the same print again, into the same target.
+        if (this._printTwice) this.plateEngine().print(printing);
         this._screensPending = this.plateEngine().status.pending;
       } else {
         /** @type {NonNullable<Press["printer"]>} */ (this.printer).draw(this.cache);

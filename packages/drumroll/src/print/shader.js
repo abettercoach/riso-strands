@@ -51,7 +51,7 @@ export const EFFECTS = /** @type {const} */ ([
  *   press's, in the Runs block. Default false.
  * @property {boolean} [runTexture] With runs, the runs are in the runs texture: more than the
  *   Runs block holds (blockHolds). Default false.
- * @property {{clip?: false, table?: false, fold?: true}} [runSplit] Internal, for A/Bs of what the
+ * @property {{clip?: false, table?: false, fold?: true, pinFetch?: false, tableMath?: false, flat?: true}} [runSplit] Internal, for A/Bs of what the
  *   print's run work costs: no clip reads; every pixel's colour from run 0's table (each the wrong
  *   picture); fold, an own sheet's rows folded on the CPU into two vec4s an ink (mode 3: cos and sin
  *   of the angle, cell, screen shown; the phase) instead of worked out per pixel.
@@ -467,13 +467,15 @@ void main() {
   // The run and the pinned mark from one read of the marks plate's texel (the plates may be
   // drawn smaller than the print).
   const mark = layout.run && layout.pin?.plate === layout.run.plate;
+  // A probe: drawn by run, the pin read as the print without runs reads it.
+  const pinMark = mark && !(drawn && split.pinFetch === false);
   if (drawn) {
     const t = `uPlate${/** @type {any} */ (layout.run).plate}`;
     s += `  int run = int(drawData[1].y + 0.5);
   vec4 runInfo = runData[0];
   int inks = int(runInfo.y + 0.5);
   ivec2 marks = textureSize(${t}, 0);
-${pinned && mark ? `  vec4 mk = texelFetch(${t}, ivec2(px * vec2(marks) / size), 0);\n` : ""}`;
+${pinned && pinMark ? `  vec4 mk = texelFetch(${t}, ivec2(px * vec2(marks) / size), 0);\n` : ""}`;
     // Near an edge (its own card's, or one over it) the spot an ink comes from may be another
     // run's; elsewhere it's this run's, and the clip needn't read.
     if (split.clip !== false)
@@ -514,7 +516,7 @@ ${Array.from(
   vec4 runInfo = runData[rb];
 `;
   if (pinned)
-    s += mark
+    s += pinMark
       ? `  float pin = step(0.5, mk.${/** @type {any} */ (layout.pin).comp});\n`
       : `  float pin = step(0.5, ${ch(/** @type {any} */ (layout.pin), "px / size")});\n`;
   if (bakes > 0) s += "  vec2 buv = (px * uBakeXf.x + uBakeXf.yz) / uBakeSize;\n";
@@ -550,7 +552,8 @@ ${Array.from(
       split.clip === false ? false : drawn ? "near" : true,
       own,
     );
-  s += mixSource(n, !!layout.run, split.table !== false);
+  // A probe (tableMath false): the table's place worked out as without runs (one ink set only).
+  s += mixSource(n, !!layout.run && split.tableMath !== false, split.table !== false);
   if (fx.has("paperTexture")) {
     const ph = boilsSheet ? `${nz("pu * 0.05 + A(oSheetPh)", "r")} * 0.4 + fine * 0.6` : baked.get("ph");
     s += `  float ph = ${ph};\n  lin = lin * (1.0 + A(fxPaperTexture) * 0.07 * (ph - 0.5));\n`;
