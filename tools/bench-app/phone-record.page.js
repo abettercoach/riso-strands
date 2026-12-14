@@ -29,6 +29,31 @@
   // engine=beta); this script runs after that and before the app's own scripts read it.
   const APPRUNS = new URLSearchParams(location.search).get("appruns") === "1";
   if (APPRUNS) /** @type {any} */ (globalThis).RISO_RUNS = true;
+  // ?deck=made: the app's own deck, its values given their own inks and screens as its deck maker
+  // allows (per drum an ink name or null, a screen { kind, lpi, angle } or null): every third value
+  // the deck's, the others in one of two ink sets and two screen kind combinations. The deck file
+  // the app fetches is rewritten here, in the page; the app isn't changed.
+  const DECK = new URLSearchParams(location.search).get("deck");
+  /** @type {Record<string, any[]>} */
+  const MADE = {
+    made: [
+      null,
+      { inks: ["blue", "fluorescentPink", null, null], screens: [{ kind: "elliptical", lpi: 24 }, { kind: "square" }, null, null] },
+      { inks: ["teal", null, "yellow", null], screens: [null, { kind: "dot", angle: 75 }, { kind: "bayer", lpi: 20 }, null] },
+    ],
+  };
+  if (DECK && MADE[DECK]) {
+    const own = MADE[DECK];
+    const fetch0 = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = async (/** @type {any} */ input, /** @type {any} */ init) => {
+      const res = await fetch0(input, init);
+      const u = String(input instanceof Request ? input.url : input);
+      if (!/(^|\/)decks\/default\.json(\?|$)/.test(u) || !res.ok) return res;
+      const deck = await res.json();
+      deck.values = deck.values.map((/** @type {any} */ v, /** @type {number} */ i) => ({ ...v, ...own[i % own.length] }));
+      return new Response(JSON.stringify(deck), { status: 200, headers: { "content-type": "application/json" } });
+    };
+  }
   /** The run options the app gave each placement, for an engine whose placements don't keep them. */
   const runOf = new WeakMap();
 
@@ -1690,6 +1715,7 @@ void main() { o = texture(t, v); }`,
   //                    A captured or played page is alone: its live connections never open.
   //   ?appruns=1       the app's per-card run features on (it turns them off under engine=beta);
   //                    every recording says whether they were on (appRuns) and each frame's runs.
+  //   &deck=made       the app's deck with values in their own inks and screens (see MADE above)
   //   &ab=runs         (with appruns=1) every run feature on and off in turn; ab=runsTint,
   //                    runsNumber, runsBand, runsPrint one part of them (the rest on).
   //   &ab=same         a switch that changes nothing (each flip as above): the A/A.
@@ -2444,6 +2470,7 @@ void main() { o = texture(t, v); }`,
       called: now(),
       at: new Date().toISOString(),
       href: location.href,
+      deck: DECK && MADE[DECK] ? DECK : null,
       ua: navigator.userAgent,
       window: [innerWidth, innerHeight],
       dpr: devicePixelRatio,
