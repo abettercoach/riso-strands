@@ -1,4 +1,4 @@
-# ADR-NNNN: The print reads its still fields live: nothing is baked
+# ADR-0021: The print reads its still fields live: nothing is baked
 
 - **Status:** Accepted, 2026-12-12
 - **Deciders:** Owner

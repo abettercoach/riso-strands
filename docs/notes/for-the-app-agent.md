@@ -74,7 +74,8 @@ from two series earlier the same day; the phone drifts a frame or two a second b
   the owner for the zip). The two scripts are `riso-strands.js` and `riso-strands-artwork.js`.
 - Nothing changes in the API or in the picture: the plates come out byte for byte the same.
   What's in it: `CHANGELOG.md` in the zip.
-- It is a side line (branch `next/fresh`), not a beta.
+- It was a side line then (branch `next/fresh`), not a beta. Since 2026-12-15 the fresh line is
+  the library's `main`.
 
 ### 2. Make the canvas plain: one line
 
