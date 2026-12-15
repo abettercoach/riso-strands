@@ -5,11 +5,15 @@ and for humans. Keep it short. If a fact is load-bearing, it belongs here or in 
 from here, not in one tool's private memory.
 
 ## What riso-strands is
-riso.strands: a p5.js 2.x library, built with p5.strands, that gives sketches a real-time
-risograph look on the GPU. It recreates everything p5.riso does and goes further: measured ink
-color with print order and trapping, misregistration, paper and ink texture, physical units,
-600 dpi export, and riso parameters you can animate every frame. For creative coders, and as the
-base for interactive pages with a riso look (first user: abetter-inventory).
+riso.strands, to be renamed drumroll (ADR-0020): a real-time risograph look for the web, on the GPU: measured ink color with print
+order and trapping, misregistration, halftone screens, paper and ink texture, physical units, and riso
+settings you can animate every frame. For p5.js 2.x. Inspired by p5.riso, by Sam Lavigne and Tega
+Brain. For creative coders, and as the base
+for interactive pages with a riso look. Not yet: image separation (branch `feat/images-1a`), 600 dpi
+export.
+
+This repo is the private working copy. The public repo, `drumroll`, is a fresh one made from it,
+without the agent and working files (`docs/decisions/NNNN-public-repo.md`).
 
 Current design: `docs/architecture.md` · Decisions: `docs/decisions/` ·
 How we work: `docs/process/working-agreement.md`

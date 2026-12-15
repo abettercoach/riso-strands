@@ -76,12 +76,14 @@ first time → seen again:
   run of the card whose paper covers it; depth from the paper's interior), and small type (under
   about 12 px per em) is drawn as exact-size coverage masks without ink spread, which is under a
   pixel there. Evidence: the recorded sessions' workload (`tools/bench-app/workload.mjs`).
+- 2026-12-15: the public repo is a new one named `drumroll`, and this one stays the private working
+  copy (`NNNN-public-repo.md`). The description no longer says "built with p5.strands" (only the
+  press's own drums still print through it) and names p5.riso's authors.
 
 ## Still open (owner decides as each step reaches it)
 - New dependencies: msdfgen as WebAssembly; optionally twgl.js and rbush.
 - The look:
   - whether the lookup table's 8-bit filtering passes a ΔE check.
-- AGENTS.md's description ("built with p5.strands") and the repo's name.
 
 ## Consequences
 - The cost of a moving frame stops depending on what's hidden, and first appearances stop costing a
