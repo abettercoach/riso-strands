@@ -4,7 +4,7 @@
 //
 //   node tools/bench-app/print-bench.mjs --port=8105 [--at=17] [--query=deck=made] [--K=40] [--N=5]
 //     [--rounds=8] [--only=V0,V2] [--sources=<dir>] [--out=<file.json>]
-//   node tools/bench-app/print-bench.mjs --port=8105 --profile [--frames=300] [--out=<file.json>]
+//   node tools/bench-app/print-bench.mjs --port=8105 --profile [--frames=300] [--base=V0] [--out=<file.json>]
 //
 // --profile: a CPU profile of frames as when a card moved (the artwork drawn and printed), per
 // variant (V0 no runs, V1 per pixel, V2 by run), and each function's own time, V2 against V1.
@@ -265,9 +265,10 @@ if (opt.profile) {
     res[v.name] = { frameMs: ms, self };
     console.log(`${v.name} ${v.what}: ${r3(ms)} ms a frame (artwork drawn, printed, GPU waited for)`);
   }
-  const keys = new Set([...Object.keys(res.V1.self), ...Object.keys(res.V2.self)]);
-  const diff = [...keys].map((k) => [k, (res.V2.self[k] ?? 0) - (res.V1.self[k] ?? 0), res.V2.self[k] ?? 0]).sort((a, b) => Math.abs(+b[1]) - Math.abs(+a[1]));
-  console.log("own time a frame, ms: V2 − V1 (V2)");
+  const base = opt.base ?? "V1";
+  const keys = new Set([...Object.keys(res[base].self), ...Object.keys(res.V2.self)]);
+  const diff = [...keys].map((k) => [k, (res.V2.self[k] ?? 0) - (res[base].self[k] ?? 0), res.V2.self[k] ?? 0]).sort((a, b) => Math.abs(+b[1]) - Math.abs(+a[1]));
+  console.log(`own time a frame, ms: V2 − ${base} (V2)`);
   for (const [k, d, v2] of diff.slice(0, 30)) console.log(`  ${r3(+d) >= 0 ? "+" : ""}${r3(+d)} (${r3(+v2)})  ${k}`);
   if (opt.out) fs.writeFileSync(opt.out, JSON.stringify(res));
   await browser.close();

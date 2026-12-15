@@ -256,11 +256,12 @@
   }
 
   // With ?profile in the address: every method of p5's classes, the engine's objects and the two
-  // canvas contexts is counted and timed during the artwork draw (its own time, without the methods
-  // it calls). It slows the draw, so a profiled recording says where the time goes, not how much.
+  // canvas contexts is counted and timed during the artwork draw and the print (its own time,
+  // without the methods it calls; the print's keys start "print "). It slows both, so a profiled
+  // recording says where the time goes, not how much.
   const PROFILE = new URLSearchParams(location.search).has("profile");
   /** @type {any} */
-  const prof = { on: false, n: {}, self: {}, stack: [], draws: 0, ms: 0 };
+  const prof = { on: false, phase: "", n: {}, self: {}, stack: [], draws: 0, ms: 0, prints: 0, printMs: 0 };
   const profiled = new Set();
   const profile = (/** @type {string} */ tag, /** @type {any} */ P) => {
     if (!P || profiled.has(P)) return;
@@ -270,9 +271,10 @@
       const d = Object.getOwnPropertyDescriptor(P, k);
       if (!d || typeof d.value !== "function" || !d.writable) continue;
       const f = d.value;
-      const key = `${tag}.${k}`;
+      const name = `${tag}.${k}`;
       P[k] = function (/** @type {any[]} */ ...a) {
         if (!prof.on) return f.apply(this, a);
+        const key = prof.phase + name;
         const fr = { t: now(), kids: 0 };
         prof.stack.push(fr);
         try {
@@ -418,6 +420,15 @@
         // Held, a frame the app prints without drawing the artwork (nothing moving) draws it too.
         if (f && hold.k >= 0 && !f.artCalls) R.art?.draw();
         const renders = press.renders;
+        const root = { t: 0, kids: 0 };
+        if (PROFILE) {
+          // The print engine's own methods (made by the first print).
+          if (press.engine) profile("press.engine", press.engine);
+          prof.on = true;
+          prof.phase = "print ";
+          prof.stack.length = 0;
+          prof.stack.push(root);
+        }
         const t = now();
         let out;
         try {
@@ -428,6 +439,8 @@
             builtIn.compiles = press.engine.stats.compiles;
           }
         } catch (e) {
+          prof.on = false;
+          prof.phase = "";
           if (f) {
             f.print += now() - t;
             f.printCalls++;
@@ -436,6 +449,13 @@
           throw e;
         }
         const t1 = now();
+        if (PROFILE) {
+          prof.on = false;
+          prof.phase = "";
+          prof.prints++;
+          prof.printMs += t1 - t;
+          prof.self["print (the engine's own code)"] = (prof.self["print (the engine's own code)"] || 0) + (t1 - t) - root.kids;
+        }
         if (f) {
           f.print += t1 - t;
           f.printCalls++;
@@ -1781,6 +1801,10 @@ void main() { o = texture(t, v); }`,
     .sort((a, b) => a - b);
   const HOLD_MS = (Number(Q.get("holdfor")) || 15) * 1000;
   const HOLD_FLIP = 8;
+  // ?getters=1: once the recording ends, each GL state read the engine makes timed on this device,
+  // just after an artwork draw (when a read that goes to the GPU process waits for what it hasn't
+  // taken in yet) and straight after that, a frame apart (rec.getters, and a note).
+  const GETTERS = Q.has("getters");
   const hold = { k: -1, next: 0, frame: 0, start: 0, zooms: /** @type {number[]} */ ([]) };
   const stage = { start: 8000, seconds: Number(Q.get("seconds")) || 30, series: Q.get("series") || Date.now().toString(36), on: false, begun: false, over: !STAGED, late: false, hold: 0, next: 0, fired: 0, missed: 0, drawn: 0, seeded: 0, want: null, against: "", marks: [], script: null, failed: "", after: null, said: "" };
 
@@ -2692,6 +2716,8 @@ void main() { o = texture(t, v); }`,
     prof.self = {};
     prof.draws = 0;
     prof.ms = 0;
+    prof.prints = 0;
+    prof.printMs = 0;
     R.rec = rec;
     // Every animation frame's start (the time the browser gives all of a frame's callbacks).
     let shown = -1;
@@ -2734,10 +2760,50 @@ void main() { o = texture(t, v); }`,
     printCheck(rec);
     platesCheck(rec);
     if (PROFILE) {
-      const keys = Object.keys(prof.self).sort((x, y) => prof.self[y] - prof.self[x]).slice(0, 60);
-      rec.profile = { draws: prof.draws, ms: r1(prof.ms), rows: keys.map((k) => [k, prof.n[k] ?? prof.draws, r1(prof.self[k])]) };
+      const keys = Object.keys(prof.self).sort((x, y) => prof.self[y] - prof.self[x]).slice(0, 120);
+      rec.profile = { draws: prof.draws, ms: r1(prof.ms), prints: prof.prints, printMs: r1(prof.printMs), rows: keys.map((k) => [k, prof.n[k] ?? (k.startsWith("print ") ? prof.prints : prof.draws), r1(prof.self[k])]) };
     }
-    save(rec);
+    if (GETTERS && R.art) getters(rec).then(() => save(rec));
+    else save(rec);
+  };
+  const getters = async (/** @type {any} */ rec) => {
+    say("Timing state reads…");
+    const art = R.art;
+    const gl = /** @type {WebGL2RenderingContext} */ (art.p.drawingContext);
+    const px = new Uint8Array(4);
+    const names = ["COLOR_WRITEMASK", "DEPTH_WRITEMASK", "DEPTH_FUNC", "BLEND_EQUATION_RGB", "BLEND_SRC_RGB", "VIEWPORT", "CURRENT_PROGRAM", "ACTIVE_TEXTURE", "TEXTURE_BINDING_2D", "UNPACK_ALIGNMENT", "UNIFORM_BUFFER_BINDING"];
+    /** @type {[string, () => any][]} */
+    const reads = [...names.map((n) => /** @type {[string, () => any]} */ ([n, () => gl.getParameter(/** @type {any} */ (gl)[n])])), ["isEnabled(DEPTH_TEST)", () => gl.isEnabled(gl.DEPTH_TEST)], ["getIndexedParameter(UNIFORM_BUFFER_BINDING, 0)", () => gl.getIndexedParameter(gl.UNIFORM_BUFFER_BINDING, 0)], ["none", () => 0]];
+    /** @type {Record<string, [number, number]>} */
+    const out = {};
+    const N = 40;
+    try {
+      for (const [name, read] of reads) {
+        let after = 0;
+        let again = 0;
+        for (let i = 0; i < N; i++) {
+          art.moved();
+          art.draw();
+          const t0 = now();
+          read();
+          const t1 = now();
+          read();
+          const t2 = now();
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          after += t1 - t0;
+          again += t2 - t1;
+          await new Promise((ok) => setTimeout(ok, 0));
+        }
+        out[name] = [Math.round((after / N) * 1000), Math.round((again / N) * 1000)];
+      }
+    } catch (e) {
+      rec.errors.push(`getters: ${e}`);
+    }
+    rec.getters = out;
+    const text = `µs a read (mean of ${N}; the clock's step makes one read's figure coarse), just after the artwork's draw / straight after  ${location.href}  engine ${riso.VERSION}\n${Object.entries(out)
+      .map(([k, [a, b]]) => `  ${String(a).padStart(6)} ${String(b).padStart(6)}  ${k}`)
+      .join("\n")}`;
+    await note({ kind: "getters", text, getters: out, js: rec.js, ua: navigator.userAgent });
   };
   // With ?parts in the address: a second button measures the frame on screen, drawn by the artwork's
   // own passes whole and with parts left out (type, then everything but the cards' papers, then
