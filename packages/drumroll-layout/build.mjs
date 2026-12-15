@@ -1,5 +1,5 @@
 // Builds drumroll-layout: an ES module for npm, and a single file that adds
-// `riso.artwork` to the global `riso` (load it after drumroll-p5.js). Run with `just build`.
+// `riso.artwork` to the global `riso` (src/global.js). Run with `just build`.
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { build, context } from "esbuild";
@@ -64,12 +64,7 @@ const common = {
   // Only HarfBuzz's loader for Node asks for these; never reached in a browser.
   external: ["module", "fs", "path", "url"],
 };
-const global = {
-  ...common,
-  format: "iife",
-  globalName: "__risoArtwork",
-  footer: { js: "(globalThis.riso ??= {}).artwork = __risoArtwork.artwork;" },
-};
+const global = { ...common, entryPoints: ["src/global.js"], format: "iife" };
 const outputs = [
   { ...common, format: "esm", outfile: "dist/drumroll-layout.esm.js" },
   { ...global, outfile: "dist/drumroll-layout.js" },
