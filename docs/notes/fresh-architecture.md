@@ -1,13 +1,17 @@
 # A fresh architecture: proposal
 
-> **Settled since (owner, 2026-12-11), see `docs/decisions/NNNN-drumroll-packages-and-frame.md`:**
+> **Settled since (owner, 2026-12-11), see `docs/decisions/0020-drumroll-packages-and-frame.md`:**
 > - Three packages, not four:
 >   - `drumroll` is the core: riso-ink and riso-press below, as modules, with prepress as a module too;
 >   - `drumroll-p5` replaces riso-strands;
 >   - `drumroll-layout` replaces riso-artwork.
 > - The names below are the proposal's placeholders.
 
-> **Where it stands (2026-12-14).** Built on the local branch `next/fresh` (not pushed; 85 commits
+> **Where it stands (2026-12-15).** The fresh line is `main` (PR #203): 0.3.0-fresh.6, with the
+> run features rebuilt on it and measured with the app's run features on (`runs-on-fresh.md`,
+> `packages/riso-strands/CHANGELOG.md`). The paragraph below is how it stood the day before.
+
+> **Where it stood (2026-12-14).** Built on the local branch `next/fresh` (not pushed; 85 commits
 > ahead of `main` when written) and released for the app to try as 0.3.0-fresh.4 and 0.3.0-fresh.5
 > (`packages/riso-strands/CHANGELOG.md`; what the app should take is in `for-the-app-agent.md`).
 > Speed work stopped there by the owner's choice. On the owner's iPhone, in the app's scripted

@@ -56,6 +56,27 @@
       { inks: ["blue", "fluorescentPink", null, null], screens: [{ kind: "elliptical", lpi: 24 }, { kind: "square" }, null, null] },
       { inks: ["teal", null, "yellow", null], screens: [null, { kind: "dot", angle: 75 }, { kind: "bayer", lpi: 20 }, null] },
     ],
+    // ?deck=mix: every card its own four inks and four screens (for a look, not a measure).
+    mix: [
+      ["blue", "fluorescentPink", "yellow", "black", "dot", 28, 45, "elliptical", 24, 75, "line", 30, 0, "grain", 0, 0],
+      ["teal", "orange", "sunflower", "burgundy", "square", 26, 15, "dot", 32, 75, "bayer", 20, 0, "line", 24, 45],
+      ["purple", "fluorescentOrange", "mint", "midnight", "elliptical", 22, 30, "grain", 0, 0, "dot", 28, 15, "square", 30, 75],
+      ["hunterGreen", "brightRed", "flatGold", "indigo", "line", 26, 60, "square", 24, 15, "grain", 0, 0, "dot", 30, 45],
+      ["burgundy", "skyBlue", "fluorescentYellow", "black", "dot", 34, 15, "line", 22, 45, "elliptical", 26, 75, "bayer", 18, 0],
+      ["midnight", "scarlet", "aqua", "brown", "bayer", 22, 0, "elliptical", 28, 45, "dot", 24, 75, "grain", 0, 0],
+      ["crimson", "cornflower", "apricot", "spruce", "grain", 0, 0, "dot", 26, 15, "square", 28, 45, "line", 32, 75],
+      ["brown", "fluorescentGreen", "violet", "marineRed", "square", 30, 45, "bayer", 24, 0, "line", 26, 15, "dot", 22, 75],
+      ["indigo", "melon", "lightLime", "plum", "line", 32, 30, "dot", 22, 60, "grain", 0, 0, "elliptical", 28, 15],
+      ["black", "fluorescentRed", "turquoise", "copper", "dot", 26, 75, "square", 30, 30, "elliptical", 22, 60, "bayer", 20, 0],
+      ["marineRed", "lagoon", "bubbleGum", "forest", "elliptical", 30, 15, "line", 28, 75, "dot", 34, 45, "grain", 0, 0],
+      ["spruce", "pumpkin", "orchid", "slate", "square", 24, 60, "grain", 0, 0, "bayer", 22, 0, "dot", 28, 30],
+    ].map((c) => ({
+      inks: c.slice(0, 4),
+      screens: [0, 1, 2, 3].map((i) => {
+        const [kind, lpi, angle] = c.slice(4 + 3 * i, 7 + 3 * i);
+        return { kind, ...(lpi && { lpi }), ...(kind !== "grain" && { angle }) };
+      }),
+    })),
   };
   if (DECK && MADE[DECK]) {
     const own = MADE[DECK];
@@ -1452,6 +1473,7 @@ void main() { o = texture(t, v); }`,
   // engine with those styles): posterize into five drums and bare paper, so a pixel reads two
   // separation textures; channels into four drums, one texture. The swatches are one a drum.
   const PICSTYLE = new URLSearchParams(location.search).get("picstyle") ?? "ink";
+  const PICSPACE = new URLSearchParams(location.search).get("picspace") === "1";
   /** @type {Record<string, any>} */
   const PICSW = Object.fromEntries([0, 1, 2, 3, 4].map((i) => [`pic${i}`, { inks: { [i]: 1 } }]));
   /** A picture's separation: the card's own swatch for one ink, the drums' swatches for several. */
@@ -1613,7 +1635,10 @@ void main() { o = texture(t, v); }`,
           for (const b of type) over += Math.max(0, Math.min(x + w, b[2]) - Math.max(x, b[0])) * Math.max(0, Math.min(y + h, b[3]) - Math.max(y, b[1]));
           if (over < least) [least, best] = [over, [x, y]];
         }
-        if (swatch && face.w > 0) {
+        // ?picspace=1: a card where the picture would cover its type goes without one.
+        const crowded = PICSPACE && least > 0.02 * w * h;
+        if (crowded) picNote("a card left without a picture: it would cover its type");
+        else if (swatch && face.w > 0) {
           const r2 = (/** @type {number} */ v) => Math.round(v * 100) / 100;
           face.items.push({ type: "image", image: "picture", x: r2(best[0]), y: r2(best[1]), w: r2(w), h: r2(h), fit: "cover", corner: r2(face.w * 0.015), separation: picSep(swatch) });
           if (PICSTYLE !== "ink") doc.swatches = { ...doc.swatches, ...PICSW };

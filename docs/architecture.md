@@ -5,9 +5,16 @@ The *why* behind each part is in the linked ADR.
 
 Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-options.md`.
 
-## Packaging *(ADR-0004)*
-- npm package **`riso-strands`** (`packages/riso-strands/`, private until M4), in a pnpm workspace
-  with **`riso-strands-artwork`** (`packages/artwork/`, ADR-0011), which also covers type (#12).
+## Packaging *(ADR-0004, ADR-0020)*
+- Three packages in a pnpm workspace, all private until the repo goes public:
+  - **`drumroll`** (`packages/drumroll/`, no p5): the colour model (`color/`), the artwork passes
+    (`draw/`) and the print engine in WebGL2 with GLSL (`print/`). It shares the host's GL context
+    and puts back the state it changes. Bundled into the two builds below; not published alone yet.
+  - **`riso-strands`** (`packages/riso-strands/`): the press API, as a p5 add-on.
+  - **`riso-strands-artwork`** (`packages/artwork/`, ADR-0011): placed objects as data, type
+    (#12), hit testing.
+
+  ADR-0020 names them `drumroll`, `drumroll-p5` and `drumroll-layout`; the renaming isn't done.
 - JS (ESM) + JSDoc types. Builds: `dist/riso-strands.esm.js` for npm, and
   `dist/riso-strands.js` / `.min.js` as one file for the p5 web editor, exposing the global `riso`.
 - p5 is a peer dependency (`>=2.4.0 <3`), never imported. The library attaches with
@@ -70,17 +77,26 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
 
 ## Artwork *(ADR-0011, `docs/artwork-schema.md`)*
 - `riso.artwork(press, { fonts, defaultFont })` places artwork (the schema's JSON, parsed once)
-  on the sheet or pinned: `art.place(artwork, { x, y, scale, rotate, pinned })`, `placed.move()`,
-  `art.order()`, then `art.draw()` before `press.print()`. It draws into `drum.framebuffer` and
-  calls `touch()`; skipped when nothing changed.
-- Each frame that changed: the placements are flattened into instances (one per shape, line
-  segment or piece of type), 36 numbers each in drawing coordinates, packed one number per 8-bit
-  texel (sign, 6-bit exponent, 17-bit mantissa: float textures aren't everywhere). Instances of
-  the same ink are batched, keeping the stacking (a 64×64 grid of turned boxes decides when an
-  instance can join an earlier batch). Then per drum, one pass draws every batch that inks it:
-  `model(quad, count)` with one p5.strands shader, the amount, overlap and pinned mark as
-  uniforms, and p5's blend modes for cover (BLEND), add (LIGHTEST) and invert (EXCLUSION).
-- The shader: distances for rect, ellipse, triangle, outlines and round-ended segments (hard
+  on the sheet or pinned: `art.place(artwork, { x, y, scale, rotate, pinned, run })`,
+  `placed.move()`, `art.order()`, then `art.draw()` before `press.print()`. It draws the press's
+  plates whole (ADR-0020); skipped when nothing changed. A drum's own buffer (`drum.framebuffer`,
+  `drum.marks`) gets its plate only when something reads it or draws into the drum.
+- Each frame that changed: the placements are flattened into instance rows (one per shape, line
+  segment or glyph, 36 floats in drawing coordinates; a placement that hasn't changed keeps its
+  rows), batched keeping the stacking, and sent as instanced vertex attributes; a group's masks go
+  in a float texture. drumroll's artwork passes (`drumroll/draw`) draw them:
+  - **Pass 1** draws each card's paper (a knockout that clears every drum) into a depth buffer,
+    nearest first, so pass 2 skips what a later card hides. A whole, plain paper is settled there
+    inside its inset and not shaded again.
+  - **Pass 2** draws every shape and glyph once, in order, into every plate at once (multiple
+    render targets): one plate per ink (its coverage and the stencil's cut), then a marks plate
+    (the pinned mark, and the run). The blend gives the mode (cover, add, invert); each pixel works
+    out only what its own shape needs. Where the GPU has too few draw buffers for an ink each and
+    the marks, the plates are drawn in groups.
+  - The old way, one p5.strands pass per drum (`render.js`, ADR-0011), stays behind an internal
+    switch (`art._plates`) for comparisons.
+- The shape shader (`drumroll/draw/glsl.js`, ported from the artwork package's p5.strands one):
+  distances for rect, ellipse, triangle, outlines and round-ended segments (hard
   edges, hairlines antialiased); overlap and holdback move the edge by distance; gradients set the
   amount; the 14 cut patterns set the coverage; frames clip (turned, round corners); a group's
   masks (rect, ellipse, triangle) clip to their union from a second packed texture.
@@ -109,6 +125,12 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   because a stamp's field reaches past its text's largest move (⅛, ¼ or ½ em, part of its key; tiles
   get margins as wide as the move); beyond ½ em the edge moves ½ em. Type's quads aren't enlarged by
   the move, so tiles meet at their edges.
+- Paths (ADR-0019; accepted, not built yet): a `path` object holds SVG path data and is stamped as
+  a glyph is, keyed by its data, fill rule and stroke, through the same levels, MTSDF and worker:
+  even-odd contours turned by nesting depth first (a self-crossing even-odd path stamped from the
+  browser's own fill), a stroked path's stamp the distance to its line (a round pen). Edge `"cut"`
+  by default, as type. `riso.artwork.fromSVG(text, { inks })` turns an SVG file into paths, its
+  colours into ink amounts; only geometry is read.
 - Type today (line stamps, ADR-0016): laid out once per text and font with the 2D canvas (`measureText`), in artwork units;
   each line drawn whole, white on black, then turned into a signed distance field (`distance.js`,
   from tiny-sdf) in the atlas (`atlas.js`: a p5.Image in shelves, uploaded when a stamp is added).
@@ -127,25 +149,40 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   stamp with no room is set a level below, alone. Gray bars only below `redactedBelow` (8 device px
   per em). Overlap on type takes the max or min over a ring.
 - The stencil (ADR-0016): each object's `stencil` (type and hairlines cut by default) rides in the
-  instance row; after each drum's ink, the same batches draw its marks layer, always covering: red
-  the cut coverage, green pinned.
+  instance row; its cut coverage is written beside the ink's coverage in each plate, always
+  covering, and the pinned mark in the marks plate.
+- **Runs** (0.3.0-fresh.6; the names come from the runs draft,
+  `NNNN-cards-printed-as-separate-runs.md`): a placement printed as its own run, as a card printed
+  separately and laid on the others. `run: { tint, inks, screens, registration, paper, ownSheet }`
+  in `art.place()` or `placed.move()`. Every instance carries its placement's run and tint; a
+  second step of pass 1 writes each paper's run up to its edge into the marks plate (16 bits), so
+  a pixel prints as the run of the top paper on it, and an overlay in some inks leaves the pixel to
+  the card under it. The print reads the run at each pixel and takes that run's inks (its own
+  block of the overprint table, measured on its paper), screens and registration from a uniform
+  block. Each run is printed by its own draw; the clip that keeps a run's ink on its paper runs only
+  in a band round its edges. Any number of runs.
 - Hit testing and bounds run on the CPU with the same geometry (`hit.js`).
-- 150 cards (900 instances, 420 batches) turning every frame: 4.6 ms draw + print on the M5 Pro.
 
 ## How a frame works
-1. **The sketch draws into drums.** Each drum (one ink) holds grayscale coverage in a
-   `p5.Framebuffer` (white = full ink), drawn with ordinary p5 calls in instance mode. Up to 6
-   drums in M1. *(ADR-0003)* Shapes are drawn once into shared antialiased sheets (4× MSAA by
-   default); the writes wait on their drum, in call order, and each drum gets one pass that
-   applies them all when the print (or `drum.framebuffer`) needs it. Each write's sheet, channel,
-   mode, amount or gradient, and pinned mark are uniforms, so that pass's shader depends only on
-   the number of writes and which ones erode or grow (`overlap`) (#47). A phone pays about 1 ms
-   per switch of drawing target, so a frame switches a few times rather than once per swatch per
-   drum (`src/print/compose.js`).
+1. **The separations are drawn**, one of two ways:
+   - **Artwork onto plates**, by drumroll's two passes (above), every frame, whole: no separation
+     cache, and pixels a later card hides aren't shaded. *(ADR-0020)*
+   - **The sketch into drums.** Each drum (one ink) holds grayscale coverage in a
+     `p5.Framebuffer` (white = full ink), drawn with ordinary p5 calls in instance mode. Up to 6
+     drums in M1. *(ADR-0003)* Shapes are drawn once into shared antialiased sheets (4× MSAA by
+     default); the writes wait on their drum, in call order, and each drum gets one pass that
+     applies them all when the print (or `drum.framebuffer`) needs it. Each write's sheet, channel,
+     mode, amount or gradient, and pinned mark are uniforms, so that pass's shader depends only on
+     the number of writes and which ones erode or grow (`overlap`) (#47). A phone pays about 1 ms
+     per switch of drawing target, so a frame switches a few times rather than once per swatch per
+     drum (`src/print/compose.js`).
 2. **The CPU updates the ink colors** only when inks, print order or density change: the color
-   of every overlap (2^N for N drums), from measured spectra with print order and trapping.
+   of every overlap (2^N for N drums), from measured spectra with print order and trapping; for
+   the print from plates, an overprint table with a block per run's ink set and paper.
    *(ADR-0003)*
-3. **The print shader runs once, drawn straight to the canvas** (no `filter()`). Per pixel it:
+3. **The print shader runs once, drawn straight to the canvas** (no `filter()`). From plates it is
+   drumroll's engine (GLSL ES 3.00, compiled per configuration); the press's own print (drums
+   drawn with p5) is the p5.strands shader (`src/print/source.js`). Per pixel it:
    - applies misregistration
    - reads each drum's coverage and screens it into dots or another screen
    - applies the texture effects
@@ -162,7 +199,7 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
    so the print is the same far from the origin as near it.
    - **Printed from plates** (artwork, drumroll's print): nothing is baked. On an iPhone 15 a print
      costs 1.4 ms with every field read live against 1.6–2.0 baked, and each bake cost 25–45 ms,
-     twice a second while zooming. *(the still-fields ADR)*
+     twice a second while zooming. *(ADR-0021)*
    - **The press's own print** (drums drawn with p5) still bakes the fields that don't boil, with
      p5's `noise()` in sheet space, at a power-of-two scale at or below the view's zoom, over the
      view plus a margin; they're baked again when the view leaves that area, crosses a zoom step,
@@ -175,12 +212,14 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
 
 | Piece | Language | Role | Decided in |
 |---|---|---|---|
-| Color model | JS (no p5) | Ink spectra → overlap colors (Neugebauer); later a spectral-12 path for >6 drums | ADR-0003 |
-| Shader generator | JS + p5.strands | Builds the print and bake shaders per configuration (drum count, screens, effects, what boils) | ADR-0003 |
+| Color model | JS (no p5), `drumroll/color` | Ink spectra → overlap colors (Neugebauer); later a spectral-12 path for >6 drums | ADR-0003 |
+| Print engine | JS + GLSL, `drumroll/print` | Prints the plates: the print shader per configuration, the overprint table, runs, texture fields read live | ADR-0020, ADR-0021 |
+| Artwork passes | JS + GLSL, `drumroll/draw` | Card papers into depth, then every shape and glyph into every plate | ADR-0020 |
+| Shader generator | JS + p5.strands | The press's own print (drums drawn with p5): print and bake shaders per configuration (drum count, screens, effects, what boils) | ADR-0003 |
 | Drums | p5 | One `p5.Framebuffer` per ink, drawn by the sketch | ADR-0003 |
 | Texture fields | p5.strands | Bake pass for static fields; GPU-generated noise texture for animated ones; precomputed blue noise for the grain screen; tables for the elliptical dot and bayer dither (`src/print/screens.js`) | ADR-0003 |
 | Export | JS | Tiled render + readback | ADR-0003 |
-| Artwork | JS + p5.strands | Objects as data (shapes, type, patterns, gradients, frames, masks, knockout and trap) drawn into the drums with p5 instancing; type via the 2D canvas | ADR-0011 |
+| Artwork | JS | Objects as data (shapes, type, patterns, gradients, frames, masks, knockout and trap, runs), flattened into rows for the artwork passes; type shaped with HarfBuzz | ADR-0011, ADR-0020 |
 | Color-data scripts | Python (colour-science 0.4.7) | Produce the ink spectra (`reference/riso-handoff/color-data/`) | handoff |
 
 ## Data

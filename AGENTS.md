@@ -18,9 +18,9 @@ Start with `reference/riso-handoff/HANDOFF.md` (everything learned while prototy
 `docs/notes/engines-and-options.md` (the two existing engines and p5.riso's feature list).
 
 ## Hard rules
-1. **Clean room for p5.riso.** Its license (Anti-Capitalist License) isn't open source and isn't
-   compatible with MIT. Never copy or paraphrase its code. Its docs and examples may be read for
-   the feature list. Credit it as inspiration.
+1. **Clean room for p5.riso.** Never copy or paraphrase its code. riso.strands is under the same
+   Anti-Capitalist license (ADR-0022), but copying would keep it from ever moving to MIT. Its docs
+   and examples may be read for the feature list. Credit it as inspiration.
 2. **Licenses before anything goes public.** Wherever the ink table ships, credit the measured
    spectra (Studio Tillack Knöll, Sven Tillack: Exploriso; MIT by permission) and riso-colors (MIT):
    `packages/riso-strands/NOTICE.md`, ADR-0012. The rest of the check is #8.
@@ -55,11 +55,14 @@ Start with `reference/riso-handoff/HANDOFF.md` (everything learned while prototy
 Tool versions are pinned in `mise.toml` (ADR-0002). First-time setup: `docs/process/dev-setup.md`.
 GitHub access and tokens: `docs/process/github-setup.md`.
 
+License: Anti-Capitalist Software License v1.4 (`LICENSE`, ADR-0022); parts by others keep theirs
+(`NOTICE.md`).
+
 Stack (ADR-0004): **JavaScript (ESM) with JSDoc types**, type-checked by TypeScript; p5.js 2.x
 as a peer dependency (`>=2.4.0 <3`, tested on 2.4.0) and p5.strands; pnpm workspace; esbuild
 builds an npm module and a single file (global `riso`); Biome lints and formats; `node:test` for
 unit tests and Playwright for browser tests. The color-data scripts are Python (colour-science
-0.4.7, uv). How a frame works: `docs/architecture.md` (ADR-0003).
+0.4.7, uv). How a frame works: `docs/architecture.md` (ADR-0003, ADR-0020).
 
 ## Commands
 Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`).
@@ -82,9 +85,12 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | Path | What |
 |---|---|
 | `packages/riso-strands/` | The library: `src/` (never imports p5; adds no p5 prototype methods), `test/` (unit), `test/browser/` (Playwright) |
+| `packages/drumroll/` | The engine (ADR-0020), no p5: colour model, artwork passes and print in WebGL2; bundled into the builds |
+| `packages/artwork/` | Placed artwork as data, type and hit testing (ADR-0011); draws through drumroll |
 | `examples/` | Example sketches, served by `just dev` |
-| `tools/color-data/` | Python reference for the color model (uv, colour-science 0.4.7): writes `src/color/data.js` and the test fixtures |
-| `tools/blue-noise.mjs` | Writes the grain screen's blue-noise map (`src/print/blue-noise.js`) |
+| `tools/color-data/` | Python reference for the color model (uv, colour-science 0.4.7): writes `packages/drumroll/src/color/data.js` and the test fixtures |
+| `tools/blue-noise.mjs` | Writes the grain screen's blue-noise map (`packages/drumroll/src/print/blue-noise.js`) |
+| `tools/bench-app/`, `tools/*-ab/`, `tools/gpu-costs/` | Speed work on an app's recorded sessions, on the Mac and the phone (`just bench-app`; not in CI) |
 | `reference/riso-handoff/` | The prototype handoff bundle: HANDOFF.md, Riso Room, the prototype shader, color-data scripts, exploratory tests. **Read-only.** |
 | `spikes/` | One folder per M0 spike, each with a README (what it tried, what it showed) |
 | `docs/notes/` | Working notes, not decisions (e.g. `engines-and-options.md`) |

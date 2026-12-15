@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.3.0-fresh.6 (2026-12-15), side line (next/fresh): not a beta
+
+Runs on the fresh line: a placement printed as its own run, as a card printed separately and laid
+on the others. Everything the runs line (0.3.0-runs.13) printed, now drawn the fresh way, every
+frame whole. A run is given with `art.place(artwork, { run })` or `placement.move({ run })`:
+
+- `tint`, 0 to 1: every ink amount multiplied, as printing with less ink (it printed before too).
+- `inks`: its own ink on each drum, by name; the press's where it names none.
+- `screens`: its own screen on each drum: `kind`, ruling (`lpi`) and `angle`.
+- `registration`: its own misregistration on each drum: `offset` [x, y] and `rotation`.
+- `paper`: its own paper, a name from `riso.papers` or [r, g, b]; its overprints are measured on it.
+- `ownSheet: true`: its screens and texture sit on it, so its dots move, turn and scale with it.
+- Where placements meet, a pixel prints as the run of the top paper on it (a rect that clears
+  every drum). An overlay in some inks (a veil, a label) leaves the pixel to the card under it. A
+  run's ink stays on its own paper, also where its registration is the press's. Any number of
+  runs.
+
+Also:
+
+- `press.display.texture = "canvas"`: the paper's and the ink's texture held still on the canvas
+  and sized by the zoom, in place of sitting on the sheet with the screens.
+- `riso.artwork(press, { board })` throws, saying to remove it: every frame is drawn whole, which
+  is what the board did.
+- Artwork without runs prints as before, with the same shader sources as 0.3.0-fresh.5 (a test
+  holds them).
+
+Measured in an app on an iPhone 15, with the app's run features on (every card `tint` and
+`ownSheet`, every note `ownSheet`), the same scripted session of dragged cards, the run features
+switched on and off each second:
+
+- The time between the frames you see: 0.15 ms more a frame with them (95%: −0.04 to +0.35), over
+  77 seconds of moving cards. With a deck whose cards have their own inks and screens: 0.16 more
+  (−0.33 to +0.66). The budget was 1.5.
+- The work itself, with the GPU waited for each frame: about 1.2 ms more a frame at the usual zoom,
+  1.6 with cards in their own inks and screens. The frames hide most of it, so there is less room
+  left for what comes next.
+- How the print got there: each run is printed by its own draw with its values as uniforms, each
+  pixel by the run the marks plate gives it; the edge clip only in a band round each run's edges
+  (drawn as strips and corners), as it costs the iPhone at every pixel it runs on; programs found
+  by identity; a uniform sent only when it changes. Together, what runs add to the print's GPU
+  wait at the usual zoom went from about 3.5 ms to about 0.7 (separate measurements, added up).
+- To compare, internal switches: `art._runs` (false prints as if no placement had a run) and its
+  parts, and the `art._print…` probes.
+
 ## 0.3.0-fresh.5 (2026-12-13), side line (next/fresh): not a beta
 
 Three changes that draw the same picture for less, now on. Nothing for an app to set.

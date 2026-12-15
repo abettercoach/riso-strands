@@ -1,5 +1,5 @@
 // drumroll: the core. No p5. The colour model, the print engine, and separating pictures into
-// inks; prepress follows (docs/decisions/NNNN-drumroll-packages-and-frame.md).
+// inks; prepress follows (docs/decisions/0020-drumroll-packages-and-frame.md).
 export * from "./color/index.js";
 export * from "./print/index.js";
 export * from "./separate/index.js";

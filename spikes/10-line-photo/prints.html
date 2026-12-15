@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Line, Photo, Duo</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,400;0,700&family=Space+Grotesk:wght@400;700&family=Archivo+Black&display=swap">
+<style>
+  body { margin: 0; font: 12px/1.4 system-ui, sans-serif; background: #ddd8cc; color: #222; }
+  header { position: sticky; top: 0; z-index: 2; background: #f7f4ec; border-bottom: 1px solid #bbb; padding: 8px 16px; display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  header p { margin: 0; color: #555; max-width: 760px; }
+  main { padding: 12px 16px; }
+  table { border-collapse: separate; border-spacing: 10px 14px; }
+  th { text-align: left; font-weight: 600; vertical-align: top; }
+  th.screen { writing-mode: vertical-rl; transform: rotate(180deg); text-transform: uppercase; letter-spacing: .08em; color: #555; }
+  td { vertical-align: top; }
+  figure { margin: 0; }
+  figcaption { color: #555; margin: 2px 0 4px; }
+  canvas.print { display: block; width: 360px; height: 240px; background: #fff; box-shadow: 0 1px 3px #0003; }
+  canvas.detail { display: block; width: 360px; height: 120px; image-rendering: pixelated; margin-top: 4px; box-shadow: 0 1px 3px #0003; }
+  #status { color: #a40; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Line, Photo, Duo</strong>
+  <label>lpi <select id="lpi"><option value="">library default</option><option>24</option><option>45</option><option>85</option></select></label>
+  <label><input type="checkbox" id="fx" checked> texture effects</label>
+  <span id="status"></span>
+  <p>A riso's image mode, for the master. <b>Photo</b> (today): everything is screened, the soft edge of full ink too. <b>Duo</b>: line work is cut (full ink, and pixels between full ink and paper: ink or none, ragged by the edges effect); real tints are screened. <b>Line</b>: everything is cut at a threshold, tints too. Detail: the type, ×3 in device pixels. Same seed throughout.</p>
+</header>
+<main><table id="grid"></table></main>
+<script src="../../node_modules/p5/lib/p5.min.js"></script>
+<script>
+// Test prints for one proposed change, not part of the library: the change is patched into the
+// print shader's generator in memory, for the Duo and Line prints only.
+const SCREENS = ["dot", "square", "elliptical", "line", "grain", "bayer", "solid"];
+const SETS = [
+  { name: "black", inks: ["black"] },
+  { name: "blue + fluorescent pink", inks: ["blue", "fluorescentPink"] },
+];
+const W = 360, H = 240, D = 2;
+
+// Duo, as strands code for drum i: where neighbours 2 device pixels away are full ink on one side
+// and paper on the other, this pixel is the soft edge of a solid, so it's cut at half (with the
+// ragged edge), not screened.
+const DUO = (i, edges) => `
+  const nA${i} = p.getTexture(drum${i}, uv${i} + [2.0, 0.0] / size).r;
+  const nB${i} = p.getTexture(drum${i}, uv${i} - [2.0, 0.0] / size).r;
+  const nC${i} = p.getTexture(drum${i}, uv${i} + [0.0, 2.0] / size).r;
+  const nD${i} = p.getTexture(drum${i}, uv${i} - [0.0, 2.0] / size).r;
+  const nMax${i} = p.max(p.max(nA${i}, nB${i}), p.max(nC${i}, nD${i}));
+  const nMin${i} = p.min(p.min(nA${i}, nB${i}), p.min(nC${i}, nD${i}));
+  // A soft edge runs from full ink to paper; a tint touching a solid doesn't reach paper.
+  const solidEdge${i} = p.smoothstep(0.9, 0.99, nMax${i}) * (1.0 - p.smoothstep(0.02, 0.12, nMin${i}));
+  const cutA${i} = p.smoothstep(0.42, 0.58, v${i}${edges ? ` + rag${i} * 0.5` : ""});
+  a${i} = p.mix(a${i}, cutA${i}, solidEdge${i});
+`;
+// Line: everything cut at half.
+const LINE = (i, edges) => `  a${i} = p.smoothstep(0.42, 0.58, v${i}${edges ? ` + rag${i} * 0.5` : ""});\n`;
+const MODES = ["photo", "duo", "line"];
+const IMAGE = { photo: null, duo: DUO, line: LINE };
+
+async function loadPatched(url, patches) {
+  let src = await (await fetch(url, { cache: "no-store" })).text();
+  for (const [a, b] of patches) {
+    if (!src.includes(a)) throw new Error(`patch didn't apply in ${url}: ${a.slice(0, 60)}`);
+    src = src.replace(a, b);
+  }
+  const s = document.createElement("script");
+  s.text = src;
+  document.head.append(s);
+}
+
+const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
+function artwork(set) {
+  const two = set.inks.length > 1;
+  const A = { 0: 1 }, B = two ? { 1: 1 } : { 0: 1 };
+  const tint = (v) => (two ? { 1: v } : { 0: v });
+  const items = [
+    // Shapes: tints, an overprint, a gradient, hairlines.
+    ...[0.15, 0.3, 0.5, 0.75, 1].map((v, k) => ({ type: "rect", x: 220 + k * 27, y: 16, w: 24, h: 24, inks: tint(v) })),
+    { type: "rect", x: 220, y: 52, w: 128, h: 46, inks: tint(0.5) },
+    { type: "ellipse", x: 268, y: 60, w: 70, h: 70, inks: A },
+    { type: "rect", x: 220, y: 142, w: 128, h: 16, inks: two ? { 1: { from: 0, to: 1, angle: 0 } } : { 0: { from: 0, to: 1, angle: 0 } } },
+    { type: "line", points: [220, 172, 348, 172], weight: 0.75, inks: A },
+    { type: "line", points: [220, 182, 348, 182], weight: 2, inks: A },
+    { type: "line", points: [220, 194, 348, 194], weight: 1.5, inks: tint(0.5) },
+    // Type, straight and turned, at the sizes cards use.
+    { type: "text", x: 12, y: 8, w: 200, h: 40, text: "Riso test", font: "Archivo Black", size: 26, inks: A },
+    { type: "text", x: 12, y: 50, w: 200, h: 26, text: "That's all the cards.", font: "Fraunces", size: 17, inks: A },
+    { type: "text", x: 12, y: 78, w: 200, h: 26, text: "That's all the cards.", font: "Fraunces", size: 17, rotate: -8, inks: A },
+    { type: "text", x: 12, y: 112, w: 200, h: 20, text: "Sort each card into a pile.", font: "Space Grotesk", size: 12, inks: A },
+    { type: "text", x: 12, y: 132, w: 200, h: 16, text: "adventure · 9 px labels on a card", font: "Space Grotesk", size: 9, inks: A },
+    { type: "rect", x: 12, y: 156, w: 196, h: 70, inks: tint(1) },
+    { type: "text", x: 20, y: 168, w: 180, h: 40, text: "knocked out", font: "Fraunces", size: 22, weight: 700, swatch: "paper", knockout: true },
+    { type: "text", x: 20, y: 196, w: 180, h: 24, text: "and in a tint", font: "Space Grotesk", size: 13, inks: two ? { 0: 0.6 } : { 0: 0.6 } },
+  ];
+  return doc(items);
+}
+
+const grid = document.getElementById("grid");
+const status = document.getElementById("status");
+const cells = new Map();
+function layout() {
+  grid.innerHTML = "";
+  const head = grid.insertRow();
+  head.insertCell().outerHTML = "<th></th>";
+  for (const set of SETS) for (const mode of MODES) head.insertCell().outerHTML = `<th>${set.name}, <i>${mode}</i></th>`;
+  for (const screen of SCREENS) {
+    const row = grid.insertRow();
+    row.insertCell().outerHTML = `<th class="screen">${screen}</th>`;
+    for (const set of SETS) for (const mode of MODES) {
+      const td = row.insertCell();
+      const fig = document.createElement("figure");
+      const print = Object.assign(document.createElement("canvas"), { width: W * D, height: H * D, className: "print" });
+      const detail = Object.assign(document.createElement("canvas"), { width: 360, height: 120, className: "detail" });
+      fig.append(print, detail);
+      td.append(fig);
+      cells.set(`${screen}|${set.name}|${mode}`, { print, detail });
+    }
+  }
+}
+
+(async () => {
+  await loadPatched("../../packages/riso-strands/dist/riso-strands.js", [
+    ['    if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});',
+     '    if (globalThis.__image) s += globalThis.__image(i, edges);\n    if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});'],
+  ]);
+  await loadPatched("../../packages/artwork/dist/riso-strands-artwork.js", []);
+  for (const f of ['400 17px "Fraunces"', '700 22px "Fraunces"', '400 12px "Space Grotesk"', '400 26px "Archivo Black"']) await document.fonts.load(f);
+
+  new p5((p) => {
+    let queue = [], job = null, press = null, art = null;
+    const plan = () => {
+      layout();
+      queue = [];
+      for (const screen of SCREENS) for (const set of SETS) for (const mode of MODES) queue.push({ screen, set, mode });
+      job = null;
+    };
+    const start = (j) => {
+      art?.remove();
+      press?.remove();
+      globalThis.__image = IMAGE[j.mode];
+      const lpi = document.getElementById("lpi").value;
+      press = riso.createPress(p, { inks: j.set.inks, screens: j.set.inks.map(() => j.screen), units: "px", seed: 3, effects: document.getElementById("fx").checked, display: { quality: "full" } });
+      if (lpi) for (const d of press.drums) d.screen.lpi = Number(lpi);
+      art = riso.artwork(press);
+      art.place(artwork(j.set));
+      j.frames = 0;
+    };
+    p.setup = () => {
+      p.pixelDensity(D);
+      p.createCanvas(W, H, p.WEBGL).elt.style.display = "none";
+      plan();
+      document.getElementById("lpi").onchange = plan;
+      document.getElementById("fx").onchange = plan;
+    };
+    p.draw = () => {
+      if (!job) {
+        job = queue.shift();
+        if (!job) { status.textContent = ""; return; }
+        start(job);
+      }
+      art.draw();
+      press.print();
+      job.frames++;
+      status.textContent = `printing ${job.screen}, ${job.set.name}, ${job.mode}… (${queue.length} left)`;
+      // The shader exists from the first print on, so the generator patch can be turned off again.
+      globalThis.__image = null;
+      if (job.frames < 4 || (art.stats.pending && job.frames < 60)) return;
+      const c = cells.get(`${job.screen}|${job.set.name}|${job.mode}`);
+      const g = c.print.getContext("2d");
+      g.drawImage(p.canvas, 0, 0);
+      const d = c.detail.getContext("2d");
+      d.imageSmoothingEnabled = false;
+      // Type detail: 60 × 20 canvas px of the straight 17 px line, ×3 in device pixels.
+      d.drawImage(p.canvas, 12 * D, 52 * D, 60 * D, 20 * D, 0, 0, 360, 120);
+      job = null;
+    };
+  });
+})().catch((e) => { document.getElementById("status").textContent = String(e.stack ?? e); });
+</script>
+</body>
+</html>
