@@ -16,7 +16,8 @@ This is the working repo. It goes private once the public repo, `drumroll`, is l
 made from a fixed list of this one's files, without the agent and working files
 (`docs/decisions/0023-public-repo.md`).
 
-Current design: `docs/architecture.md` · Decisions: `docs/decisions/` ·
+Current design: `docs/notes/design-details.md` (public overview: `docs/architecture.md`) ·
+Decisions: `docs/decisions/` ·
 How we work: `docs/process/working-agreement.md`
 
 Start with `reference/riso-handoff/HANDOFF.md` (everything learned while prototyping) and
@@ -70,7 +71,7 @@ Stack (ADR-0004): **JavaScript (ESM) with JSDoc types**, type-checked by TypeScr
 as a peer dependency (`>=2.4.0 <3`, tested on 2.4.0) and p5.strands; pnpm workspace; esbuild
 builds an npm module and a single file (global `riso`); Biome lints and formats; `node:test` for
 unit tests and Playwright for browser tests. The color-data scripts are Python (colour-science
-0.4.7, uv). How a frame works: `docs/architecture.md` (ADR-0003, ADR-0020).
+0.4.7, uv). How a frame works: `docs/architecture.md`; in full, `docs/notes/design-details.md` (ADR-0003, ADR-0020).
 
 ## Commands
 Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`).
@@ -105,7 +106,8 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `reference/riso-handoff/` | The prototype handoff bundle: HANDOFF.md, Riso Room, the prototype shader, color-data scripts, exploratory tests. **Read-only.** |
 | `spikes/` | One folder per M0 spike, each with a README (what it tried, what it showed) |
 | `docs/notes/` | Working notes, not decisions (e.g. `engines-and-options.md`) |
-| `docs/architecture.md` | Current design (living; updated with each accepted ADR) |
+| `docs/architecture.md` | How drumroll works, for readers of the public repo |
+| `docs/notes/design-details.md` | The current design in full (living; updated with each accepted ADR) |
 | `docs/decisions/` | ADRs (numbered, short; accepted ADRs are not edited, only superseded) |
 | `docs/process/` | Working agreement, retros, setup guides |
 | `.github/` | Issue and PR templates, CI |

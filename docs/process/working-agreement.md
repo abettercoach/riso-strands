@@ -24,8 +24,9 @@ code, and the reason goes in `retros.md`.
 ## Rhythm
 - **Start of a session:** read `AGENTS.md` and the issue; restate the goal in one or two lines.
 - **Non-trivial work:** a short plan in the issue or chat first; the owner approves.
-- **Accepting an ADR:** the same PR updates `docs/architecture.md`, so the current design never
-  falls behind the decisions. Proposals are snapshots: frozen once decided, not maintained.
+- **Accepting an ADR:** the same PR updates `docs/notes/design-details.md` (and
+  `docs/architecture.md` if the overview changes), so the current design never falls behind the
+  decisions. Proposals are snapshots: frozen once decided, not maintained.
 - **Core algorithms** (packing, caching, scheduling, anything the look or speed rests on):
   research how established engines solve it, record real traffic from an app, compare the
   candidates on that traffic with numbers, and show the owner the comparison before building the
@@ -44,5 +45,5 @@ code, and the reason goes in `retros.md`.
 ## Preferences
 - Always provide a UI path; never require the owner to remember terminal commands to *use*
   the app.
-- Keep code readable: small modules, `docs/architecture.md` as the map.
+- Keep code readable: small modules, `docs/architecture.md` and `docs/notes/design-details.md` as the map.
 - _(add more as we learn)_
