@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>drumroll: Manfred Mohr × Julia Schimautz</title>
+  <title>drumroll: turning geometry</title>
   <script src="../../node_modules/p5/lib/p5.min.js"></script>
   <script src="../../packages/drumroll-p5/dist/drumroll-p5.js"></script>
   <script src="../shared/perf.js"></script>
@@ -11,11 +11,12 @@
 </head>
 <body>
 <script>
-  // Manfred Mohr × Julia Schimautz: a hypercube turning in four dimensions. Black edges on one
-  // drum; a few of its faces, picked anew every two seconds. The pink faces print solid in invert
-  // mode, each on its own, so where two cross they cancel: a binary sign. The yellow ones add,
-  // hatched in a coarse line screen. Click for a different set of heavy edges and faces.
-  // The pairing and sources: README.md in this folder.
+  // Turning geometry, after Manfred Mohr and Julia Schimautz: a hypercube turning in four
+  // dimensions. Black edges on one drum; a few of its faces, picked anew every two seconds. The
+  // pink faces print solid in invert mode, each on its own, so where two cross they cancel: a
+  // binary sign. The yellow ones add, hatched in a coarse line screen. Click for a different set of
+  // heavy edges and faces.
+  // Who it's after, and sources: README.md in this folder.
 
   function rng(seed) {
     // mulberry32: a small seeded random, so shapes repeat per seed without touching p5's random().
