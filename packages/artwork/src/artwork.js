@@ -25,8 +25,8 @@ import { createTypesetter } from "./text.js";
 
 /**
  * A placement printed as its own run, as a card printed separately and laid on the others would
- * be. On this line `tint` prints; the other fields are kept and number the placement's run, and
- * print as the press's for now.
+ * be. Where placements meet, a pixel prints as the run of the top paper on it (a rect that clears
+ * every drum); an overlay in some inks leaves the pixel to the card under it. Any number of runs.
  * @typedef {object} Run
  * @property {number} [tint] 0–1: every ink amount multiplied, as printing it with less ink (a
  *   fade; never opacity: the paper stays). Default 1. Changing it makes nothing new.
