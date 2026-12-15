@@ -11,6 +11,7 @@ export const PUBLIC = [
   "tools/blue-noise.mjs",
   "docs/architecture.md",
   "docs/artwork-schema.md",
+  "docs/images/",
   "LICENSE",
   "README.md",
   "justfile",

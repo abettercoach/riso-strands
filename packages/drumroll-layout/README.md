@@ -1,8 +1,8 @@
 # drumroll-layout
 
 Artwork for [drumroll-p5](../drumroll-p5): shapes, type, cut patterns, gradients, frames and
-masks as plain JSON ([the schema](../../docs/artwork-schema.md)), printed by a press (ADR-0011).
-It draws the press's plates with drumroll's artwork passes, every ink at once (ADR-0020).
+masks as plain JSON ([the schema](../../docs/artwork-schema.md)), printed by a press. It draws
+every ink at once, and skips what a card on top hides.
 
 ```html
 <script src="p5.min.js"></script>
@@ -28,7 +28,8 @@ It draws the press's plates with drumroll's artwork passes, every ink at once (A
 
 - `riso.artwork.parse(json, { untrusted })`: validates and upgrades; untrusted artwork loses
   unknown fields and is held to limits (`riso.artwork.LIMITS`).
-- `riso.artwork.fromPrototype(card, { swatches })`: converts the canvas prototype's cards.
+- `riso.artwork.fromPrototype(card, { swatches })`: converts cards from an earlier canvas prototype's
+  format.
 - `art.place(artwork, { x, y, scale, rotate, pinned, frame, run })` → `placed`;
   `placed.move({...})`, `placed.set(artwork)`, `placed.remove()`; `art.order([...])`. Both
   `place()` and `set()` take artwork from `parse()` as it is and parse anything else with the
