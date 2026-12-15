@@ -110,13 +110,7 @@ export function frameBuilder(art) {
       if (!it.ink.knockout) return false;
       const am = it.ink.amounts;
       for (let j = 0; j < am.length; j++) if (am[j] > 0) return false;
-      return (
-        it.count === 1 &&
-        flat[o] === 0 &&
-        flat[o + 7] === 1 &&
-        flat[o + 15] === 0 &&
-        flat[o + 34] === 0
-      );
+      return it.count === 1 && flat[o] === 0 && flat[o + 7] === 1 && flat[o + 15] === 0 && flat[o + 34] === 0;
     };
     // A paper for pass 1: one of those of some size, and all of itself: full coverage, no clip, its
     // edge not held back past its corners. Pass 1 draws it inset by its corner radius, and whatever
