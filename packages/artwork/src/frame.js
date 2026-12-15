@@ -164,6 +164,13 @@ export function frameBuilder(art) {
     const runOf = new Uint32Array(C);
     const tintOf = new Float32Array(C).fill(1);
     let withRuns = false;
+    // A bench's timing of the runs' parts (ms summed over frames), while art._timing.on.
+    const timing = art._timing;
+    const clock = () => (timing?.on ? performance.now() : 0);
+    const spent = (/** @type {string} */ part, /** @type {number} */ t0) => {
+      if (timing?.on) timing.ms[part] = (timing.ms[part] ?? 0) + performance.now() - t0;
+    };
+    let t0 = clock();
     // Parts of runs, each an internal switch for A/Bs (artwork.js).
     const tintOn = art._runsTint !== false;
     if (art._runs) {
@@ -175,6 +182,8 @@ export function frameBuilder(art) {
         if (tintOf[c] !== 1 || printsOwn(run, press)) withRuns = true;
       }
     }
+    spent("runs", t0);
+    t0 = clock();
     if (withRuns && art._runsNumber !== false) {
       // Only a paper carries a run onto the plates, so a placement is numbered if it has one on
       // the canvas.
@@ -264,6 +273,8 @@ export function frameBuilder(art) {
         });
       }
     }
+    spent("numbers", t0);
+    t0 = clock();
     // Floats an instance in `place`.
     const S = withRuns ? 4 : 2;
     // Per instance: its placement's depth (the first placed is the farthest), whether it is
@@ -282,6 +293,7 @@ export function frameBuilder(art) {
           z[S * i + 3] = tintOf[it.placement];
         }
     }
+    spent("place", t0);
     // A paper pass 1 settles: one not marked as cut, the first such on its placement. Inside its
     // inset what's farther is hidden and what its placement drew before it is cleared by it, so
     // there it only leaves zeros, and the pinned mark: pass 1 writes that mark, and pass 2 shades
@@ -325,8 +337,11 @@ export function frameBuilder(art) {
     // Batches as today's renderer makes them, laid out in order.
     const batches = batch(items, p.width, p.height);
     // With runs numbered, every paper again after the rest, for pass 1's second step.
+    t0 = clock();
     let rimCount = 0;
     if (runs.length > 1 && art._runsBand !== false) for (const it of items) if (owns(it)) rimCount++;
+    spent("rimCount", t0);
+    const tb = clock();
     /** The second step's papers, back to front: where each is, and pass 1's depth if it drew it. */
     /** @type {{instance: number, depth?: number}[]} */
     const rims = [];
@@ -402,6 +417,8 @@ export function frameBuilder(art) {
         else draws.push({ ...d, blend: /** @type {"add" | "invert"} */ (g.mode) }, { ...d, blend: "marks" });
       }
     }
+    spent("batches", tb);
+    t0 = clock();
     // The second step's papers, back to front, each at the depth pass 1 drew it at.
     if (rimCount) {
       let r = count;
@@ -412,6 +429,8 @@ export function frameBuilder(art) {
         r++;
       }
     }
+    spent("rims", t0);
+    if (timing?.on) timing.frames++;
     const k = press.pxPerUnit() / press.density();
     return {
       frame: {

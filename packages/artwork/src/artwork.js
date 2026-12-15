@@ -240,11 +240,11 @@ export class Art {
      */
     this._printBands = true;
     /**
-     * With _printBands, a candidate: the band step as geometry round each of a run's known edges
-     * (strips and corner squares), with the depth step's fragment, in place of testing every pixel
-     * of its box against its edges.
+     * With _printBands, the band step as geometry round each of a run's known edges (strips and
+     * corner squares), with the depth step's fragment; false, every pixel of its box tested against
+     * its edges (on the iPhone 0.2 to 0.6 ms more).
      */
-    this._printRings = false;
+    this._printRings = true;
     /**
      * With _printDraws: each program found by its sources as made and the draws grouped by an id
      * (false, a probe: by its sources joined into a new string and the draws sorted by their text,

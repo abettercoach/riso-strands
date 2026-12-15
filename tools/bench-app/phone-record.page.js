@@ -2725,6 +2725,8 @@ void main() { o = texture(t, v); }`,
       timing.prints = 0;
       timing.ms = {};
     }
+    // And the artwork's timing of its runs' parts (frame.js reads art._timing).
+    if (PROFILE && R.art) R.art._timing = { on: true, frames: 0, ms: {} };
     R.rec = rec;
     // Every animation frame's start (the time the browser gives all of a frame's callbacks).
     let shown = -1;
@@ -2773,6 +2775,11 @@ void main() { o = texture(t, v); }`,
       if (timing?.on) {
         timing.on = false;
         rec.profile.parts = { prints: timing.prints, ms: Object.fromEntries(Object.entries(timing.ms).map(([k, v]) => [k, r1(v)])) };
+      }
+      const at = R.art?._timing;
+      if (at?.on) {
+        at.on = false;
+        rec.profile.artParts = { frames: at.frames, ms: Object.fromEntries(Object.entries(at.ms).map(([k, v]) => [k, r1(v)])) };
       }
     }
     if (GETTERS && R.art) getters(rec).then(() => save(rec));
