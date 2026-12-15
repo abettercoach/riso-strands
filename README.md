@@ -111,6 +111,7 @@ run, with its own inks and paper, as if printed separately and laid on the other
 | [`screens`](examples/screens) | Every screen, side by side |
 | [`artwork`](examples/artwork) | Cards made of shapes, type and patterns, on a sheet you can pan and zoom |
 | [`pinned`](examples/pinned) | Drawing that stays put on the screen while the sheet moves |
+| [`ideas`](examples/ideas) | Six sketches, each on one idea shared by a generative artist and a riso maker |
 | [`editor`](examples/editor) | Sketches ready to paste into the p5 editor |
 
 ## Packages
