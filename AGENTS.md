@@ -89,9 +89,10 @@ Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`
 | `just bench` | Serve the speed spikes for this machine's GPU (not in CI) |
 | `just labels` | Create or update the GitHub labels |
 | `just public-check` | List what files that go public mention that's private (`--report` always passes) |
+| `just editor-kit` | Every example as a p5 editor sketch with the built files beside it, for trying before npm (`release/editor-kit/`) |
 | `just public-preview` | Make the public repo's files in `release/public/` and run `just check` on them alone |
 
-`bench`, `bench-app`, `labels`, `public-check` and `public-preview` live in `tools/private.just`, which doesn't go public.
+`bench`, `bench-app`, `labels`, `editor-kit`, `pack`, `public-check` and `public-preview` live in `tools/private.just`, which doesn't go public.
 
 New dependencies: pin exact versions, and only versions published at least 7 days ago.
 
@@ -101,7 +102,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `packages/drumroll-p5/` | The library: `src/` (never imports p5; adds no p5 prototype methods), `test/` (unit), `test/browser/` (Playwright) |
 | `packages/drumroll/` | The engine (ADR-0020), no p5: colour model, artwork passes and print in WebGL2; bundled into the builds |
 | `packages/drumroll-layout/` | Placed artwork as data, type and hit testing (ADR-0011); draws through drumroll. Not public yet (ADR-0024) |
-| `examples/` | Example sketches, served by `just dev` |
+| `examples/` | Example sketches, each an `index.html` + `sketch.js` for the p5 editor, sharing no files; `just dev` serves them with this repo's build in place of jsDelivr (`tools/dev-server.mjs`). `artwork/` and `cards/` need drumroll-layout and stay private |
 | `tools/color-data/` | Python reference for the color model (uv, colour-science 0.4.7): writes `packages/drumroll/src/color/data.js` and the test fixtures |
 | `tools/blue-noise.mjs` | Writes the grain screen's blue-noise map (`packages/drumroll/src/print/blue-noise.js`) |
 | `tools/bench-app/`, `tools/*-ab/`, `tools/gpu-costs/` | Speed work on an app's recorded sessions, on the Mac and the phone (`just bench-app`; not in CI) |

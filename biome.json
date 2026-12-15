@@ -28,7 +28,7 @@
   },
   "overrides": [
     {
-      "includes": ["examples/editor/**/sketch.js"],
+      "includes": ["examples/**/sketch.js"],
       "linter": {
         "rules": {
           "correctness": {

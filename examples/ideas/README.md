@@ -6,32 +6,32 @@ work, and none of the artists or studios is involved with drumroll.
 
 ## The sketches
 
-**`disorder.html`: disorder.** After Vera Molnár and Knust/Extrapool. Both took up a machine early
+**`disorder/`: disorder.** After Vera Molnár and Knust/Extrapool. Both took up a machine early
 (the plotter; stencil duplicators) and made its small imprecision part of the work. Molnár's "1% of
 Disorder" (1976) shakes concentric squares; her _(Des)Ordres_ removes squares from a grid. Knust
 began as an artist-run stencil workshop in Nijmegen in the early 1980s and is credited with laying
 the ground for the riso revival. Mouse x sets the drawing's disorder, mouse y the press's: how far
 the red drum slips and turns out of register.
 
-**`flow.html`: flow.** After Tyler Hobbs and Michiel Schuurman. Form from direction and density,
+**`flow/`: flow.** After Tyler Hobbs and Michiel Schuurman. Form from direction and density,
 with no drawn edge. Hobbs builds images from flow fields (his essay; _Fidenza_). Schuurman, an
 abstract artist who prints with riso, says he never uses outlines and works in gradients.
 
-**`frames.html`: frames.** After Zach Lieberman and Nicolas Ménard. Animation as many small,
+**`frames/`: frames.** After Zach Lieberman and Nicolas Ménard. Animation as many small,
 imperfect drawings. Lieberman has posted an animated code sketch nearly every day for about a
 decade. For _Somewhere_ (2013), an animation "with an 8-bit heart", Ménard printed the frames on a
 risograph and scanned them back. The creature is shaded in ordered dither.
 
-**`turning.html`: turning geometry.** After Manfred Mohr and Julia Schimautz. Shapes found by moving
+**`turning/`: turning geometry.** After Manfred Mohr and Julia Schimautz. Shapes found by moving
 geometry. Mohr has rotated and projected the hypercube since the 1970s to generate signs. Schimautz
 works in geometric shapes and animation, printed with riso. Pink faces cancel where they cross.
 
-**`instructions.html`: instructions.** After Casey Reas and Hato Press. Instructions as the work.
+**`instructions/`: instructions.** After Casey Reas and Hato Press. Instructions as the work.
 Each of Reas's _Process_ pieces is an English instruction, then software that carries it out (after
 Sol LeWitt). Hato is a riso press and publisher that is also a design studio and a programming lab
 (Hato Labo), and runs workshops to get people making.
 
-**`layers.html`: layers.** After Sol LeWitt and Risotto Studio. Color from translucent layers. In
+**`layers/`: layers.** After Sol LeWitt and Risotto Studio. Color from translucent layers. In
 his ink wall drawings LeWitt kept to gray, yellow, red and blue, gave lines a direction per color,
 and superimposed them, sometimes in all combinations. Risotto, Gabriella Marcella's Glasgow studio,
 is known for bold patterns where translucent riso inks overprint into more colors. The print order

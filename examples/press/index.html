@@ -1,57 +1,13 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>drumroll: press</title>
-  <script src="../../node_modules/p5/lib/p5.min.js"></script>
-  <script src="../../packages/drumroll-p5/dist/drumroll-p5.js"></script>
-  <style>body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; font: 14px system-ui; }</style>
-</head>
-<body>
-<script>
-  // Three inks. A circle moves on pink, a ramp of tints sits on blue, text on yellow.
-  // Keys: 1–3 show one drum's master, 0 the print, i inverts yellow, e turns the texture effects
-  // off and on, b freezes the boil.
-  new p5((p) => {
-    let press;
-
-    p.setup = () => {
-      p.createCanvas(600, 400, p.WEBGL);
-      press = riso.createPress(p, { inks: ["fluorescentPink", "blue", "yellow"], paper: "natural" });
-    };
-
-    p.draw = () => {
-      const t = p.millis() / 1000;
-      press.drum("fluorescentPink").draw(() => {
-        p.noStroke();
-        p.fill(255);
-        p.circle(Math.sin(t) * 150, 0, 220);
-      });
-      press.drum("blue").draw(() => {
-        p.noStroke();
-        for (let i = 0; i < 10; i++) {
-          p.fill(25 + i * 25);
-          p.rect(-300 + i * 60, 80, 60, 120);
-        }
-      });
-      press.drum("yellow").draw(() => {
-        p.noStroke();
-        p.fill(255);
-        p.rect(-260, -180, 520, 90);
-      });
-      press.drum(1).offset = [Math.sin(t * 0.7) * 0.6, 0];
-      press.print();
-    };
-
-    p.keyPressed = () => {
-      if (p.key >= "1" && p.key <= "3") press.display.show = Number(p.key) - 1;
-      if (p.key === "0") press.display.show = "print";
-      if (p.key === "i") press.drum("yellow").invert = !press.drum("yellow").invert;
-      if (p.key === "e") press.effects = press.effects.streaks === false ? {} : { edges: false, tooth: false, paperTexture: false, pinholes: false, streaks: false, drift: false, mottle: false };
-      if (p.key === "b") press.boil = { rate: press.boil.rate === 0 ? 12 : 0 };
-    };
-  });
-</script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <title>drumroll: press</title>
+    <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/drumroll-p5@0.4/dist/drumroll-p5.min.js"></script>
+    <style>body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; font: 14px system-ui; }</style>
+  </head>
+  <body>
+    <script src="sketch.js"></script>
+  </body>
 </html>
