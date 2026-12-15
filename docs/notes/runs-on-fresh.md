@@ -491,3 +491,51 @@ reading everywhere, 0 px in every repeatable scene; against the per-pixel print,
 to 99), the made deck at most 116 by more than 1, nearly all by 2 or 3 (one scene's most 11;
 single pixels at a threshold up to 155); without runs and with the draws off, byte for byte as
 rf-e (scene 0 of the bench isn't repeatable: its type sets differently from load to load).
+
+## 11. Where it stands (2026-12-15)
+
+The budget is not met. On the iPhone (an iPhone 15, held at the usual zoom, the app's run features
+on, engine rf-i), the run features cost a frame about +4.9 ms: the print's GPU wait +3.5, the
+script +0.9 (the artwork's +0.4, the print's +0.5) and the GPU work left from before +0.2. The
+budget is 1.5 for all of it.
+
+The print's +3.5 to +3.9 is the same at every zoom (the fade at 0.2 to 0.39, zoomed in at 1.25, the
+usual 0.36): the print's wait goes from about 6 ms to about 9.7, while the artwork's is unchanged
+(so not the GPU's clock). Ruled out on the phone, each by a held A/B:
+- the plates made with runs (the press's print over them takes all of it back);
+- per-pixel run data (the print by run, every run's values uniform in its draw, costs the same as
+  the print reading each pixel's run: −0.23);
+- the runs' values (each run's own rows against the press's for every run, the same program: 0);
+- where the clip reads (near the edges only against everywhere: −0.09).
+The print twice in a frame: the second print with runs costs about 7 of the first's 9.7 at an even
+GPU clock (the GPU clocks up under the extra work; corrected by the artwork's wait, assuming the
+print speeds up with the clock as the artwork does), so most of it comes with each print, not once
+a frame.
+
+The Mac (M5 Pro) doesn't show it: the same switches cost the print +11 to 13% there, the phone
++65 to 90%. One explanation fits every phone result so far (unverified): Apple's GPUs from the A17
+Pro and M3 on hand a program its registers as it runs, the A16 sets them aside for the program's
+worst path on every pixel, so a larger program runs fewer pixels at once whatever path a pixel
+takes. It doesn't explain why the print by run, whose program is the print without runs' but for
+the clip and six lines, costs as much as the per-pixel print with its own sheet's rows.
+
+Queued for the phone (each a held A/B on one engine, rf-l, which is rf-i plus probes, all off
+unless flipped): every run drawn with the print without runs' program; the clip; the print as one
+flat colour; the print twice with the run features off; bands. Written, for the batch after: the
+runs program drawn once over the whole target with no depth step (the cost of the draws by run and
+the depth step themselves); a profile of the script on the phone with runs on and off; each GL
+state read timed on the phone. Guesses and the rule each is read by are in the runs-loop ledger
+(`.devdata`, not in the repo).
+
+Bands (`_printBands`, off; 54256e0): each run printed by a program without the clip, and where a
+band step finds a pixel near one of its edges (written at the run's band depth, the other half of
+clip space), by one with it. On the Mac its print is the current one's to within 1 in 0 to 3 bytes,
+with 16 more draws and about 190 more GL calls at the usual zoom. It is kept only if the phone shows
+it saves time with the script included, and is dropped if the clip turns out to cost 0.5 ms or less.
+
+The script's +0.9: the print by run's own share is about +0.4 (the per-pixel print's +0.1); the Mac
+puts most of that in two synchronous state reads (the depth write mask and function) the print
+makes so it can put them back. On the Mac, Chrome answers each depth or blend state read in about
+0.3 ms just after the artwork's draw and about 0.05 straight after; what Safari on the phone does
+is one of the queued measurements. If those reads are expensive there, the print sets the depth
+state without reading it.

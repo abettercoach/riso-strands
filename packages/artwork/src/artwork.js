@@ -231,6 +231,8 @@ export class Art {
     this._printTableMath = true;
     this._printPinFetch = true;
     this._printRunsProgram = true;
+    /** A probe: false, run 0's print program drawn once over the whole target, no depth step. */
+    this._printSteps = true;
     /**
      * With _printDraws, a candidate: each run printed without the clip but where the band step finds
      * a pixel near one of its edges, there with it (a program each); false, one program with both.
@@ -425,11 +427,14 @@ export class Art {
       !this._printTableMath ||
       !this._printPinFetch ||
       !this._printRunsProgram ||
+      !this._printSteps ||
       this._printBands
         ? {
             ...(this._printDraws && { draws: this._printDraws }),
             ...(!this._printEdges && { edges: false }),
-            ...((this._printProbe || !this._printOwnRows) && { probe: this._printProbe || "pressRows" }),
+            ...((this._printProbe || !this._printOwnRows || !this._printSteps) && {
+              probe: this._printProbe || (this._printSteps ? "pressRows" : "one"),
+            }),
             ...(!this._printFlat && { flat: true }),
             ...(!this._printTableTex && { tableTex: false }),
             ...(!this._printTableMath && { tableMath: false }),
