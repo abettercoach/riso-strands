@@ -2,8 +2,8 @@
 # the stack is ADR-0004.
 
 core := "packages/drumroll"
-lib := "packages/riso-strands"
-art := "packages/artwork"
+lib := "packages/drumroll-p5"
+art := "packages/drumroll-layout"
 
 # List recipes
 default:
@@ -55,22 +55,22 @@ fixtures:
     cd tools/color-data && uv run --frozen python gen.py
     node tools/blue-noise.mjs
 
-# Build and pack the release files into release/riso-strands-<version>.zip (for apps to vendor)
+# Build and pack the release files into release/drumroll-<version>.zip (for apps to vendor)
 pack: check
     #!/usr/bin/env bash
     set -euo pipefail
     v=$(node -p "require('./{{lib}}/package.json').version")
-    out="release/riso-strands-$v"
+    out="release/drumroll-$v"
     rm -rf "$out" "$out.zip"
     mkdir -p "$out"
-    cp {{lib}}/dist/riso-strands.js {{lib}}/dist/riso-strands.min.js {{lib}}/dist/riso-strands.esm.js "$out/"
-    cp {{art}}/dist/riso-strands-artwork.js {{art}}/dist/riso-strands-artwork.min.js {{art}}/dist/riso-strands-artwork.esm.js "$out/"
+    cp {{lib}}/dist/drumroll-p5.js {{lib}}/dist/drumroll-p5.min.js {{lib}}/dist/drumroll-p5.esm.js "$out/"
+    cp {{art}}/dist/drumroll-layout.js {{art}}/dist/drumroll-layout.min.js {{art}}/dist/drumroll-layout.esm.js "$out/"
     cp LICENSE {{lib}}/NOTICE.md {{lib}}/CHANGELOG.md "$out/"
     cp README.md "$out/README.md"
     cp {{art}}/README.md "$out/ARTWORK.md"
     cp {{art}}/NOTICE.md "$out/ARTWORK-NOTICE.md"
     cp docs/artwork-schema.md "$out/ARTWORK-SCHEMA.md"
-    (cd release && zip -qr "riso-strands-$v.zip" "riso-strands-$v")
+    (cd release && zip -qr "drumroll-$v.zip" "drumroll-$v")
     echo "$out.zip"
 
 # Fix formatting and safe lint issues

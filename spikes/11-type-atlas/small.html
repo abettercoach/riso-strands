@@ -25,10 +25,10 @@
 <main><table id="grid"></table></main>
 <script src="../../node_modules/p5/lib/p5.min.js"></script>
 <script type="importmap">
-{ "imports": { "/packages/artwork/src/text.js": "/spikes/11-type-atlas/text-next.js", "/packages/artwork/src/shader.js": "/spikes/11-type-atlas/shader-next.js" } }
+{ "imports": { "/packages/drumroll-layout/src/text.js": "/spikes/11-type-atlas/text-next.js", "/packages/drumroll-layout/src/shader.js": "/spikes/11-type-atlas/shader-next.js" } }
 </script>
 <script type="module">
-import { artwork } from "/packages/artwork/src/index.js";
+import { artwork } from "/packages/drumroll-layout/src/index.js";
 import { LANGS, loadFonts } from "./langs.js";
 
 const status = document.getElementById("status");
@@ -62,7 +62,7 @@ async function loadPatched(url, patches) {
   el.text = src;
   document.head.append(el);
 }
-await loadPatched("../../packages/riso-strands/dist/riso-strands.js", [
+await loadPatched("../../packages/drumroll-p5/dist/drumroll-p5.js", [
   ['  const raw${i} = p.getTexture(drum${i}, uv${i}).r;', '  const dr${i} = p.getTexture(drum${i}, uv${i});\n  const raw${i} = dr${i}.r;'],
   ['  let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};\n', '  let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};\n${globalThis.__stencilV ? globalThis.__stencilV(i) : ""}'],
   ['    s += screenSource(i, screen, fx);\n', '    s += screenSource(i, screen, fx);\n    if (globalThis.__stencilA) s += globalThis.__stencilA(i);\n'],

@@ -5,7 +5,7 @@
 - **Input:** the canvas prototype's object format, and an app's brief listing every field its
   cards, game screens and card maker use (2026-12-01)
 
-Artwork is plain JSON: a list of objects (shapes, type, groups, frames) that `riso-strands-artwork`
+Artwork is plain JSON: a list of objects (shapes, type, groups, frames) that `drumroll-layout`
 prints through a press. Apps store it, send it, edit it and place it on a board. This document is
 the format; the package's API is sketched at the end and settled with the build.
 

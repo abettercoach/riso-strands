@@ -11,9 +11,9 @@
       "*.json",
       "!**/dist",
       "!**/node_modules",
-      "!packages/riso-strands/src/color/data.js",
-      "!packages/riso-strands/src/print/blue-noise.js",
-      "!packages/riso-strands/test/fixtures"
+      "!packages/drumroll/src/color/data.js",
+      "!packages/drumroll/src/print/blue-noise.js",
+      "!packages/drumroll/test/fixtures"
     ]
   },
   "formatter": {

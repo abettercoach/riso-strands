@@ -6,7 +6,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 
 test("the single-file build parses artwork in a bare vm context, without starting the shaper", () => {
-  const code = readFileSync(new URL("../dist/riso-strands-artwork.js", import.meta.url), "utf8");
+  const code = readFileSync(new URL("../dist/drumroll-layout.js", import.meta.url), "utf8");
   const context = vm.createContext({ console });
   context.globalThis = context;
   vm.runInContext(code, context);

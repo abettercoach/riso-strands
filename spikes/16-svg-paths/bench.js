@@ -3,7 +3,7 @@
 // (spike 15's), against the browser filling or stroking the same `d` at that size.
 
 import { CUBIC, EdgeSegment, LINEAR, QUADRATIC } from "msdfgen-ts";
-import { mtsdfOf } from "/packages/artwork/src/mtsdf.js";
+import { mtsdfOf } from "/packages/drumroll-layout/src/mtsdf.js";
 import { evenOddAsNonzero, parsePath } from "./svgpath.js";
 
 /** Commands back to `d`, to check the parse against the browser's own. */

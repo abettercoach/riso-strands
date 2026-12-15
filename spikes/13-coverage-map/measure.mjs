@@ -31,7 +31,7 @@ page.on("pageerror", (e) => console.log("ERR", String(e).slice(0, 200)));
 await page.setContent("<!doctype html><meta charset=utf-8><body style=margin:0></body>");
 await page.addScriptTag({ content: `globalThis.__coverCell = ${Number(cell)};` });
 await page.addScriptTag({ path: `${root}node_modules/p5/lib/p5.min.js` });
-await page.addScriptTag({ path: `${root}packages/riso-strands/dist/riso-strands.js` });
+await page.addScriptTag({ path: `${root}packages/drumroll-p5/dist/drumroll-p5.js` });
 await page.addScriptTag({ content: art });
 
 const result = await page.evaluate(

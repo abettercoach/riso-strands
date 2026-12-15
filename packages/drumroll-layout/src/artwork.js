@@ -151,7 +151,7 @@ export class Placed {
 
 export class Art {
   /**
-   * @param {any} press A riso.strands press.
+   * @param {any} press A drumroll press.
    * @param {ArtOptions} [options]
    */
   constructor(press, options = {}) {

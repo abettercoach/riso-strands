@@ -39,7 +39,7 @@ about 57 ms.
   drum: about 40% of objects in drum 2 and 60% in drum 3). **Every object moves and turns every
   frame** (the worst case: a whole board being dragged). 16 floats per object.
 - `webgl.html` / `webgl.js` (variant A): `createCanvas(1920, 1080, WEBGL)`, `pixelDensity(1)`,
-  the press from the library build (`riso-strands.js`, a copy of `just build` at `b42ac32`), three
+  the press from the library build (`drumroll-p5.js`, a copy of `just build` at `b42ac32`), three
   inks. Per object data in a `FLOAT` `p5.Framebuffer` (5 × N texels), written from JS each frame
   with `updatePixels()`. One `buildColorShader` p5.strands shader: the vertex stage reads the row,
   places and turns the square; the pixel stage computes the rounded-box or ellipse distance and
@@ -132,7 +132,7 @@ on both backends; only the data line changed (`getTexture(data, …)` → `data[
 | drawing into `drum.framebuffer` directly | works |
 | `drum.draw(fn)` and swatches (the composer) | **breaks**: `Cannot read properties of undefined (reading 'clearColor')` |
 
-What breaks is the one place the library uses raw WebGL: `packages/riso-strands/src/print/compose.js` calls
+What breaks is the one place the library uses raw WebGL: `packages/drumroll-p5/src/print/compose.js` calls
 `gl.clearColor`, `gl.clear` and `gl.colorMask` through `p._renderer.GL` to clear one color channel
 of a sheet for each swatch. WebGPU has no `GL`, and p5 has no channel-mask call. **Estimate**
 (not built): replace the channel masks with p5-level drawing (clear a sheet with `clear()`, and
@@ -237,7 +237,7 @@ Open the pages, press **Run the bench**, and copy the table. iPhone: WebGPU only
   a look at the drawn objects (edges, stripes, overlap).
 
 ## Outcome
-Settled by ADR-0011: the artwork package (`packages/artwork/`) is built on this approach. It packs
+Settled by ADR-0011: the artwork package (`packages/drumroll-layout/`) is built on this approach. It packs
 the object data into 8-bit textures (#69), so the float-texture check on the phone no longer
 matters. On the owner's iPhone 15 the artwork example ran at 60 fps (2.0 ms of drawing), so the
 iPhone and Safari rows above were left unmeasured.

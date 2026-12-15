@@ -29,7 +29,7 @@ import {
   shapeVertex,
 } from "./glsl.js";
 
-/** Floats per instance (packages/artwork/src/scene.js STRIDE). */
+/** Floats per instance (packages/drumroll-layout/src/scene.js STRIDE). */
 export const ROW = 36;
 /** Floats per mask shape (scene.js MASK_FLOATS). */
 export const MASK_ROW = 15;

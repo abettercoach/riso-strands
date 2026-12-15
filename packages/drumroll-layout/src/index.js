@@ -1,4 +1,4 @@
-// riso-strands-artwork: artwork as data (docs/artwork-schema.md), printed by a riso.strands press
+// drumroll-layout: artwork as data (docs/artwork-schema.md), printed by a drumroll press
 // (ADR-0011). Built on p5 and the press's public API only; never imports p5 or the press.
 
 import { Art, Placed } from "./artwork.js";
@@ -8,7 +8,7 @@ import { DEFAULTS, LIMITS, PATTERNS, parse, SCHEMA, VERSION } from "./schema.js"
 /**
  * Artwork for a press: `const art = riso.artwork(press)`, then `art.place(artwork, { x, y })` and
  * `art.draw()` before `press.print()`.
- * @param {any} press A riso.strands press.
+ * @param {any} press A drumroll press.
  * @param {import("./artwork.js").ArtOptions} [options]
  */
 function create(press, options) {

@@ -1,4 +1,4 @@
-// Spike 11's copy of packages/artwork/src/text.js, with the atlas experiments behind switches
+// Spike 11's copy of packages/drumroll-layout/src/text.js, with the atlas experiments behind switches
 // (globalThis.__atlasExp: emMax, noSoften, steps, evict, sdf: type bigger than that many px per em
 // is stamped at it as a distance field and enlarged; sdfAll: all type as distance fields, at sdf
 // px per em, or sdfSmall for type under 1.6 × sdfSmall on screen; levels: a chain of levels, each
@@ -12,8 +12,8 @@
 // again. Pieces are drawn at a power-of-two resolution near the size on screen, cropped to the
 // view, a few per frame; text too small to read prints as gray bars ("greeking").
 
-import { apply, KIND, solidStyle } from "../../packages/artwork/src/scene.js";
-import { DEFAULTS } from "../../packages/artwork/src/schema.js";
+import { apply, KIND, solidStyle } from "../../packages/drumroll-layout/src/scene.js";
+import { DEFAULTS } from "../../packages/drumroll-layout/src/schema.js";
 import { toDistanceField } from "./sdf.js";
 
 /** @returns {{emMax?: number, noSoften?: boolean, steps?: boolean, evict?: boolean, sdf?: number, sdfAll?: boolean, sdfSmall?: number, levels?: number[], ratio?: number, prepLevels?: number[], convMs?: number, cacheMB?: number}} */

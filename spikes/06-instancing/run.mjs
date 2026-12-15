@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "../..");
-const require = createRequire(join(root, "packages/riso-strands/package.json"));
+const require = createRequire(join(root, "packages/drumroll-p5/package.json"));
 const { chromium } = require("@playwright/test");
 
 const args = process.argv.slice(2);

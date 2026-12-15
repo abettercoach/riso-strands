@@ -38,7 +38,7 @@ for (const f of ["tools/print-ab/ab.js", "tools/layout-ab/ab.js", "tools/layout-
   copy(path.join(root, f));
 // The scene builder the artwork A/B reuses, and what it imports.
 for (const f of ["render.js", "pack.js", "scene.js", "shader.js", "coverage.js", "schema.js"])
-  copy(path.join(root, "packages/artwork/src", f));
+  copy(path.join(root, "packages/drumroll-layout/src", f));
 const walk = (/** @type {string} */ dir) => {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
@@ -47,9 +47,9 @@ const walk = (/** @type {string} */ dir) => {
   }
 };
 walk(path.join(root, "packages/drumroll/src"));
-copy(path.join(root, "packages/artwork/node_modules/p5/lib/p5.min.js"));
-copy(path.join(root, "packages/riso-strands/dist/riso-strands.js"));
-copy(path.join(root, "packages/artwork/dist/riso-strands-artwork.js"));
+copy(path.join(root, "packages/drumroll-layout/node_modules/p5/lib/p5.min.js"));
+copy(path.join(root, "packages/drumroll-p5/dist/drumroll-p5.js"));
+copy(path.join(root, "packages/drumroll-layout/dist/drumroll-layout.js"));
 
 // One frame of the recording: the one the Mac runs use (60% of the way through).
 const rec = JSON.parse(fs.readFileSync(recPath, "utf8"));

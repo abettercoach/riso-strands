@@ -1,8 +1,8 @@
 {
-  "name": "riso-strands-workspace",
+  "name": "drumroll-workspace",
   "private": true,
   "type": "module",
-  "description": "Workspace root for riso.strands. Tools only; the library is packages/riso-strands.",
+  "description": "Workspace root for drumroll. Tools only; the library is packages/drumroll-p5.",
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
     "@playwright/test": "1.65.1",

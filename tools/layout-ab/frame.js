@@ -4,7 +4,7 @@
 
 import { EFFECTS } from "../../packages/drumroll/src/index.js";
 
-export { frameBuilder } from "../../packages/artwork/src/frame.js";
+export { frameBuilder } from "../../packages/drumroll-layout/src/frame.js";
 
 /**
  * The print config, as the press has it, with one plate per ink for the new plates.

@@ -2,7 +2,7 @@
 // page gave bytes for is shaped by HarfBuzz and drawn glyph by glyph, each glyph stamped once per
 // font, glyph and level and shared by every text; a word a later placement's paper hides, or that's
 // off the canvas, isn't set. Other type keeps line stamps. The library's source isn't touched.
-// node spikes/14-glyph-stamps/build-variant.mjs <out dir>   → <out dir>/riso-strands-artwork.js
+// node spikes/14-glyph-stamps/build-variant.mjs <out dir>   → <out dir>/drumroll-layout.js
 
 import { execFileSync } from "node:child_process";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
@@ -183,8 +183,8 @@ await build({
   format: "iife",
   globalName: "__risoArtwork",
   footer: { js: "(globalThis.riso ??= {}).artwork = __risoArtwork.artwork;" },
-  outfile: `${out}/riso-strands-artwork.js`,
+  outfile: `${out}/drumroll-layout.js`,
   nodePaths: [`${root}node_modules`],
   logLevel: "warning",
 });
-console.log(`${out}/riso-strands-artwork.js`);
+console.log(`${out}/drumroll-layout.js`);

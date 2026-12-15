@@ -1,7 +1,7 @@
 [project]
 name = "color-data"
 version = "0.0.0"
-description = "riso.strands color data: ink table and test fixtures for the JS color model"
+description = "drumroll color data: ink table and test fixtures for the JS color model"
 requires-python = ">=3.13,<3.14"
 dependencies = ["colour-science==0.4.7", "numpy==2.5.5"]
 

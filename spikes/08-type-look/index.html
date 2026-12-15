@@ -121,10 +121,10 @@ reset.onclick = () => navigator.clipboard.writeText(JSON.stringify(K, null, 1));
 panel.append(reset);
 
 (async () => {
-  await loadPatched("../../packages/riso-strands/dist/riso-strands.js", [
+  await loadPatched("../../packages/drumroll-p5/dist/drumroll-p5.js", [
     ["(exact ? 1 : wobbleShown(view.pxPerMm ?? PX_PER_MM * z))", "(globalThis.__tk.wobbleShown >= 0 ? globalThis.__tk.wobbleShown : exact ? 1 : wobbleShown(view.pxPerMm ?? PX_PER_MM * z))"],
   ]);
-  await loadPatched("../../packages/artwork/dist/riso-strands-artwork.js", [
+  await loadPatched("../../packages/drumroll-layout/dist/drumroll-layout.js", [
     ["const res = 2 ** (Math.ceil(2 * Math.log2(Math.max(dev, 1 / 64))) / 2) * atlas.squeeze;",
      "const res = 2 ** (Math.ceil(2 * Math.log2(Math.max(dev, 1 / 64))) / 2) * atlas.squeeze * globalThis.__tk.res * (Math.abs(Math.sin(2 * angle)) > 1e-3 ? globalThis.__tk.turned : 1);"],
     ["st2.stride = STRIDE;", "st2.stride = STRIDE;\n    (globalThis.__tkSt ??= []).push(st2);"],

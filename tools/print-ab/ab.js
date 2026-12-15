@@ -41,9 +41,9 @@ export async function ab({
   say = () => {},
 }) {
   say("loading…");
-  await script(new URL("../../packages/artwork/node_modules/p5/lib/p5.min.js", import.meta.url).href);
-  await script(new URL("../../packages/riso-strands/dist/riso-strands.js", import.meta.url).href);
-  await script(new URL("../../packages/artwork/dist/riso-strands-artwork.js", import.meta.url).href);
+  await script(new URL("../../packages/drumroll-layout/node_modules/p5/lib/p5.min.js", import.meta.url).href);
+  await script(new URL("../../packages/drumroll-p5/dist/drumroll-p5.js", import.meta.url).href);
+  await script(new URL("../../packages/drumroll-layout/dist/drumroll-layout.js", import.meta.url).href);
   const { riso, p5 } = /** @type {any} */ (globalThis);
   const cfg = await (await fetch(new URL("../bench-app/press.json", import.meta.url))).json();
   if (quality) cfg.display = { ...cfg.display, quality };

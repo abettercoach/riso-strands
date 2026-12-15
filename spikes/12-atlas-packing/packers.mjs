@@ -6,7 +6,7 @@
 // what wasn't used this frame.
 
 /**
- * The atlas today (packages/artwork/src/atlas.js): full-width shelves in heights of 8 px, a stamp
+ * The atlas today (packages/drumroll-layout/src/atlas.js): full-width shelves in heights of 8 px, a stamp
  * takes a shelf at most half again its height; when nothing fits, the shelf used longest ago (not
  * this frame) is emptied whole and reused at its height.
  * @param {number} A

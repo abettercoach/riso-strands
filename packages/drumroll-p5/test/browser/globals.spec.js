@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 const require = createRequire(import.meta.url);
 // p5's package exports don't include lib/, so find the package folder from its main entry.
 const p5Path = join(dirname(require.resolve("p5")), "..", "lib", "p5.min.js");
-const bundlePath = new URL("../../dist/riso-strands.js", import.meta.url).pathname;
+const bundlePath = new URL("../../dist/drumroll-p5.js", import.meta.url).pathname;
 
 test("the single-file build adds only `riso`", async ({ page }) => {
   await page.setContent("<!doctype html><meta charset=utf-8><body></body>");
