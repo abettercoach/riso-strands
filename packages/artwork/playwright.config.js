@@ -5,5 +5,15 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "test/browser",
   reporter: process.env.CI ? "github" : "list",
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        // Tests compare type with the browser's own text. Headless Chromium on Linux hints glyphs
+        // to whole pixels by default, so its text drifts from the outlines (macOS doesn't hint).
+        launchOptions: { args: ["--font-render-hinting=none"] },
+      },
+    },
+  ],
 });
