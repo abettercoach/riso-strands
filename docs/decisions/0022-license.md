@@ -28,9 +28,11 @@ one (AGENTS.md, rule 2). The choice was between MIT and the Anti-Capitalist Soft
 - **As the copyright holder, the owner can license riso.strands separately** to anyone the ACSL
   doesn't cover.
 
+## Decided along the way
+- 2026-12-15: no contributor agreement. The library stays under the ACSL, and contributions come in
+  under it, so once outside code is in, moving to MIT would need its authors' consent.
+
 ## Still open
-- Before accepting outside contributions: whether contributors sign an agreement that lets the
-  owner relicense (it keeps the move to MIT open).
 - When the packages are published: each carries `LICENSE`, with `"license": "SEE LICENSE IN
   LICENSE"` in its `package.json` (the ACSL has no SPDX identifier).
 

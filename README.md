@@ -1,9 +1,9 @@
 # riso-strands
 
-**riso.strands**: a p5.js 2.x library, built with p5.strands, that gives sketches a real-time
-risograph look on the GPU: measured ink color with print order and trapping, misregistration,
-halftone screens, paper and ink texture, physical units, and riso parameters you can animate
-every frame.
+**riso.strands** (to be renamed drumroll): a real-time risograph look for the web, on the GPU: measured ink color with print
+order and trapping, misregistration, halftone screens, paper and ink texture, physical units, and riso
+settings you can animate every frame. For p5.js 2.x. Inspired by p5.riso, by Sam Lavigne and Tega
+Brain.
 
 **Status: 0.3.0-fresh.6.** Usable and measured, but names can still change before 1.0. Since
 0.2.0-beta.5 artwork is drawn by the library's own WebGL2 engine (drumroll, ADR-0020): every frame
@@ -12,7 +12,7 @@ dragging cards ran at 20 frames a second with beta.5 and at 58 with 0.3.0-fresh.
 sessions). A placed artwork can also print as its own run, with its
 own tint, inks, screens, registration and paper ([`packages/artwork`](packages/artwork/README.md)).
 Not yet: 600 dpi export, image separation.
-The repo is private until the license check (#8) is done.
+This repo is the private working copy; the public one will be `drumroll`, made from it.
 
 ## A sketch
 ```html
@@ -159,7 +159,7 @@ isn't open source. The parts by others inside it keep their own licenses (MIT an
 notices below).
 
 ## Credits
-Inspired by [p5.riso](https://antiboredom.github.io/p5.riso/). riso.strands contains no p5.riso
+Inspired by [p5.riso](https://antiboredom.github.io/p5.riso/), by Sam Lavigne and Tega Brain. riso.strands contains no p5.riso
 code. Measured ink spectra: the Exploriso colour profiles by Studio Tillack Knöll, Sven Tillack
 (MIT, with their permission), extracted with hafacc/color-separation. Ink names and colors from
 riso-colors (MIT). Details in `packages/riso-strands/NOTICE.md`.
