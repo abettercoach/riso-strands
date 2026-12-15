@@ -6,7 +6,6 @@
   <title>drumroll: turning geometry</title>
   <script src="../../node_modules/p5/lib/p5.min.js"></script>
   <script src="../../packages/drumroll-p5/dist/drumroll-p5.js"></script>
-  <script src="../shared/perf.js"></script>
   <style>body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; }</style>
 </head>
 <body>
@@ -57,7 +56,6 @@
         seed: 4,
       });
       press.drum("fluorescentYellow").screen = { angle: -30, lpi: 14 };
-      perfMeter(p, press);
       press.boil = { rate: 8 };
       pink = press.swatch({ fluorescentPink: 1 }, { mode: "invert" });
       yellow = press.swatch({ fluorescentYellow: 0.7 }, { mode: "add" });

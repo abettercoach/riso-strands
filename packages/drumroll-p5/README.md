@@ -86,8 +86,7 @@ artwork two passes for all its inks together.
 separations at 2× (or the device's density, if lower): crisp dots and type. `"fast"` draws the
 separations at 1×, a quarter of the pixels, for apps that move a lot of artwork on weak devices
 (softer type); `"fastest"` prints at 1× too; `"full"` uses the screen's full density. On an
-iPhone 15 every preset held 60 fps on the artwork example. The repo's examples show a
-performance meter (`?perf=0` hides it).
+iPhone 15 every preset held 60 fps on the artwork example.
 
 p5 makes a WEBGL canvas multisampled, and keeps its picture after showing it. The print needs
 neither (each pull fills the canvas with one image), and a GPU pays for both on every frame at the
