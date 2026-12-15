@@ -107,9 +107,10 @@ export function frameBuilder(art) {
     // run: pass 1's second step writes the run of every one.
     const owns = (/** @type {import("./scene.js").Item} */ it) => {
       const o = it.start * STRIDE;
+      if (!it.ink.knockout) return false;
+      const am = it.ink.amounts;
+      for (let j = 0; j < am.length; j++) if (am[j] > 0) return false;
       return (
-        it.ink.knockout &&
-        !it.ink.amounts.some((/** @type {number} */ a) => a > 0) &&
         it.count === 1 &&
         flat[o] === 0 &&
         flat[o + 7] === 1 &&
@@ -164,6 +165,8 @@ export function frameBuilder(art) {
     const runOf = new Uint32Array(C);
     const tintOf = new Float32Array(C).fill(1);
     let withRuns = false;
+    /** With runs numbered, each item's owns() (by its place in items). @type {Uint8Array | null} */
+    let own = null;
     // A bench's timing of the runs' parts (ms summed over frames), while art._timing.on.
     const timing = art._timing;
     const clock = () => (timing?.on ? performance.now() : 0);
@@ -190,11 +193,15 @@ export function frameBuilder(art) {
       const shows = new Uint8Array(C);
       const mask = new Uint8Array(C);
       let tn = clock();
-      for (const it of items) {
-        if (!shows[it.placement] && owns(it) && onCanvas(it)) shows[it.placement] = 1;
-        it.ink.amounts.forEach((/** @type {number} */ a, /** @type {number} */ j) => {
-          if (a > 0) mask[it.placement] |= 1 << j;
-        });
+      own = new Uint8Array(items.length);
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const pl = it.placement;
+        const am = it.ink.amounts;
+        for (let j = 0; j < am.length; j++) if (am[j] > 0) mask[pl] |= 1 << j;
+        if (!owns(it)) continue;
+        own[i] = 1;
+        if (!shows[pl] && onCanvas(it)) shows[pl] = 1;
       }
       // Each owned item where it lands, target pixels: a rounded rect (centre, half sizes, cos
       // and sin of its turn, corner radius), and its clip's where it has one (what it owns is
@@ -205,8 +212,9 @@ export function frameBuilder(art) {
       const pd = press.density();
       /** @type {{e: number[][], box: number[]}[][]} */
       const rects = Array.from({ length: C }, () => []);
-      for (const it of items) {
-        if (!art._printDraws || !owns(it)) continue;
+      for (let i = 0; i < items.length; i++) {
+        if (!art._printDraws || !own[i]) continue;
+        const it = items[i];
         const o = it.start * STRIDE;
         const pinned = art.placed[it.placement].pinned;
         const zoom = (pinned ? 1 : v.zoom) * pd;
@@ -349,7 +357,8 @@ export function frameBuilder(art) {
     // With runs numbered, every paper again after the rest, for pass 1's second step.
     t0 = clock();
     let rimCount = 0;
-    if (runs.length > 1 && art._runsBand !== false) for (const it of items) if (owns(it)) rimCount++;
+    if (runs.length > 1 && art._runsBand !== false)
+      for (let i = 0; i < items.length; i++) if (own ? own[i] : owns(items[i])) rimCount++;
     spent("rimCount", t0);
     const tb = clock();
     /** The second step's papers, back to front: where each is, and pass 1's depth if it drew it. */
