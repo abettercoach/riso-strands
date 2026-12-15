@@ -142,13 +142,21 @@ draws itself straight onto the canvas lose p5's smoothing.
 ## Using it from another repo (while private)
 `just pack` builds `release/riso-strands-<version>.zip`: `riso-strands.js` (one file, global
 `riso`) and `riso-strands-artwork.js` (adds `riso.artwork`), their `.min.js` and `.esm.js`
-builds, the notices and the changelog. Copy the files you need into your project (load p5 2.4.0
-or later first, then the press, then artwork) and keep `NOTICE.md` with them.
+builds, the license, the notices and the changelog. Copy the files you need into your project
+(load p5 2.4.0 or later first, then the press, then artwork) and keep `LICENSE` and `NOTICE.md`
+with them.
 
 ## Working on it
 `just dev` serves the examples at http://localhost:8000/examples/; `just check` runs lint,
 types and all tests. Agents and contributors: start with [`AGENTS.md`](AGENTS.md).
 Prototype background: [`reference/riso-handoff/HANDOFF.md`](reference/riso-handoff/HANDOFF.md).
+
+## License
+riso.strands is anti-capitalist software, under the
+[Anti-Capitalist Software License v1.4](LICENSE) ([ADR-0022](docs/decisions/0022-license.md)):
+individuals, non-profits, schools and worker-owned co-operatives may use, change and sell it. It
+isn't open source. The parts by others inside it keep their own licenses (MIT and BSD; see the
+notices below).
 
 ## Credits
 Inspired by [p5.riso](https://antiboredom.github.io/p5.riso/). riso.strands contains no p5.riso

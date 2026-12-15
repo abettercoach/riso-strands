@@ -49,8 +49,13 @@ const worker = {
     });
   },
 };
+// Every built file starts with the license notice (ADR-0022).
+const banner = {
+  js: "/*! riso.strands | Copyright (c) 2026 Iris | Anti-Capitalist Software License v1.4: LICENSE | parts by others under their own licenses: NOTICE.md */",
+};
 const common = {
   entryPoints: ["src/index.js"],
+  banner,
   bundle: true,
   target: "es2022",
   logLevel: "info",
