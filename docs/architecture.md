@@ -109,6 +109,12 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   because a stamp's field reaches past its text's largest move (⅛, ¼ or ½ em, part of its key; tiles
   get margins as wide as the move); beyond ½ em the edge moves ½ em. Type's quads aren't enlarged by
   the move, so tiles meet at their edges.
+- Paths (ADR-0019; accepted, not built yet): a `path` object holds SVG path data and is stamped as
+  a glyph is, keyed by its data, fill rule and stroke, through the same levels, MTSDF and worker:
+  even-odd contours turned by nesting depth first (a self-crossing even-odd path stamped from the
+  browser's own fill), a stroked path's stamp the distance to its line (a round pen). Edge `"cut"`
+  by default, as type. `riso.artwork.fromSVG(text, { inks })` turns an SVG file into paths, its
+  colours into ink amounts; only geometry is read.
 - Type today (line stamps, ADR-0016): laid out once per text and font with the 2D canvas (`measureText`), in artwork units;
   each line drawn whole, white on black, then turned into a signed distance field (`distance.js`,
   from tiny-sdf) in the atlas (`atlas.js`: a p5.Image in shelves, uploaded when a stamp is added).
