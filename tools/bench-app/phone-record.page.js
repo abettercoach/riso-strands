@@ -2196,7 +2196,7 @@ void main() { o = texture(t, v); }`,
   const RUNS_AB = /^runs(Tint|Number|Band|Print)?$/.test(AB ?? "");
   // ab=printRows, printBlock, printSheet, printClip or printTable: one part of the print's run
   // work (the engine's art._print<Part>; only the print changes, so nothing is emitted again).
-  const PRINT_AB = /^print(Rows|Block|Sheet|Fold|Clip|Table|Draws|Edges|OwnRows|Twice|Flat|TableTex|TableMath|PinFetch|RunsProgram|Bands|Steps|Rings)$/.test(AB ?? "");
+  const PRINT_AB = /^print(Rows|Block|Sheet|Fold|Clip|Table|Draws|Edges|OwnRows|Twice|Flat|TableTex|TableMath|PinFetch|RunsProgram|Bands|Steps|Rings|Keys)$/.test(AB ?? "");
   // ab=same flips a flag nothing reads, with changed() as the run switches do: both halves do the
   // same work, so its on − off is the measure's own spread (an A/A).
   const SAME_AB = AB === "same";
@@ -2718,6 +2718,13 @@ void main() { o = texture(t, v); }`,
     prof.ms = 0;
     prof.prints = 0;
     prof.printMs = 0;
+    // With ?profile, the print engine's own timing of its parts (an engine that has it).
+    const timing = PROFILE ? R.art?.press.plateEngine?.().timing : null;
+    if (timing) {
+      timing.on = true;
+      timing.prints = 0;
+      timing.ms = {};
+    }
     R.rec = rec;
     // Every animation frame's start (the time the browser gives all of a frame's callbacks).
     let shown = -1;
@@ -2762,6 +2769,11 @@ void main() { o = texture(t, v); }`,
     if (PROFILE) {
       const keys = Object.keys(prof.self).sort((x, y) => prof.self[y] - prof.self[x]).slice(0, 120);
       rec.profile = { draws: prof.draws, ms: r1(prof.ms), prints: prof.prints, printMs: r1(prof.printMs), rows: keys.map((k) => [k, prof.n[k] ?? (k.startsWith("print ") ? prof.prints : prof.draws), r1(prof.self[k])]) };
+      const timing = R.art?.press.plateEngine?.().timing;
+      if (timing?.on) {
+        timing.on = false;
+        rec.profile.parts = { prints: timing.prints, ms: Object.fromEntries(Object.entries(timing.ms).map(([k, v]) => [k, r1(v)])) };
+      }
     }
     if (GETTERS && R.art) getters(rec).then(() => save(rec));
     else save(rec);

@@ -245,6 +245,12 @@ export class Art {
      * of its box against its edges.
      */
     this._printRings = false;
+    /**
+     * With _printDraws: each program found by its sources as made and the draws grouped by an id
+     * (false, a probe: by its sources joined into a new string and the draws sorted by their text,
+     * as before; the same programs and picture).
+     */
+    this._printKeys = true;
     this._printRows = true;
     this._printBlock = true;
     this._printSheet = true;
@@ -436,7 +442,8 @@ export class Art {
       !this._printRunsProgram ||
       !this._printSteps ||
       this._printBands ||
-      this._printRings
+      this._printRings ||
+      !this._printKeys
         ? {
             ...(this._printDraws && { draws: this._printDraws }),
             ...(!this._printEdges && { edges: false }),
@@ -450,6 +457,7 @@ export class Art {
             ...(!this._printRunsProgram && { v0: true }),
             ...(this._printBands && { bands: true }),
             ...(this._printRings && { rings: true }),
+            ...(!this._printKeys && { keys: false }),
             ...(rows && { rows }),
             ...(!this._printFold && { fold: true }),
             ...(!this._printClip && { clip: false }),

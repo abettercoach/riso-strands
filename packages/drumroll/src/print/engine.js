@@ -110,50 +110,79 @@ export function createEngine(gl) {
    * those, the runs whose clip read only near their edges.
    */
   const stats = { bakes: 0, tables: 0, compiles: 0, waited: 0, texture: 0, byRun: 0, near: 0, bands: 0 };
+  /**
+   * A bench's timing of the print's parts (ms summed over prints), while `timing.on`: before the
+   * draws by run, their programs, each run's rows, the tables, the bakes, the runs' entries, the
+   * GL calls. @type {{on: boolean, prints: number, ms: Record<string, number>}}
+   */
+  const timing = { on: false, prints: 0, ms: {} };
+  const clock = () => (timing.on ? performance.now() : 0);
+  const spent = (/** @type {string} */ part, /** @type {number} */ t0) => {
+    if (timing.on) timing.ms[part] = (timing.ms[part] ?? 0) + performance.now() - t0;
+  };
   /** `pending`: a print with runs' own screens waits for its program, the press's screens standing in. */
   const status = { pending: false };
-  /** Programs being built in idle time, by fragment. @type {Map<string, ReturnType<typeof programLater>>} */
+  /**
+   * Programs being built in idle time, by vertex shader then fragment shader (each source string
+   * kept as it was made, so a lookup hashes it once and compares it by identity).
+   * @type {Map<string, Map<string, ReturnType<typeof programLater>>>}
+   */
   const later = new Map();
   const idle = (/** @type {() => void} */ f) =>
     typeof requestIdleCallback === "function" ? requestIdleCallback(f, { timeout: 200 }) : setTimeout(f, 0);
-  /** A program's key: its fragment shader, with its vertex shader where that isn't the fullscreen one. */
-  const keyOf = (/** @type {string} */ fragment, /** @type {string} */ vertex) =>
-    vertex === FULLSCREEN_VERTEX ? fragment : vertex + fragment;
+  /**
+   * A map's entries for one vertex shader.
+   * @template T
+   * @param {Map<string, Map<string, T>>} m
+   * @param {string} vertex
+   */
+  const byVertex = (m, vertex) => {
+    let inner = m.get(vertex);
+    if (!inner) {
+      inner = new Map();
+      m.set(vertex, inner);
+    }
+    return inner;
+  };
   /** Whether a fragment's program is made; if not, it's started in idle time. */
   const made = (/** @type {string} */ fragment, vertex = FULLSCREEN_VERTEX) => {
-    const key = keyOf(fragment, vertex);
-    if (programs.has(key)) return true;
-    const l = later.get(key);
+    const ps = byVertex(programs, vertex);
+    if (ps.has(fragment)) return true;
+    const ls = byVertex(later, vertex);
+    const l = ls.get(fragment);
     if (!l) {
       const lp = programLater(gl, vertex, fragment);
-      later.set(key, lp);
+      ls.set(fragment, lp);
       idle(() => lp.start());
       return false;
     }
     if (!l.ready()) return false;
-    later.delete(key);
-    programs.set(key, l.finish());
+    ls.delete(fragment);
+    ps.set(fragment, l.finish());
     stats.compiles++;
     return true;
   };
-  /** @type {Map<string, ReturnType<typeof program>>} */
+  /** By vertex shader, then fragment shader. @type {Map<string, Map<string, ReturnType<typeof program>>>} */
   const programs = new Map();
+  /** The runSplit keys probe's keys (printDraws). @type {Map<string, true>} */
+  const legacyKeys = new Map();
   const prog = (/** @type {string} */ fragment, vertex = FULLSCREEN_VERTEX) => {
-    const key = keyOf(fragment, vertex);
-    let p = programs.get(key);
+    const ps = byVertex(programs, vertex);
+    let p = ps.get(fragment);
     if (!p) {
-      const l = later.get(key);
+      const ls = byVertex(later, vertex);
+      const l = ls.get(fragment);
       if (l) {
         if (!l.ready()) stats.waited++;
         l.start();
-        later.delete(key);
+        ls.delete(fragment);
         p = l.finish();
       } else {
         p = program(gl, vertex, fragment);
         stats.waited++;
       }
       stats.compiles++;
-      programs.set(key, p);
+      ps.set(fragment, p);
     }
     return p;
   };
@@ -167,7 +196,7 @@ export function createEngine(gl) {
    * layout. Keyed by the configuration; the last configuration seen is checked first.
    * @typedef {{fragment: string, sources: string[], still: import("./shader.js").StillField[],
    *   groups: import("./shader.js").StillField[][], bakeKey: string,
-   *   layout: ReturnType<typeof plateLayout>, bound: boolean, units?: number}} Prepared
+   *   layout: ReturnType<typeof plateLayout>, bound: boolean, id: number, units?: number}} Prepared
    */
   /** @type {Map<string, Prepared>} */
   const preparedCache = new Map();
@@ -201,6 +230,7 @@ export function createEngine(gl) {
         bakeKey: JSON.stringify([sources, still]),
         layout: plateLayout(config),
         bound: false,
+        id: preparedCache.size,
       };
       preparedCache.set(key, prep);
     }
@@ -613,6 +643,20 @@ export function createEngine(gl) {
     // A candidate (runSplit rings): the band step as geometry round each known edge, drawn with the
     // depth step's fragment, in place of the band fragment's edge tests over the run's box.
     const rings = bands && !!ask.rings;
+    // A probe (runSplit keys false): each program looked up as before, by its vertex and fragment
+    // shaders joined into a new string, and the draws sorted by their fragment shaders' text (the
+    // same programs and the same picture; what the old lookups cost in a JavaScript engine).
+    const legacy = ask.keys === false;
+    /** @type {Map<string, true>} */
+    const joined = legacyKeys;
+    const look = (/** @type {string} */ f, /** @type {string} */ v) => {
+      if (legacy && !joined.get(v + f)) joined.set(v + f, true);
+    };
+    const ready1 = (/** @type {string} */ f, /** @type {string} */ v) => {
+      look(f, v);
+      return made(f, v);
+    };
+    const t0 = clock();
     // Probes (a bench's variants, one difference each): every run with the press's rows or the
     // press's table brick; run 0's program as one full-screen draw, no depth step; the depth step
     // alone.
@@ -672,11 +716,12 @@ export function createEngine(gl) {
     if (count) frags.push(COUNT_FRAGMENT);
     if (bands && !rings) frags.push(bandFragment);
     // Every one asked for, so they're all built in the same idle time.
-    const ready = frags.map((f) => made(f, vertex));
-    if (rings) ready.push(made(depthFragment, RING_VERTEX));
+    const ready = frags.map((f) => ready1(f, vertex));
+    if (rings) ready.push(ready1(depthFragment, RING_VERTEX));
     if (!ready.every(Boolean)) return false;
     for (const pr of [...byKinds.values(), ...clipKinds.values()])
       pr.units ??= samplers(prog(pr.fragment, vertex).program);
+    spent("programs", t0);
     stats.byRun++;
     stats.near = 0;
     stats.bands = 0;
@@ -724,7 +769,10 @@ export function createEngine(gl) {
       preserving(
         gl,
         () => {
+          let t1 = clock();
           const baked = bake(base, { ...o.state, view: st0.textureView ?? o.state.view }, size);
+          spent("bakes", t1);
+          t1 = clock();
           // A probe (tableTex false): the press's own table, its brick for every run.
           const tb =
             ask.tableTex === false
@@ -733,6 +781,9 @@ export function createEngine(gl) {
                   return { ...one, at: runs.map(() => one.at[0]) };
                 })()
               : tables(runs, o.state.yn ?? 1.6);
+          spent("tables", t1);
+          t1 = clock();
+          let rowsMs = 0;
           // What the print draws, [program, entry] pairs; with bands, each band's entry after the
           // runs'.
           /** @type {[Prepared, number][]} */
@@ -745,7 +796,9 @@ export function createEngine(gl) {
             const at = (k * stride) / 4;
             const f = /** @type {any} */ (r.frame);
             data.set(k === 0 || !f?.box ? [0, 0, size[0], size[1]] : f.box, at);
+            const tr = clock();
             const drums = drumsOf(r, k);
+            if (timing.on) rowsMs += performance.now() - tr;
             const reach = clip && r.mask ? reachOf(drums, r.mask) : 0;
             const list = f?.edges;
             const known =
@@ -780,6 +833,12 @@ export function createEngine(gl) {
             }
           });
           stats.bands = banded.length;
+          spent("entries", t1);
+          if (timing.on) {
+            timing.ms.rows = (timing.ms.rows ?? 0) + rowsMs;
+            timing.ms.entries -= rowsMs;
+          }
+          t1 = clock();
           gl.bindBuffer(gl.UNIFORM_BUFFER, drawUbo);
           gl.bufferData(
             gl.UNIFORM_BUFFER,
@@ -819,9 +878,11 @@ export function createEngine(gl) {
               gl.colorMask(false, false, false, false);
               gl.depthMask(true);
               gl.depthFunc(gl.ALWAYS);
+              look(BASE_DEPTH_FRAGMENT, vertex);
               use(prog(BASE_DEPTH_FRAGMENT, vertex));
               range(0);
               gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+              look(depthFragment, vertex);
               const dp = prog(depthFragment, vertex);
               use(dp);
               gl.activeTexture(gl.TEXTURE0);
@@ -834,6 +895,7 @@ export function createEngine(gl) {
               }
               // The band step: a run's pixels near one of its edges at its band depth.
               if (banded.length > 0) {
+                look(rings ? depthFragment : bandFragment, rings ? RING_VERTEX : vertex);
                 const bp = rings ? prog(depthFragment, RING_VERTEX) : prog(bandFragment, vertex);
                 use(bp);
                 gl.uniform1i(bp.loc("uMarks"), 0);
@@ -863,12 +925,18 @@ export function createEngine(gl) {
               }
               return;
             }
-            const order = (probe === "one" ? draws.slice(0, 1) : draws).sort(([pa, a], [pb, b]) =>
-              pa.fragment < pb.fragment ? -1 : pa.fragment > pb.fragment ? 1 : a - b,
+            // Those with the same program together (the order otherwise changes nothing: each pixel
+            // is printed once).
+            const order = (probe === "one" ? draws.slice(0, 1) : draws).sort(
+              legacy
+                ? ([pa, a], [pb, b]) =>
+                    pa.fragment < pb.fragment ? -1 : pa.fragment > pb.fragment ? 1 : a - b
+                : ([pa, a], [pb, b]) => pa.id - pb.id || a - b,
             );
             /** @type {ReturnType<typeof program> | null} */
             let now = null;
             for (const [pr, k] of order) {
+              look(pr.fragment, vertex);
               const p = prog(pr.fragment, vertex);
               if (p !== now) {
                 now = p;
@@ -882,6 +950,7 @@ export function createEngine(gl) {
             gl.depthMask(kept.mask);
             gl.depthFunc(kept.func);
             gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, null);
+            spent("gl", t1);
           }
         },
         Math.max(...[...byKinds.values(), ...clipKinds.values()].map((pr) => pr.units ?? 16)),
@@ -894,6 +963,8 @@ export function createEngine(gl) {
    * @param {PrintOptions} o
    */
   function print(o) {
+    const tp = clock();
+    if (timing.on) timing.prints++;
     const runs = o.runs;
     // Past two bytes a run number can't be drawn into the plates: 65,535 placements with their own
     // run, all on the canvas at once.
@@ -945,6 +1016,7 @@ export function createEngine(gl) {
       return st;
     };
     const st0 = placeOf(runs[0], 0, null);
+    spent("before", tp);
     if (
       many &&
       ask?.draws &&
@@ -1208,7 +1280,7 @@ void main() {
 
   /** Frees every GL object the engine made. */
   function remove() {
-    for (const p of programs.values()) gl.deleteProgram(p.program);
+    for (const ps of programs.values()) for (const p of ps.values()) gl.deleteProgram(p.program);
     for (const t of Object.values(tex)) gl.deleteTexture(t);
     for (const t of [
       ...[...bakeCache.values()].flatMap((b) => [...b.targets, ...b.still, ...b.pin]),
@@ -1223,5 +1295,5 @@ void main() {
     gl.deleteVertexArray(vao);
   }
 
-  return { print, pack, unpack, remove, stats, status };
+  return { print, pack, unpack, remove, stats, status, timing };
 }
