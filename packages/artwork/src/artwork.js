@@ -256,6 +256,11 @@ export class Art {
      * the print by run, and the depth after it (no load or store of them on a tiled GPU).
      */
     this._printInvalidate = false;
+    /**
+     * With _printDraws, a candidate: the depth step as one draw over the whole target, each pixel's
+     * depth its run's from the marks plate (false: the press's everywhere, then each run's box).
+     */
+    this._printDepthOnce = false;
     this._printRows = true;
     this._printBlock = true;
     this._printSheet = true;
@@ -449,7 +454,8 @@ export class Art {
       this._printBands ||
       this._printRings ||
       !this._printKeys ||
-      this._printInvalidate
+      this._printInvalidate ||
+      this._printDepthOnce
         ? {
             ...(this._printDraws && { draws: this._printDraws }),
             ...(!this._printEdges && { edges: false }),
@@ -465,6 +471,7 @@ export class Art {
             ...(this._printRings && { rings: true }),
             ...(!this._printKeys && { keys: false }),
             ...(this._printInvalidate && { invalidate: true }),
+            ...(this._printDepthOnce && { depthOnce: true }),
             ...(rows && { rows }),
             ...(!this._printFold && { fold: true }),
             ...(!this._printClip && { clip: false }),

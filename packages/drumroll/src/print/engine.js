@@ -29,6 +29,7 @@ import {
   RUN_VEC4,
   runBandFragment,
   runDepth,
+  runDepthAllFragment,
   runDepthFragment,
   runHeader,
   stillBakeFragment,
@@ -666,6 +667,10 @@ export function createEngine(gl) {
     // depth after it (the artwork clears it before its next use), so a tiled GPU neither loads them
     // nor stores the depth.
     const drop = !!ask.invalidate && !probe && !count;
+    // A candidate (runSplit depthOnce): the depth step as one draw over the whole target, each
+    // pixel's depth its run's from the marks plate, in place of the press's depth everywhere and
+    // then each run's box with a test of its number.
+    const once = !!ask.depthOnce && !count;
     const vertex = DRAW_VERTEX;
     /** @type {Map<string, Prepared>} */
     const byKinds = new Map();
@@ -712,6 +717,7 @@ export function createEngine(gl) {
     });
     const run = /** @type {{plate: number, comp: string, hi?: string}} */ (runsPrep(0).layout.run);
     const depthFragment = runDepthFragment(run);
+    const depthAllFragment = once ? runDepthAllFragment(run) : "";
     const bandFragment = runBandFragment(run);
     const frags = [
       ...new Set([...preps, ...clips].map((pr) => pr.fragment)),
@@ -723,6 +729,7 @@ export function createEngine(gl) {
     // Every one asked for, so they're all built in the same idle time.
     const ready = frags.map((f) => ready1(f, vertex));
     if (rings) ready.push(ready1(depthFragment, RING_VERTEX));
+    if (once) ready.push(ready1(depthAllFragment, vertex));
     if (!ready.every(Boolean)) return false;
     for (const pr of [...byKinds.values(), ...clipKinds.values()])
       pr.units ??= samplers(prog(pr.fragment, vertex).program);
@@ -884,21 +891,32 @@ export function createEngine(gl) {
               gl.colorMask(false, false, false, false);
               gl.depthMask(true);
               gl.depthFunc(gl.ALWAYS);
-              look(BASE_DEPTH_FRAGMENT, vertex);
-              use(prog(BASE_DEPTH_FRAGMENT, vertex));
-              range(0);
-              gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-              look(depthFragment, vertex);
-              const dp = prog(depthFragment, vertex);
-              use(dp);
               gl.activeTexture(gl.TEXTURE0);
               gl.bindTexture(gl.TEXTURE_2D, o.plates[run.plate]);
               gl.bindSampler(0, null);
-              gl.uniform1i(dp.loc("uMarks"), 0);
-              for (let k = 1; k < runs.length; k++) {
-                range(k);
+              if (once) {
+                look(depthAllFragment, vertex);
+                const ap = prog(depthAllFragment, vertex);
+                use(ap);
+                gl.uniform1i(ap.loc("uMarks"), 0);
+                gl.uniform1f(ap.loc("uRuns"), runs.length);
+                range(0);
+                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+              } else {
+                look(BASE_DEPTH_FRAGMENT, vertex);
+                use(prog(BASE_DEPTH_FRAGMENT, vertex));
+                range(0);
                 gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
               }
+              look(depthFragment, vertex);
+              const dp = prog(depthFragment, vertex);
+              use(dp);
+              gl.uniform1i(dp.loc("uMarks"), 0);
+              if (!once)
+                for (let k = 1; k < runs.length; k++) {
+                  range(k);
+                  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+                }
               // The band step: a run's pixels near one of its edges at its band depth.
               if (banded.length > 0) {
                 look(rings ? depthFragment : bandFragment, rings ? RING_VERTEX : vertex);

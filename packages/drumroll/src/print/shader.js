@@ -203,6 +203,29 @@ void main() {
 `;
 
 /**
+ * The depth step in one draw over the whole target (the engine's depthOnce, a candidate): each
+ * pixel's depth is its run's (runDepth's, in window depth: (run + 1) / 131072), the run the marks
+ * plate gives it; a run number past the print's runs is the press's.
+ * @param {{plate: number, comp: string, hi?: string}} run Where the run is (plateLayout's run).
+ */
+export const runDepthAllFragment = (run) => `#version 300 es
+precision highp float;
+uniform sampler2D uMarks;
+uniform vec2 uSize;
+uniform float uFlipY;
+uniform float uRuns;
+out vec4 color;
+void main() {
+  vec2 px = vec2(gl_FragCoord.x, mix(gl_FragCoord.y, uSize.y - gl_FragCoord.y, uFlipY));
+  vec4 mk = texelFetch(uMarks, ivec2(px * vec2(textureSize(uMarks, 0)) / uSize), 0);
+  int run = int(mk.${run.comp} * 255.0 + 0.5)${run.hi ? ` + (int(mk.${run.hi} * 255.0 + 0.5) << 8)` : ""};
+  float r = run < int(uRuns + 0.5) ? float(run) : 0.0;
+  gl_FragDepth = (r + 1.0) / 131072.0;
+  color = vec4(0.0);
+}
+`;
+
+/**
  * The depth of a run's pixels near one of its edges, when the print draws those apart (the
  * engine's bands): the other half of clip space from runDepth's, exact and distinct as it is.
  * @param {number} run
