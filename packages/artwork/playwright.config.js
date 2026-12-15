@@ -5,8 +5,10 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "test/browser",
   reporter: process.env.CI ? "github" : "list",
+  // CI's software GL draws a full frame about 20x slower than a Mac's (1.3 to 3.9 s for the big
+  // glyph tests' canvases), and some runners twice as slow again: one test at a time, more time each.
   workers: process.env.CI ? 1 : undefined,
-  timeout: process.env.CI ? 90_000 : 30_000,
+  timeout: process.env.CI ? 300_000 : 30_000,
   projects: [
     {
       name: "chromium",
