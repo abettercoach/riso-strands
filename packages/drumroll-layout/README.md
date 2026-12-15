@@ -28,8 +28,6 @@ every ink at once, and skips what a card on top hides.
 
 - `riso.artwork.parse(json, { untrusted })`: validates and upgrades; untrusted artwork loses
   unknown fields and is held to limits (`riso.artwork.LIMITS`).
-- `riso.artwork.fromPrototype(card, { swatches })`: converts cards from an earlier canvas prototype's
-  format.
 - `art.place(artwork, { x, y, scale, rotate, pinned, frame, run })` → `placed`;
   `placed.move({...})`, `placed.set(artwork)`, `placed.remove()`; `art.order([...])`. Both
   `place()` and `set()` take artwork from `parse()` as it is and parse anything else with the

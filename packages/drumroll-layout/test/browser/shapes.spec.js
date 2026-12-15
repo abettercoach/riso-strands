@@ -217,24 +217,6 @@ test("a cut pattern prints strands and gaps", async ({ page }) => {
   expect(r.paper).toBeGreaterThan(16);
 });
 
-test("a card converted from the prototype's format places and draws", async ({ page }) => {
-  const r = await sketch(
-    page,
-    `${SETUP('["black", "black", "black", "black"]')}
-     const deck = [{ id: "paper", a: [0, 0, 0, 0] }, { id: "a", a: [1, 0, 0, 0] }, { id: "2h", a: [0, 0.35, 0, 0] }];
-     const { artwork } = riso.artwork.fromPrototype({ name: "c", frame: { w: 360, h: 360, r: 8, bw: 2.5, clip: true }, objects: [
-       { t: "rect", x: 0, y: 0, w: 360, h: 360, sw: "a", fill: { style: "linear", from: 0.3, to: 1, angle: 90 } },
-       { t: "ellipse", x: 87, y: 68, w: 186, h: 224, sw: "2h", ink: [0, 1, 0, 0], fill: { style: "fingerprint", from: 0.8, to: 0, sp: 8.5, wt: 0.6, at: "sw" }, mode: "invert" },
-       { t: "ellipse", x: 271, y: 226, w: 22, h: 22, sw: "paper", ko: true, trap: -0.3 },
-     ] }, { swatches: deck });
-     art.place(artwork, { x: 4, y: 4, scale: 0.15 });
-     art.draw();
-     return { stats: art.stats, top: drumAt(0, 30, 8), bottom: drumAt(0, 30, 55) };`,
-  );
-  expect(r.stats.instances).toBe(4);
-  expect(r.top).toBeLessThan(r.bottom);
-});
-
 test("the minified builds draw the same (the shader callback survives minifying)", async ({ page }) => {
   const body = `${SETUP()}
     art.place(doc([{ type: "rect", x: 10, y: 10, w: 40, h: 20, inks: { 0: 0.5 }, pattern: { kind: "rings" } },
