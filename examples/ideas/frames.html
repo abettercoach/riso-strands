@@ -6,7 +6,6 @@
   <title>drumroll: frames</title>
   <script src="../../node_modules/p5/lib/p5.min.js"></script>
   <script src="../../packages/drumroll-p5/dist/drumroll-p5.js"></script>
-  <script src="../shared/perf.js"></script>
   <style>body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; }</style>
 </head>
 <body>
@@ -31,7 +30,6 @@
         effects: { mottle: 0.45, pinholes: 0.6, streaks: 0.2 },
         seed: 9,
       });
-      perfMeter(p, press);
       press.boil = { rate: 12, registration: 0.35 };
       press.drum("fluorescentPink").screen.lpi = 22;
       body = press.swatch({ fluorescentPink: 1 });

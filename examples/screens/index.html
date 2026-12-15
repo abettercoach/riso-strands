@@ -6,7 +6,6 @@
   <title>drumroll: screens</title>
   <script src="../../node_modules/p5/lib/p5.min.js"></script>
   <script src="../../packages/drumroll-p5/dist/drumroll-p5.js"></script>
-  <script src="../shared/perf.js"></script>
   <style>
     body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; font: 14px system-ui; }
     main { display: grid; grid-template-columns: auto auto; gap: 0 12px; align-items: stretch; }
@@ -32,7 +31,6 @@
     p.setup = () => {
       p.createCanvas(720, 540, p.WEBGL);
       press = riso.createPress(p, { inks: INKS, screens: SCREENS, paper: "natural", seed: 2 });
-      perfMeter(p, press);
       press.boil = { rate: 0 };
       SCREENS.forEach((_, i) => {
         const d = press.drum(i);

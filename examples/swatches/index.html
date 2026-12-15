@@ -6,7 +6,6 @@
   <title>drumroll: swatches</title>
   <script src="../../node_modules/p5/lib/p5.min.js"></script>
   <script src="../../packages/drumroll-p5/dist/drumroll-p5.js"></script>
-  <script src="../shared/perf.js"></script>
   <style>body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; }</style>
 </head>
 <body>
@@ -20,7 +19,6 @@
     p.setup = () => {
       p.createCanvas(600, 400, p.WEBGL);
       press = riso.createPress(p, { inks: ["fluorescentPink", "blue", "yellow"] });
-      perfMeter(p, press);
       sky = press.swatch({ blue: 0.3 });
       plum = press.swatch({ fluorescentPink: 0.8, blue: 0.5 });
       star = press.swatch({ yellow: 1 }, { knockout: true, overlap: 0.2 });

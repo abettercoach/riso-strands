@@ -6,7 +6,6 @@
   <title>drumroll: layers</title>
   <script src="../../node_modules/p5/lib/p5.min.js"></script>
   <script src="../../packages/drumroll-p5/dist/drumroll-p5.js"></script>
-  <script src="../shared/perf.js"></script>
   <style>body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; }</style>
 </head>
 <body>
@@ -35,7 +34,6 @@
     p.setup = () => {
       p.createCanvas(600, 600, p.WEBGL);
       press = riso.createPress(p, { inks: INKS, screens: "line", paper: "brightWhite", seed: 6 });
-      perfMeter(p, press);
       press.boil = { rate: 4 };
       INKS.forEach((ink, i) => {
         const d = press.drum(ink);

@@ -6,7 +6,6 @@
   <title>drumroll: flow</title>
   <script src="../../node_modules/p5/lib/p5.min.js"></script>
   <script src="../../packages/drumroll-p5/dist/drumroll-p5.js"></script>
-  <script src="../shared/perf.js"></script>
   <style>body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; }</style>
 </head>
 <body>
@@ -40,7 +39,6 @@
         paper: "natural",
         seed: 5,
       });
-      perfMeter(p, press);
       press.boil = { rate: 6 };
       swatches = [
         press.swatch({ fluorescentOrange: 1, violet: 0.3 }),

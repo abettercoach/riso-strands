@@ -7,7 +7,6 @@
   <script src="../../node_modules/p5/lib/p5.min.js"></script>
   <script src="../../packages/drumroll-p5/dist/drumroll-p5.js"></script>
   <script src="../../packages/drumroll-layout/dist/drumroll-layout.js"></script>
-  <script src="../shared/perf.js"></script>
   <script src="../shared/pan-zoom.js"></script>
   <style>
     body { margin: 0; background: #ddd; overflow: hidden; }
@@ -77,7 +76,6 @@
         ] },
         { x: 16, y: p.height - 92, pinned: true, scale: Math.min(1, (p.width - 32) / 520) },
       );
-      perfMeter(p, press);
       panZoom(p, press);
       const btn = document.createElement("button");
       btn.id = "move";

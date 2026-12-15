@@ -6,7 +6,6 @@
   <title>drumroll: gradients</title>
   <script src="../../node_modules/p5/lib/p5.min.js"></script>
   <script src="../../packages/drumroll-p5/dist/drumroll-p5.js"></script>
-  <script src="../shared/perf.js"></script>
   <style>body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; }</style>
 </head>
 <body>
@@ -22,7 +21,6 @@
     p.setup = () => {
       p.createCanvas(600, 400, p.WEBGL);
       press = riso.createPress(p, { inks: ["fluorescentPink", "blue", "yellow"], units: "px" });
-      perfMeter(p, press);
       sky = press.swatch(
         { blue: riso.gradient(0.9, 0, { angle: 90 }), fluorescentPink: riso.gradient(0, 0.7, { angle: 90 }) },
         { over: [-300, -200, 600, 240] },
