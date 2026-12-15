@@ -1,4 +1,4 @@
-// Browser tests (ADR-0004): real Chromium. CI renders on software GL, so these check
+// Browser tests: real Chromium. CI renders on software GL, so these check
 // correctness, never speed.
 import { defineConfig, devices } from "@playwright/test";
 

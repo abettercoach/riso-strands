@@ -49,7 +49,7 @@ const scene = (/** @type {string[]} */ inks) =>
        ...contours,
        { type: "line", points: [255, 372, 345, 362], weight: 14, inks: { 3: 1 }, pattern: { kind: "contour", spacing: 3 } },
        // Type with a gradient and with a pattern; and big type, whose field is the other kind
-       // (ADR-0018: from 64 px an em).
+       // (from 64 px an em).
        text({ x: 250, y: 395, w: 110, h: 30, text: "ramp", size: 26, inks: { 0: { from: 1, to: 0.1 } } }),
        text({ x: 250, y: 425, w: 110, h: 30, text: "ring", size: 26, inks: { 3: { from: 1, to: 0.2, radial: true } } }),
        text({ x: 250, y: 455, w: 110, h: 30, text: "cut", size: 26, inks: { 2: 1 }, pattern: { kind: "lines", spacing: 4 } }),

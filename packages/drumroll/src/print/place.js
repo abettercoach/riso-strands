@@ -1,5 +1,5 @@
-// Where the print sits: the view folded into the print's uniforms, in double precision on the CPU
-// (ADR-0009), so the print keeps its precision anywhere on the sheet. Pure; no GPU.
+// Where the print sits: the view folded into the print's uniforms, in double precision on the CPU,
+// so the print keeps its precision anywhere on the sheet. Pure; no GPU.
 
 import { NOISE_TILE } from "./noise.js";
 
@@ -9,8 +9,8 @@ import { NOISE_TILE } from "./noise.js";
  * @property {(typeof import("./screens.js").SCREENS)[number][]} screens One per drum.
  * @property {import("./shader.js").Effect[]} [effects]
  * @property {("edges" | "sheet")[]} [boiling] Static fields that boil, so aren't baked.
- * @property {boolean} [pinned] Some drawing is pinned to the canvas (ADR-0009).
- * @property {boolean} [cut] Some drawing is cut by the stencil (ADR-0016).
+ * @property {boolean} [pinned] Some drawing is pinned to the canvas.
+ * @property {boolean} [cut] Some drawing is cut by the stencil.
  */
 
 /**
@@ -32,10 +32,11 @@ import { NOISE_TILE } from "./noise.js";
  */
 
 /**
- * @typedef {object} View Which part of the sheet the canvas shows (ADR-0009).
+ * @typedef {object} View Which part of the sheet the canvas shows.
  * @property {number[]} at The sheet position at the canvas's top-left, in sheet pixels.
  * @property {number} zoom Device pixels per sheet pixel.
- * @property {"fade" | "coarsen" | "exact"} [zoomedOut] ADR-0013. Default "fade".
+ * @property {"fade" | "coarsen" | "exact"} [zoomedOut] Detail too small for the screen: "fade",
+ *   "coarsen" or "exact". Default "fade".
  * @property {number} [pxPerMm] Canvas pixels per millimeter of paper at this zoom.
  * @property {"sheet" | "canvas"} [texture] Where the texture (the effects' fields, the paper's)
  *   sits: on the sheet (default), or held on the canvas, sized by the zoom (it doesn't pan; it
@@ -61,7 +62,7 @@ import { NOISE_TILE } from "./noise.js";
  * @property {View} [textureView] Set by place(): the view the texture is anchored to.
  */
 
-/** Rulings finer than this many device pixels per line on screen are coarsened (ADR-0009). */
+/** Rulings finer than this many device pixels per line on screen are coarsened. */
 export const MIN_CELL = 3.5;
 /** Effects whose texture is finer than a pixel when zoomed out, so fade with the zoom. */
 const FINE_FX = ["edges", "tooth", "pinholes"];
@@ -100,7 +101,7 @@ export function screenPhase(screen, angle, cell, at) {
 }
 
 /**
- * Folds the view into the shader's uniforms, in double precision (ADR-0009): `state.at` for the
+ * Folds the view into the shader's uniforms, in double precision: `state.at` for the
  * sheet through the view, `state.atPin` for pinned drawing (the canvas at zoom 1, exact).
  * @param {PrintState} state
  * @param {PrintConfig} config
@@ -295,8 +296,8 @@ const PX_PER_MM = 96 / 25.4;
 const WOBBLE_FULL = 0.5;
 /**
  * How much of the edges' wander shows, by how big the paper looks (canvas pixels per millimeter):
- * none at 1.5 and below, all at 7.6 and above, evenly per doubling between. The owner's choice by
- * eye on spike 07: zoom 0.4 to 2 at 96 per inch (ADR-0013). Fixed for now; the endpoints can become
+ * none at 1.5 and below, all at 7.6 and above, evenly per doubling between. Chosen by eye: zoom
+ * 0.4 to 2 at 96 per inch. Fixed for now; the endpoints can become
  * display settings later.
  */
 export const WOBBLE_SHOWN = [0.4 * PX_PER_MM, 2 * PX_PER_MM];

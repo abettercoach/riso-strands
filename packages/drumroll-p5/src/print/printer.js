@@ -1,5 +1,5 @@
 // Builds the print shader for one configuration and draws it onto the canvas or a framebuffer.
-// It draws a plane rather than calling filter(), which copies the canvas twice (ADR-0003).
+// It draws a plane rather than calling filter(), which copies the canvas twice.
 // The press owns a printer and fills `state` from its live properties.
 
 import { bakeRegion, bakeTransform, place } from "drumroll";

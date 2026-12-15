@@ -1,4 +1,4 @@
-// The artwork passes' shaders (docs/notes/fresh-architecture.md §4, passes 1 and 2), ported from
+// The artwork passes' shaders (passes 1 and 2), ported from
 // the artwork package's shape shader (packages/drumroll-layout/src/shader.js) to plain GLSL ES 3.00: the
 // same shapes, cut patterns, clips, masks and type, read from vertex attributes instead of 8-bit
 // packed textures, written to every ink's plate in one draw.

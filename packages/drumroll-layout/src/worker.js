@@ -1,4 +1,4 @@
-// The worker (ADR-0016, ADR-0018): distance fields from a stamp's coverage, and big glyphs' MTSDF
+// The worker: distance fields from a stamp's coverage, and big glyphs' MTSDF
 // stamps from their outlines, made off the main thread. The build bundles this file into a string
 // (src/worker-code.js) that fields.js starts as a worker.
 

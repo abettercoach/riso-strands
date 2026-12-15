@@ -1,4 +1,4 @@
-// A big glyph's stamp (ADR-0018): an MTSDF. Red, green and blue are a multi-channel distance field
+// A big glyph's stamp: an MTSDF. Red, green and blue are a multi-channel distance field
 // of the outline (msdfgen-ts, a port of msdfgen), whose median keeps corners sharp from a small
 // stamp; alpha is the exact distance to the outline, reaching `reachEm` each side, for moving the edge
 // (a paper gap, overlap, holdback, an outline, ink spread). Made from HarfBuzz's outline, so any font

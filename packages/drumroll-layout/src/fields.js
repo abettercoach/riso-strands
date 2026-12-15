@@ -1,8 +1,8 @@
-// Distance fields, made and kept (ADR-0016). Every field made is kept here, one byte a pixel, the
+// Distance fields, made and kept. Every field made is kept here, one byte a pixel, the
 // least recently used dropped past a cap, so a stamp taken out of the atlas comes back without being
 // made again. Fields are made in a worker when the browser allows one (the main thread draws a line's
 // coverage, which needs the page's fonts, and the worker runs the distance transform; a big glyph's
-// MTSDF is made there from its outline, ADR-0018); otherwise, or when one is needed at once, on the
+// MTSDF is made there from its outline); otherwise, or when one is needed at once, on the
 // main thread.
 
 import { coverageOf, field } from "./distance.js";
@@ -11,7 +11,7 @@ import workerCode from "./worker-code.js";
 
 /**
  * @typedef {{w: number, h: number, data: Uint8ClampedArray | Uint8Array, rgba?: boolean, box?: number[]}} Field
- *   One byte a pixel, or RGBA (`rgba`, an MTSDF, ADR-0018, with its `box` in ems).
+ *   One byte a pixel, or RGBA (`rgba`, an MTSDF, with its `box` in ems).
  */
 
 /**
@@ -140,7 +140,7 @@ export function createFields(options = {}) {
       return true;
     },
     /**
-     * Makes a big glyph's MTSDF from its outline (ADR-0018): off the main thread if it can (false: it
+     * Makes a big glyph's MTSDF from its outline: off the main thread if it can (false: it
      * arrives later, `onReady`), or now (true: kept already, unless the glyph has nothing to draw).
      * @param {string} key
      * @param {[string, number[]][]} commands The outline in ems, y up.

@@ -11,7 +11,7 @@
 // per drum.
 //
 // Per write, with m its mask (eroded by `reach` where it removes ink, or grown when reach is
-// negative) and a its amount (a gradient across an area, ADR-0010, or flat):
+// negative) and a its amount (a gradient across an area, or flat):
 //   cover   d = mix(d, a, m)
 //   add     d = max(d, a·m)
 //   invert  d = mix(d, 1 − d, a·m)
@@ -19,10 +19,10 @@
 //
 // Which sheet and channel, the mode, the amount and the pinned mark are uniforms, so the shader
 // depends only on how many writes a drum takes and which of them erode: a handful of shaders
-// however swatches are combined (#47).
+// however swatches are combined.
 //
-// The drum holds its coverage alone, gray (one separation). A second pass writes its marks layer
-// (ADR-0016): green, the pinned mark (ADR-0009), set to 1 (pinned) or 0 (on the sheet) under each
+// The drum holds its coverage alone, gray (one separation). A second pass writes its marks layer:
+// green, the pinned mark, set to 1 (pinned) or 0 (on the sheet) under each
 // write's mask, so it follows whatever was drawn last at a pixel and the print anchors that pixel's
 // screen and texture to the canvas; red, the stencil's cut mark, which swatches and drum.draw()
 // clear under their mask (they're screened).
@@ -176,7 +176,7 @@ export function createComposer(press) {
   /**
    * The box of what was drawn into a slot, in canvas pixels from the top-left, or null if
    * nothing was. Reads the sheet back from the GPU, which waits for it: about a millisecond or
-   * more. For `over: "drawn"` (ADR-0010).
+   * more. For `over: "drawn"`.
    * @param {{sheet: number, channel: number}} slot
    * @returns {[number, number, number, number] | null}
    */

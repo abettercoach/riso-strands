@@ -4,8 +4,8 @@
 //   cover   BLEND      d·(1 − m) + a·m
 //   add     LIGHTEST   max(d, a·m)
 //   invert  EXCLUSION  d + a·m·(1 − 2d)
-// Then the same batches again into each drum's marks layer (ADR-0016), always covering: red the
-// stencil's cut coverage, green pinned (ADR-0009), each following what was drawn last at a pixel.
+// Then the same batches again into each drum's marks layer, always covering: red the
+// stencil's cut coverage, green pinned, each following what was drawn last at a pixel.
 
 import { pack } from "./pack.js";
 import { MASK_FLOATS, STRIDE } from "./scene.js";
@@ -95,7 +95,7 @@ export function createRenderer(p, press) {
     marks: 0,
   };
   const shader = buildObjectShader(p, st);
-  // Ink and marks in one pass (#169): the marks layer's texture as a second colour attachment of the
+  // Ink and marks in one pass: the marks layer's texture as a second colour attachment of the
   // drum's framebuffer, the shader's second output, and that output always blended as cover while
   // the ink blends by its mode (OES_draw_buffers_indexed). Where any of that isn't there, two passes.
   const gl = /** @type {WebGL2RenderingContext} */ (p.drawingContext);

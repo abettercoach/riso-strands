@@ -1,5 +1,4 @@
-// drumroll: the core. No p5. The colour model, and the print engine; prepress follows
-// (docs/decisions/0020-drumroll-packages-and-frame.md).
+// drumroll: the core. No p5. The colour model, the artwork passes and the print engine.
 export * from "./color/index.js";
 export * from "./print/index.js";
 

@@ -1,4 +1,4 @@
-// The print shader against the CPU color model (#25): every overlap of 3 drums, as solids and
+// The print shader against the CPU color model: every overlap of 3 drums, as solids and
 // through the dot screen at full coverage, misregistration, and the 125-patch chart of tints.
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";

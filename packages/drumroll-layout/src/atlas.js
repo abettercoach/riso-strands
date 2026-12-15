@@ -1,5 +1,5 @@
-// The type atlas (ADR-0016): one texture of stamps, packed in shelves, each written straight into
-// it when added. RGBA, not premultiplied (ADR-0018: an MTSDF stamp's alpha is a distance, which a
+// The type atlas: one texture of stamps, packed in shelves, each written straight into
+// it when added. RGBA, not premultiplied (an MTSDF stamp's alpha is a distance, which a
 // canvas's premultiplied alpha would eat into its colour); a gray stamp has all four equal. It holds what's on screen: room is made by distributing the shelf used longest ago (never
 // one used this frame) — as a compositor distributes used type back to the case — and the whole
 // atlas is cleared only when fonts change.

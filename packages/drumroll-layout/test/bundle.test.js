@@ -1,4 +1,4 @@
-// The single-file build loads where shaping isn't needed (ADR-0017): in a bare Node `vm` context
+// The single-file build loads where shaping isn't needed: in a bare Node `vm` context
 // (no TextDecoder, no fonts), `riso.artwork.parse` works, and HarfBuzz isn't started.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

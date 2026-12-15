@@ -1,6 +1,6 @@
 // @ts-nocheck: a p5.strands callback, transpiled by p5 (its assignments and operators on shader values aren't JavaScript's).
 // The artwork shader: every shape drawn as an instance of one quad, its data read from a float
-// texture at its instance index (spike 06), written into a drum with the batch's ink amount.
+// texture at its instance index, written into a drum with the batch's ink amount.
 // Edges are hard, as on a master; patterns are cut into the shape.
 //
 // Instance row (floats, see scene.js): 0 kind, 1–4 geometry, 5–6 parameters, 7 coverage,
@@ -10,7 +10,7 @@
 // and hairlines cut; 0 screened; 1 cut).
 //
 // It draws a drum's ink (gray, its coverage), or with `st.marks` the drum's marks layer: red the
-// cut drawing's coverage, green pinned (ADR-0016).
+// cut drawing's coverage, green pinned.
 
 import { MASK_FLOATS, STRIDE } from "./scene.js";
 
@@ -249,7 +249,7 @@ function objectShader() {
   const uvB = p.vec2(g2.z, g2.w);
   const guv = p.mix(uvA, uvB, p.clamp((wp - A) / p.max(B, p.vec2(0.000001, 0.000001)), 0, 1));
   // A stamp's edge is the median of red, green and blue (an MTSDF's sharp corners; a gray stamp's
-  // value), its alpha the distance for moving the edge (ADR-0018). Slot 5 is the alpha's reach,
+  // value), its alpha the distance for moving the edge. Slot 5 is the alpha's reach,
   // negative for an MTSDF.
   const tx = p.getTexture(atlas, guv);
   // p5's getTexture divides colour by alpha when alpha is above 0 (it takes textures as

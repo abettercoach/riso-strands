@@ -1,4 +1,4 @@
-// The coverage map (ADR-0017): which cells of the canvas the paper of a later placement hides. Each cell keeps
+// The coverage map: which cells of the canvas the paper of a later placement hides. Each cell keeps
 // the index of the topmost placement whose paper covers all of it (−1: none), like a depth buffer
 // of paper. Type in placement i is hidden where every cell under it holds an index above i, so
 // paper from several placements together hides it, in any order of adding.

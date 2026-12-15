@@ -1,11 +1,11 @@
-// Builds drumroll-layout (ADR-0011): an ES module for npm, and a single file that adds
+// Builds drumroll-layout: an ES module for npm, and a single file that adds
 // `riso.artwork` to the global `riso` (load it after drumroll-p5.js). Run with `just build`.
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { build, context } from "esbuild";
 
 const watch = process.argv.includes("--watch");
-// HarfBuzz and the WOFF2 decoder (ADR-0017) need two changes to bundle. HarfBuzz comes as an ES module that awaits its WebAssembly at the top level, which a
+// HarfBuzz and the WOFF2 decoder need two changes to bundle. HarfBuzz comes as an ES module that awaits its WebAssembly at the top level, which a
 // single-file script can't do: the build swaps that await for a promise the typesetter waits on
 // (`ready`), and embeds the WebAssembly.
 /** @type {import("esbuild").Plugin} */
@@ -49,7 +49,7 @@ const worker = {
     });
   },
 };
-// Every built file starts with the license notice (ADR-0022).
+// Every built file starts with the license notice.
 const banner = {
   js: "/*! drumroll | Copyright (c) 2026 Iris | Anti-Capitalist Software License v1.4: LICENSE | parts by others under their own licenses: NOTICE.md */",
 };

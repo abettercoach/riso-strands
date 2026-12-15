@@ -1,9 +1,9 @@
-// Builds drumroll (ADR-0004): an ES module for npm, and a single file for the p5 web editor
+// Builds drumroll-p5: an ES module for npm, and a single file for the p5 web editor
 // and OpenProcessing that exposes the global `riso`. Run from the repo with `just build`.
 import { build, context } from "esbuild";
 
 const watch = process.argv.includes("--watch");
-// Every built file starts with the license notice (ADR-0022).
+// Every built file starts with the license notice.
 const banner = {
   js: "/*! drumroll | Copyright (c) 2026 Iris | Anti-Capitalist Software License v1.4: LICENSE | parts by others under their own licenses: NOTICE.md */",
 };

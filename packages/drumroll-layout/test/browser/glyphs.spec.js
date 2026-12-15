@@ -1,4 +1,4 @@
-// Glyph stamps (ADR-0017): type in a font the app supplies is shaped and set glyph by glyph.
+// Glyph stamps: type in a font the app supplies is shaped and set glyph by glyph.
 // Checked against the browser drawing the same text with the same font, and against line stamps.
 import { expect, test } from "@playwright/test";
 import { sketch } from "./helpers.js";
@@ -426,7 +426,7 @@ test("an outline is drawn from the glyph stamps, as the browser strokes it", asy
 test("big glyphs are set from MTSDF stamps, small ones from distance fields, both as the browser draws them", async ({
   page,
 }) => {
-  // ADR-0018: at 128 px per em and up a glyph's stamp is an MTSDF at 128 (sharp corners, small).
+  // At 128 px per em and up a glyph's stamp is an MTSDF at 128 (sharp corners, small).
   // Checked at 300 and 600 px, where the browser draws text as its exact outline (at 300 px its ink
   // and the MTSDF's were the same pixel count); at 200 px it draws it about 4% heavier.
   const small = await sketch(page, compare("Space Grotesk", "AVMWkx", 0, 400, 48));

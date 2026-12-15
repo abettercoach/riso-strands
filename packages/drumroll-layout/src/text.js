@@ -1,4 +1,4 @@
-// Type (ADR-0011, ADR-0016): set and drawn with the browser's 2D canvas, so any font the browser
+// Type: set and drawn with the browser's 2D canvas, so any font the browser
 // loads works (WOFF2 included), and each line is drawn whole (shaping, joining and kerning are the
 // browser's). Lines are laid out once per text and font, in artwork units, so a card breaks the
 // same at every size and moving it never lays it out again. Each line is stamped into the atlas
@@ -37,7 +37,7 @@ const TILE = 512;
  * up to its edge (a pixel's field only needs the letters within a pixel or two to do that).
  */
 const TILE_PAD = 4;
-/** Glyphs at this level and above are stamped as MTSDF at this level (ADR-0018). */
+/** Glyphs at this level and above are stamped as MTSDF at this level. */
 const MTSDF_LEVEL = 128;
 /**
  * A field's reach each side of the type's edge, in ems: ⅛ unless the edge moves further (a paper
@@ -94,7 +94,7 @@ export function createTypesetter(p, options) {
   let version = 0;
 
   // Fonts the app supplies: fetched once, the same bytes for the browser (FontFace) and for the
-  // shaper (ADR-0017), so their type is stamped as shaped glyphs.
+  // shaper, so their type is stamped as shaped glyphs.
   const shaper = createShaper();
   /** @type {Promise<any>[]} */
   const loads = [];
@@ -160,7 +160,7 @@ export function createTypesetter(p, options) {
     if (supplied.has(family) || warned.has(family) || GENERIC.test(family)) return;
     warned.add(family);
     console.warn(
-      `riso.artwork: type in ${family} is set as lines, not glyphs: pass the font in riso.artwork(press, { fonts: [{ family: ${JSON.stringify(family)}, url }] }) (ADR-0017)`,
+      `riso.artwork: type in ${family} is set as lines, not glyphs: pass the font in riso.artwork(press, { fonts: [{ family: ${JSON.stringify(family)}, url }] })`,
     );
   }
 
@@ -180,7 +180,7 @@ export function createTypesetter(p, options) {
       const k = `${st.family}|${st.weight}|${st.italic}`;
       if (warned.has(k)) return;
       warned.add(k);
-      console.warn(`riso.artwork: ${message} (ADR-0017)`);
+      console.warn(`riso.artwork: ${message}`);
     };
     if (!f) {
       if (!m) unsupplied(st.family);
@@ -318,7 +318,7 @@ export function createTypesetter(p, options) {
     bars: 0,
     /** Stamps set smaller than their size this frame, because the atlas had no room for them. */
     softer: 0,
-    /** Glyphs set this frame (ADR-0017). */
+    /** Glyphs set this frame. */
     glyphs: 0,
     mtsdf: 0,
     /** Time spent setting stamps this frame. */
@@ -379,7 +379,7 @@ export function createTypesetter(p, options) {
   /** @type {Map<string, number[]>} */
   const mtsdfBoxes = new Map();
   /**
-   * A big glyph's MTSDF stamp (ADR-0018) for `key`: in the atlas, copied in from the fields kept, or
+   * A big glyph's MTSDF stamp for `key`: in the atlas, copied in from the fields kept, or
    * made in the worker (null meanwhile, something stands in), or now when `must`. Null while waiting,
    * with no room, or for a glyph with nothing to draw; not made ahead.
    * @param {string} key
@@ -428,7 +428,7 @@ export function createTypesetter(p, options) {
   }
 
   /**
-   * A glyph's stamp at a level (ADR-0017), with its margin in ems: its outline drawn white on black
+   * A glyph's stamp at a level, with its margin in ems: its outline drawn white on black
    * and turned into a distance field, keyed by font, glyph and level and shared by every text. While
    * it's made, any level of it in the atlas stands in (nearest first), else a field kept at a level
    * below is copied in, else the smallest level is made at once (a few hundred pixels).
@@ -442,7 +442,7 @@ export function createTypesetter(p, options) {
    */
   function glyphStamp(f, gid, level, reach) {
     const b = /** @type {number[]} */ (shaper.box(f, gid));
-    // Big glyphs: an MTSDF at 128 px per em, sharp at any size above (ADR-0018).
+    // Big glyphs: an MTSDF at 128 px per em, sharp at any size above.
     if (level >= MTSDF_LEVEL) {
       const m = stampMtsdf(`m|${f.key}|${gid}|${reach}`, shaper.outline(f, gid), reach, false);
       if (m) return { e: m.e, box: m.box, reachPx: MTSDF_LEVEL * reach, mtsdf: true };
@@ -664,14 +664,14 @@ export function createTypesetter(p, options) {
       }
       return;
     }
-    // Glyph stamps (ADR-0017): the lines shaped into glyphs, each stamped once per font, glyph and
+    // Glyph stamps: the lines shaped into glyphs, each stamped once per font, glyph and
     // level and shared by every text. A word off the canvas, or under a later placement's paper,
     // isn't set. An outline is drawn from the same stamps (a band of their field).
     const gf = glyphFont(st, lines.map((l) => l.text).join("\n"));
     if (gf) {
       const devEm = st.size * dev;
       // Small glyphs at the smallest level at least twice their size on screen (at 8 px per em a dot
-      // or a hairline is a texel, and it breaks up); from 64 px per em, MTSDF at 128 (ADR-0018).
+      // or a hairline is a texel, and it breaks up); from 64 px per em, MTSDF at 128.
       const level = Math.min(MTSDF_LEVEL, LEVELS.find((lv) => lv >= 2 * devEm) ?? MTSDF_LEVEL);
       const gc = Math.cos(angle);
       const gs = Math.sin(angle);
@@ -1145,7 +1145,7 @@ export function createTypesetter(p, options) {
      * Readouts for measuring and tests, not settings (not documented, may change): `bars`, texts
      * drawn as gray bars in the last frame for want of a stamp; `softer`, stamps set a level smaller
      * in the last frame for want of room; `glyphs`, glyphs set in the last frame, `mtsdf` of them from
-     * MTSDF stamps (ADR-0018); `distributed`, shelves of the atlas handed back for reuse
+     * MTSDF stamps; `distributed`, shelves of the atlas handed back for reuse
      * so far; `fields`, distance fields made on the main thread, off it, and bytes kept.
      */
     get stats() {
