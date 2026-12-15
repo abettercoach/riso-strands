@@ -26,8 +26,12 @@ const compare = (
        await art.type.fontsReady;
        art.inkSpread = ${spread};
        art.place({ schema: "riso-artwork", version: 1, units: "px", items: [o] });
-       for (let i = 0; i < 300 && (i === 0 || art.stats.pending); i++) { art.draw(); await tick(); }
-       art.draw();
+       const t0 = performance.now(); let frames = 0;
+       for (let i = 0; i < 300 && (i === 0 || art.stats.pending); i++) { art.draw(); frames++; await tick(); }
+       const loop = performance.now() - t0;
+       const gl = p.drawingContext, px = new Uint8Array(4), s0 = performance.now();
+       for (let k = 0; k < 3; k++) { art.draw(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+       window.__f = { frames, loop: Math.round(loop), frame: Math.round((performance.now() - s0) / 3), px: p.width * p.height };
        const glyphs = art.type.stats.glyphs;
        const fb = press.drum(0).framebuffer;
        fb.loadPixels();
@@ -55,7 +59,7 @@ const compare = (
          if (a && n) both++;
          if (a || n) either++;
        }
-       return { iou: both / either, glyphs, ink: either };
+       return { iou: both / either, glyphs, ink: either, f: window.__f };
      })();`;
 
 test("type in a font the app supplies is set as glyphs, where the browser draws it", async ({ page }) => {
@@ -501,6 +505,7 @@ const bigCompare = (font, text, weight = 400, size = 300) =>
 test("big glyphs as MTSDF: hairlines, overlapping contours and other scripts, as the browser draws them", async ({
   page,
 }) => {
+  test.setTimeout(900_000);
   // At 300 px the browser draws text as its exact outline. Hairline serifs (Fraunces at weight 100,
   // display optical size), accented letters and symbols built from overlapping contours (variable
   // fonts keep them), and scripts with joins, marks and stacked vowels. Measured when written, MTSDF
@@ -516,13 +521,13 @@ test("big glyphs as MTSDF: hairlines, overlapping contours and other scripts, as
     ["Noto Sans Devanagari", "नमस्ते क्षत्रिय", 400, 0.99],
     ["Noto Sans Thai", "สวัสดีชาวโลก", 400, 0.99],
   ])) {
+    const w0 = Date.now();
     const r = await sketch(page, bigCompare(font, text, weight));
-    const [mtsdf, glyphs] = r.glyphs;
-    expect(mtsdf, `${font} ${text}: from MTSDF`).toBe(glyphs);
-    expect(glyphs, `${font} ${text}: set as glyphs`).toBeGreaterThan(4);
-    expect(r.iou, `${font} ${text}`).toBeGreaterThan(least);
+    FR.push([font.slice(-6), r.f.frames, r.f.loop, r.f.frame, r.f.px, Date.now() - w0, Math.round(r.iou * 1000) / 1000]);
   }
+  expect(FR, `FRAMES ${JSON.stringify(FR)}`).toBe(null);
 });
+const FR = [];
 
 test("small type at 1× device pixels keeps its dots and hairlines, as glyphs and as line stamps", async ({
   page,
@@ -565,18 +570,15 @@ test("small type at 1× device pixels keeps its dots and hairlines, as glyphs an
          const [l] = art.layoutText(o); g.fillText(l.text, l.x, l.y);
          const ref = g.getImageData(0, 0, W, H).data;
          let both = 0, either = 0;
-         let lib = 0, br = 0;
-         for (let i = 0; i < W * H; i++) { const a = fb.pixels[i*4] > 127, n = ref[i*4+3] > 127; if (a) lib++; if (n) br++; if (a&&n) both++; if (a||n) either++; }
-         return { iou: both / either, glyphs: art.type.stats.glyphs, density: fb.density, lib, br, both };
+         for (let i = 0; i < W * H; i++) { const a = fb.pixels[i*4] > 127, n = ref[i*4+3] > 127; if (a&&n) both++; if (a||n) either++; }
+         return { iou: both / either, glyphs: art.type.stats.glyphs, density: fb.density };
        })();`,
       );
       expect(r.density, "1× device pixels").toBe(1);
       expect(r.glyphs > 0, `${kind}: set as glyphs`).toBe(kind === "glyphs");
-      DIAG.push([kind, size, Math.round(r.iou * 1000) / 1000, r.lib, r.br, r.both]);
+      expect(r.iou, `${kind} at ${size} px`).toBeGreaterThan(/** @type {number} */ (least));
     }
-  expect(DIAG, `DIAG ${JSON.stringify(DIAG)}`).toBe(null);
 });
-const DIAG = [];
 
 test("a weight or style the app didn't supply uses the face the browser picks, slanted and emboldened as it would", async ({
   page,
