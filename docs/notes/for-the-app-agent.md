@@ -3,6 +3,36 @@
 A running list, kept on the library's side. Nothing here has been changed in the app's repo.
 Newest first; an item leaves the list when the app has taken it.
 
+## 2026-12-15
+
+### 5. Take 0.3.0-fresh.6 with the run features on: one engine for both
+
+- `release/riso-strands-0.3.0-fresh.6.zip` (the folder is not in git: ask the owner for the zip).
+  It carries everything in 0.3.0-fresh.3 to fresh.5 (items 1 to 3 hold as written), and the run
+  features the side build `riso-strands-runs/` (0.3.0-runs.10) has: a card's `tint`, `ownSheet`,
+  `inks` and `screens`, and `press.display.texture = "canvas"`. So the page can load one engine,
+  with the run features on, in place of choosing between the side build and 0.2.0-beta.5.
+- In `public/index.html`: load the two scripts of 0.3.0-fresh.6 with `window.RISO_RUNS` on. Today
+  `RISO_RUNS` is on only for the side build and off under `?engine=beta`.
+- In `public/play.js`: item 4 (remove `board`), or the artwork throws when made.
+- Nothing else changes in what the app passes: `run: { tint, ownSheet, inks, screens }` as today.
+  A tint of any amount prints without a new artwork, as with the side build.
+- Measured in the app on an iPhone 15 with the run features on, the same scripted session, the
+  features switched on and off each second: they cost 0.15 ms between the frames you see (95%:
+  −0.04 to +0.35); 0.16 with a deck whose cards have their own inks and screens. The owner tried
+  the app with it on the phone and accepted it.
+
+## 2026-12-14
+
+### 4. Before taking a release with per-card runs on fresh: remove `board`
+
+- The run features are on the fresh line from 0.3.0-fresh.6 (item 5). Fresh draws every frame whole,
+  so it has no `board`: `riso.artwork(press, { board })` throws, saying to remove it.
+- In `public/play.js`, where the artwork is made, `board` is passed while `window.RISO_RUNS` is on:
+  `true`, or `{ exact: false }` with `?exact=0`. Remove the whole `board` option (with it the
+  `?exact=0` address option, which only set `exact` inside it). The other options stay.
+- Nothing else in the run options changes: `run: { tint, ownSheet, inks, screens }` as today.
+
 ## 2026-12-13
 
 ### 3. Take 0.3.0-fresh.5 in place of 0.3.0-fresh.3: the same picture for less

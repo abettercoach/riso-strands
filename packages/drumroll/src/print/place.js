@@ -37,6 +37,9 @@ import { NOISE_TILE } from "./noise.js";
  * @property {number} zoom Device pixels per sheet pixel.
  * @property {"fade" | "coarsen" | "exact"} [zoomedOut] ADR-0013. Default "fade".
  * @property {number} [pxPerMm] Canvas pixels per millimeter of paper at this zoom.
+ * @property {"sheet" | "canvas"} [texture] Where the texture (the effects' fields, the paper's)
+ *   sits: on the sheet (default), or held on the canvas, sized by the zoom (it doesn't pan; it
+ *   zooms about the canvas's centre). The screens, misregistration and grain screen stay the sheet's.
  */
 
 /**
@@ -55,6 +58,7 @@ import { NOISE_TILE } from "./noise.js";
  * @property {any} [at] Set by place(): the view folded into texture offsets.
  * @property {any} [atPin] Set by place(): the same for pinned drawing.
  * @property {any} [bakeAt] Set by bakePlace(): where the baked fields sit.
+ * @property {View} [textureView] Set by place(): the view the texture is anchored to.
  */
 
 /** Rulings finer than this many device pixels per line on screen are coarsened (ADR-0009). */
@@ -107,8 +111,18 @@ export function place(state, config, size) {
     // cos − 1 without cancellation, for small rotations.
     d.misregister = [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]];
   }
-  const sheet = anchor(state, config, size, state.view ?? { at: [0, 0], zoom: 1 }, state.sheet ?? size);
+  const view = state.view ?? { at: [0, 0], zoom: 1 };
+  const sheet = anchor(state, config, size, view, state.sheet ?? size);
   state.at = sheet.at;
+  state.textureView = view;
+  if (view.texture === "canvas") {
+    // As a view that never pans and zooms about the canvas's centre (at the sheet's origin).
+    const tv = { ...view, at: [-size[0] / 2 / view.zoom, -size[1] / 2 / view.zoom] };
+    const t = anchor(state, config, size, tv, state.sheet ?? size).at;
+    const { zoom, sheetQ, sheetH, grain } = sheet.at;
+    state.at = { ...t, zoom, sheetQ, sheetH, grain };
+    state.textureView = tv;
+  }
   state.drums.forEach((d, i) => {
     d.cellShown = sheet.cells[i];
     d.phase = sheet.phases[i];
@@ -130,6 +144,62 @@ export function place(state, config, size) {
     d.phasePin = pin.phases[i];
     d.screenPin = pin.screens[i];
   });
+}
+
+/**
+ * Where a run's placement is, for its rows (device px of the target).
+ * @typedef {object} RunFrame
+ * @property {number[]} corner Its artwork's origin.
+ * @property {number} turn Radians.
+ * @property {number} scale Its size against the sheet's at this zoom (the view's zoom times its
+ *   scale, or its scale if pinned).
+ * @property {boolean} pinned
+ * @property {number[]} [box] For the print's draws by run: a box holding every pixel of its run,
+ *   target pixels (x0, y0, x1, y1, top row first).
+ * @property {number[][]} [edges] For their clip: the edges a misregistered spot may cross into
+ *   another run's pixels (its own papers' and those of cards over it), each a rounded rect in
+ *   target pixels: centre x, y, half width, half height, cos and sin of its turn, corner radius.
+ *   Absent: unknown (the clip reads everywhere).
+ * @property {number} [margin] How far past its box the cards over it in `edges` were looked for,
+ *   target pixels: a spot that may go farther reads everywhere.
+ */
+
+/**
+ * A run's rows where its placement is, from a placed state's: on its own sheet the screens sit on
+ * it (turned with it, from its corner, the cell scaled by its size, coarsened or faded by that
+ * size as the view is); with its own registration each drum turns about its corner, not the
+ * sheet's centre (equal wherever the sheet's clamp doesn't apply). Grain screens stay the sheet's.
+ * @param {PrintState} state Placed (place()).
+ * @param {PrintConfig} config
+ * @param {RunFrame} frame
+ * @param {{ownSheet?: boolean, pivot?: boolean}} run
+ * @returns {PrintState}
+ */
+export function onItsSheet(state, config, frame, run) {
+  const mode = state.view?.zoomedOut ?? "fade";
+  const a = frame.pinned && config.pinned ? state.atPin : state.at;
+  const [ox, oy] = frame.corner;
+  const drums = state.drums.map((d, i) => {
+    const out = { ...d };
+    const kind = config.screens[i];
+    if (run.ownSheet && kind !== "grain" && kind !== "solid") {
+      let cell = d.cell * frame.scale;
+      if (mode === "coarsen" && cell < MIN_CELL) cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / cell));
+      out.angle = d.angle - frame.turn;
+      out.cellShown = out.cellPin = cell;
+      out.phase = out.phasePin = screenPhase(kind, out.angle, cell, [-ox, -oy]);
+      out.screenShown = out.screenPin = mode === "fade" ? smooth(MIN_CELL * 0.55, MIN_CELL * 1.1, cell) : 1;
+    }
+    if (run.pivot && d.misregister) {
+      // (R − I)(q − c) − o = (R − I) q − (o + (R − I) c): the corner c into the offset.
+      const [cm, sn, mx, my] = d.misregister;
+      const cx = a.sheetQ[0] + ox / a.zoom;
+      const cy = a.sheetQ[1] + oy / a.zoom;
+      out.misregister = [cm, sn, mx + cm * cx - sn * cy, my + sn * cx + cm * cy];
+    }
+    return out;
+  });
+  return { ...state, drums };
 }
 
 /**

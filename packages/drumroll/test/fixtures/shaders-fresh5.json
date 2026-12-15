@@ -1,0 +1,12 @@
+{
+  "from": "0.3.0-fresh.5 (b7f33b4): shader-list.js run on its draw/glsl.js and print/shader.js",
+  "count": 25110,
+  "digests": {
+    "passes": "e180382921e30dba853665c9559e5ef4b3d7c669150b66eb0aa062c885573069",
+    "print": "ed3a8a2ce51c0dcdf09aec020371471f6b64fc1dbcea1baecad065bc580bbfa6",
+    "print 1 inks": "7f990e422cf7f7d75fe2ca63fe09840ec96b87b4ceae083b42a1b121a34e7406",
+    "print 3 inks": "bc73c78fb1936aa0d6078ff872d160c172816a5b3203301066137a07ceda5400",
+    "print 5 inks": "504c69e0699f0bdf60a2167bef77b7628732b7b8e3c1f3ee4856434746f12617",
+    "print 6 inks": "5f4a04cbef27f8411b25c7620e5c31b37db827f4d0a6a8b7e2e943e9cd8f0d0c"
+  }
+}

@@ -9,7 +9,17 @@
 (() => {
   const riso = globalThis.riso;
   if (!riso?.artwork || globalThis.__phoneRecord) return;
-  const now = () => performance.now();
+  // The recorder's clock. With ?hold (below) the app's clock (performance.now, Date.now) stands
+  // still while the session is held, so the scene does; this one doesn't.
+  const realNow = performance.now.bind(performance);
+  const now = () => realNow();
+  const held = { total: 0, since: -1 };
+  const appShift = () => held.total + (held.since >= 0 ? realNow() - held.since : 0);
+  if (new URLSearchParams(location.search).get("hold")) {
+    const realDate = Date.now.bind(Date);
+    performance.now = () => realNow() - appShift();
+    Date.now = () => realDate() - appShift();
+  }
   const r1 = (/** @type {number} */ v) => Math.round(v * 10) / 10;
   /** A seeded random number generator (mulberry32). */
   const mulberry = (/** @type {number} */ a) => () => {
@@ -24,6 +34,64 @@
   /** @type {any} */
   const R = { art: null, rec: null, frame: null, sync: null, saved: null, errors: [] };
   globalThis.__phoneRecord = R;
+  // The real clock, for a bench run while the app's stands still.
+  R.now = now;
+  // ?appruns=1: the app's per-card run features on whatever engine it was given. The app turns them
+  // on with `window.RISO_RUNS`, set from its own address before its engine loads (off under
+  // engine=beta); this script runs after that and before the app's own scripts read it.
+  const APPRUNS = new URLSearchParams(location.search).get("appruns") === "1";
+  // ?runsoff=1: the engine's run features off (art._runs false) from the start, whatever the app
+  // gives it.
+  const RUNSOFF = new URLSearchParams(location.search).get("runsoff") === "1";
+  if (APPRUNS) /** @type {any} */ (globalThis).RISO_RUNS = true;
+  // ?deck=made: the app's own deck, its values given their own inks and screens as its deck maker
+  // allows (per drum an ink name or null, a screen { kind, lpi, angle } or null): every third value
+  // the deck's, the others in one of two ink sets and two screen kind combinations. The deck file
+  // the app fetches is rewritten here, in the page; the app isn't changed.
+  const DECK = new URLSearchParams(location.search).get("deck");
+  /** @type {Record<string, any[]>} */
+  const MADE = {
+    made: [
+      null,
+      { inks: ["blue", "fluorescentPink", null, null], screens: [{ kind: "elliptical", lpi: 24 }, { kind: "square" }, null, null] },
+      { inks: ["teal", null, "yellow", null], screens: [null, { kind: "dot", angle: 75 }, { kind: "bayer", lpi: 20 }, null] },
+    ],
+    // ?deck=mix: every card its own four inks and four screens (for a look, not a measure).
+    mix: [
+      ["blue", "fluorescentPink", "yellow", "black", "dot", 28, 45, "elliptical", 24, 75, "line", 30, 0, "grain", 0, 0],
+      ["teal", "orange", "sunflower", "burgundy", "square", 26, 15, "dot", 32, 75, "bayer", 20, 0, "line", 24, 45],
+      ["purple", "fluorescentOrange", "mint", "midnight", "elliptical", 22, 30, "grain", 0, 0, "dot", 28, 15, "square", 30, 75],
+      ["hunterGreen", "brightRed", "flatGold", "indigo", "line", 26, 60, "square", 24, 15, "grain", 0, 0, "dot", 30, 45],
+      ["burgundy", "skyBlue", "fluorescentYellow", "black", "dot", 34, 15, "line", 22, 45, "elliptical", 26, 75, "bayer", 18, 0],
+      ["midnight", "scarlet", "aqua", "brown", "bayer", 22, 0, "elliptical", 28, 45, "dot", 24, 75, "grain", 0, 0],
+      ["crimson", "cornflower", "apricot", "spruce", "grain", 0, 0, "dot", 26, 15, "square", 28, 45, "line", 32, 75],
+      ["brown", "fluorescentGreen", "violet", "marineRed", "square", 30, 45, "bayer", 24, 0, "line", 26, 15, "dot", 22, 75],
+      ["indigo", "melon", "lightLime", "plum", "line", 32, 30, "dot", 22, 60, "grain", 0, 0, "elliptical", 28, 15],
+      ["black", "fluorescentRed", "turquoise", "copper", "dot", 26, 75, "square", 30, 30, "elliptical", 22, 60, "bayer", 20, 0],
+      ["marineRed", "lagoon", "bubbleGum", "forest", "elliptical", 30, 15, "line", 28, 75, "dot", 34, 45, "grain", 0, 0],
+      ["spruce", "pumpkin", "orchid", "slate", "square", 24, 60, "grain", 0, 0, "bayer", 22, 0, "dot", 28, 30],
+    ].map((c) => ({
+      inks: c.slice(0, 4),
+      screens: [0, 1, 2, 3].map((i) => {
+        const [kind, lpi, angle] = c.slice(4 + 3 * i, 7 + 3 * i);
+        return { kind, ...(lpi && { lpi }), ...(kind !== "grain" && { angle }) };
+      }),
+    })),
+  };
+  if (DECK && MADE[DECK]) {
+    const own = MADE[DECK];
+    const fetch0 = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = async (/** @type {any} */ input, /** @type {any} */ init) => {
+      const res = await fetch0(input, init);
+      const u = String(input instanceof Request ? input.url : input);
+      if (!/(^|\/)decks\/default\.json(\?|$)/.test(u) || !res.ok) return res;
+      const deck = await res.json();
+      deck.values = deck.values.map((/** @type {any} */ v, /** @type {number} */ i) => ({ ...v, ...own[i % own.length] }));
+      return new Response(JSON.stringify(deck), { status: 200, headers: { "content-type": "application/json" } });
+    };
+  }
+  /** The run options the app gave each placement, for an engine whose placements don't keep them. */
+  const runOf = new WeakMap();
 
   // The button.
   const btn = document.createElement("button");
@@ -170,7 +238,9 @@
           ids.set(pl.artwork, id);
           rec.artworks[id] = pl.artwork;
         }
-        const run = pl.run && Object.keys(pl.run).length ? pl.run : 0;
+        // A copy: an engine that keeps the run changes it in place when it's moved.
+        const given = pl.run ?? runOf.get(pl);
+        const run = given && Object.keys(given).length ? { ...given } : 0;
         return [id, pl.x, pl.y, pl.scale, pl.rotate, pl.pinned ? 1 : 0, pl.frame ? 1 : 0, run];
       });
       const key = JSON.stringify(placed);
@@ -207,11 +277,12 @@
   }
 
   // With ?profile in the address: every method of p5's classes, the engine's objects and the two
-  // canvas contexts is counted and timed during the artwork draw (its own time, without the methods
-  // it calls). It slows the draw, so a profiled recording says where the time goes, not how much.
+  // canvas contexts is counted and timed during the artwork draw and the print (its own time,
+  // without the methods it calls; the print's keys start "print "). It slows both, so a profiled
+  // recording says where the time goes, not how much.
   const PROFILE = new URLSearchParams(location.search).has("profile");
   /** @type {any} */
-  const prof = { on: false, n: {}, self: {}, stack: [], draws: 0, ms: 0 };
+  const prof = { on: false, phase: "", n: {}, self: {}, stack: [], draws: 0, ms: 0, prints: 0, printMs: 0 };
   const profiled = new Set();
   const profile = (/** @type {string} */ tag, /** @type {any} */ P) => {
     if (!P || profiled.has(P)) return;
@@ -221,9 +292,10 @@
       const d = Object.getOwnPropertyDescriptor(P, k);
       if (!d || typeof d.value !== "function" || !d.writable) continue;
       const f = d.value;
-      const key = `${tag}.${k}`;
+      const name = `${tag}.${k}`;
       P[k] = function (/** @type {any[]} */ ...a) {
         if (!prof.on) return f.apply(this, a);
+        const key = prof.phase + name;
         const fr = { t: now(), kids: 0 };
         prof.stack.push(fr);
         try {
@@ -366,7 +438,18 @@
       press.print = (/** @type {any[]} */ ...args) => {
         const f = R.frame;
         if (!R.rec) return print(...args);
+        // Held, a frame the app prints without drawing the artwork (nothing moving) draws it too.
+        if (f && hold.k >= 0 && !f.artCalls) R.art?.draw();
         const renders = press.renders;
+        const root = { t: 0, kids: 0 };
+        if (PROFILE) {
+          // The print engine's own methods (made by the first print).
+          if (press.engine) profile("press.engine", press.engine);
+          prof.on = true;
+          prof.phase = "print ";
+          prof.stack.length = 0;
+          prof.stack.push(root);
+        }
         const t = now();
         let out;
         try {
@@ -377,6 +460,8 @@
             builtIn.compiles = press.engine.stats.compiles;
           }
         } catch (e) {
+          prof.on = false;
+          prof.phase = "";
           if (f) {
             f.print += now() - t;
             f.printCalls++;
@@ -385,6 +470,13 @@
           throw e;
         }
         const t1 = now();
+        if (PROFILE) {
+          prof.on = false;
+          prof.phase = "";
+          prof.prints++;
+          prof.printMs += t1 - t;
+          prof.self["print (the engine's own code)"] = (prof.self["print (the engine's own code)"] || 0) + (t1 - t) - root.kids;
+        }
         if (f) {
           f.print += t1 - t;
           f.printCalls++;
@@ -413,7 +505,9 @@
         }
         const f = { art: 0, print: 0, artGpu: 0, printGpu: 0, own: 0, artCalls: 0, printCalls: 0, what: 0 };
         const ab = abSet(rec);
-        const sync = !!R.sync && dice() < rec.rate;
+        const inHold = hold.k >= 0;
+        if (inHold) R.art?.moved();
+        const sync = !!R.sync && (inHold || dice() < rec.rate);
         // What the GPU still had to do from the frame before, waited for first, so it isn't
         // counted as this frame's.
         let before = 0;
@@ -447,7 +541,8 @@
           // 1 the same scene, 2 the view moved, 3 placements changed), draw calls, print calls,
           // GPU left from the frame before, what the new passes ran (1 the artwork passes, 2 the
           // print; -1 without them), times the new print baked its textures, shaders it compiled,
-          // how ?ab's switch stood (1 on, 0 off; -1 without it)]
+          // how ?ab's switch stood (1 on, 0 off; -1 without it), the hold it was in (-1 none), its
+          // frame in that hold]
           rec.frames.push([
             r1(t - rec.t0),
             r1(t1 - t),
@@ -466,6 +561,8 @@
             (told?.bakes ?? 0) - bakes,
             (told?.compiles ?? 0) - compiles,
             ab,
+            inHold ? hold.k : -1,
+            inHold ? hold.frame++ : -1,
           ]);
         }
       };
@@ -1376,6 +1473,7 @@ void main() { o = texture(t, v); }`,
   // engine with those styles): posterize into five drums and bare paper, so a pixel reads two
   // separation textures; channels into four drums, one texture. The swatches are one a drum.
   const PICSTYLE = new URLSearchParams(location.search).get("picstyle") ?? "ink";
+  const PICSPACE = new URLSearchParams(location.search).get("picspace") === "1";
   /** @type {Record<string, any>} */
   const PICSW = Object.fromEntries([0, 1, 2, 3, 4].map((i) => [`pic${i}`, { inks: { [i]: 1 } }]));
   /** A picture's separation: the card's own swatch for one ink, the drums' swatches for several. */
@@ -1537,7 +1635,10 @@ void main() { o = texture(t, v); }`,
           for (const b of type) over += Math.max(0, Math.min(x + w, b[2]) - Math.max(x, b[0])) * Math.max(0, Math.min(y + h, b[3]) - Math.max(y, b[1]));
           if (over < least) [least, best] = [over, [x, y]];
         }
-        if (swatch && face.w > 0) {
+        // ?picspace=1: a card where the picture would cover its type goes without one.
+        const crowded = PICSPACE && least > 0.02 * w * h;
+        if (crowded) picNote("a card left without a picture: it would cover its type");
+        else if (swatch && face.w > 0) {
           const r2 = (/** @type {number} */ v) => Math.round(v * 100) / 100;
           face.items.push({ type: "image", image: "picture", x: r2(best[0]), y: r2(best[1]), w: r2(w), h: r2(h), fit: "cover", corner: r2(face.w * 0.015), separation: picSep(swatch) });
           if (PICSTYLE !== "ink") doc.swatches = { ...doc.swatches, ...PICSW };
@@ -1617,13 +1718,43 @@ void main() { o = texture(t, v); }`,
     };
   }
 
+  /** Keeps the run options given to place() and move() where the engine's placements don't. */
+  const keepRuns = (/** @type {any} */ art) => {
+    const place = art.place.bind(art);
+    art.place = (/** @type {any} */ artwork, /** @type {any} */ options = {}) => {
+      const pl = place(artwork, options);
+      if (!pl || "run" in pl) return pl;
+      if (options.run) runOf.set(pl, { ...options.run });
+      const move = pl.move.bind(pl);
+      pl.move = (/** @type {any} */ o) => {
+        if (o?.run) runOf.set(pl, { ...runOf.get(pl), ...o.run });
+        return move(o);
+      };
+      return pl;
+    };
+  };
+
   riso.artwork = Object.assign((/** @type {any[]} */ ...args) => {
-    const art = make(...args);
+    R.board = args[1]?.board ?? null;
+    /** @type {any} */
+    let art;
+    try {
+      art = make(...args);
+    } catch (e) {
+      // An engine without the board rejects it; the app passes it while its run features are on
+      // (it takes it out before taking such a release), so it's taken out here.
+      if (R.board === null || !/`board`/.test(String(e))) throw e;
+      const { board: _, ...rest } = args[1];
+      art = make(args[0], rest);
+      R.boardTakenOut = true;
+    }
     R.art = art;
+    if (RUNSOFF) art._runs = false;
     if (QUALITY && art.press?.display) art.press.display.quality = QUALITY;
     load.created ||= Math.round(now());
     try {
       if (PICTURES) picturesOn(art);
+      keepRuns(art);
       hook(art);
       diagnose(art);
       if (MARKS) marks(art);
@@ -1650,6 +1781,17 @@ void main() { o = texture(t, v); }`,
   //                    fixed seed, set again at each press). It says how far every second was from
   //                    the script's own session.
   //                    A captured or played page is alone: its live connections never open.
+  //   ?appruns=1       the app's per-card run features on (it turns them off under engine=beta);
+  //                    every recording says whether they were on (appRuns) and each frame's runs.
+  //   &deck=made       the app's deck with values in their own inks and screens (see MADE above)
+  //   &ab=runs         (with appruns=1) every run feature on and off in turn; ab=runsTint,
+  //                    runsNumber, runsBand, runsPrint one part of them (the rest on).
+  //   &ab=printRows    (with appruns=1) one part of the print's run work, all else on: each ink's
+  //                    rows at the pixel's run (off: the press's); ab=printBlock the runs in the
+  //                    uniform block while they fit (off: in the runs texture, the same print);
+  //                    printSheet an own sheet's rows worked out per pixel (off: read, as
+  //                    made on the CPU); printClip the clip reads; printTable the run's table.
+  //   &ab=same         a switch that changes nothing (each flip as above): the A/A.
   //   &runs=4&alt=canvas:plain  plays it four times, the alternative on every second run
   //                    (alt=port:8098 takes turns with the recorder on that port); the Mac compares
   //                    the runs, the same second of the session in each.
@@ -1670,6 +1812,25 @@ void main() { o = texture(t, v); }`,
   /** The page's session since it began to load: what a script is made from. @type {any} */
   const session = { storage: {}, events: [], draws: [[]], marks: [], presses: 0, down: new Map(), full: false };
   /** A captured or played session. @type {any} */
+  // ?hold=8.8,13.5,17 (seconds into the recording) &holdfor=15: at each, a played session stops
+  // feeding touches and the app's clock stands still: the same scene, drawn again every frame as
+  // when a card moves (art.moved()), the GPU waited for in every frame, and ?ab's switch set per
+  // block of HOLD_FLIP frames, on off off on (so a drift, and what a flip leaves in the block after
+  // it, fall on both settings alike; on the whole outside the holds). Then the session goes on
+  // where it stood. The report pairs blocks 2j and 2j + 1: the switch's cost on one scene.
+  const HOLDS = (Q.get("hold") || "")
+    .split(",")
+    .filter(Boolean)
+    .map(Number)
+    .filter((v) => v >= 0)
+    .sort((a, b) => a - b);
+  const HOLD_MS = (Number(Q.get("holdfor")) || 15) * 1000;
+  const HOLD_FLIP = 8;
+  // ?getters=1: once the recording ends, each GL state read the engine makes timed on this device,
+  // just after an artwork draw (when a read that goes to the GPU process waits for what it hasn't
+  // taken in yet) and straight after that, a frame apart (rec.getters, and a note).
+  const GETTERS = Q.has("getters");
+  const hold = { k: -1, next: 0, frame: 0, start: 0, zooms: /** @type {number[]} */ ([]) };
   const stage = { start: 8000, seconds: Number(Q.get("seconds")) || 30, series: Q.get("series") || Date.now().toString(36), on: false, begun: false, over: !STAGED, late: false, hold: 0, next: 0, fired: 0, missed: 0, drawn: 0, seeded: 0, want: null, against: "", marks: [], script: null, failed: "", after: null, said: "" };
 
   // The app's random numbers: logged as they are drawn, by the press they followed. A played
@@ -1996,6 +2157,15 @@ void main() { o = texture(t, v); }`,
     if (stage.ending) return; // saving
     const sc = stage.script;
     const run = RUNS > 1 ? `Run ${RUN + 1} of ${RUNS} · ` : "";
+    if (hold.k >= 0) {
+      const d = now() - hold.start;
+      if (d < HOLD_MS) return stageSay(`${run}Held at ${HOLDS[hold.k]} s, hands off · ${Math.ceil((HOLD_MS - d) / 1000)} s`);
+      // The session and the app's clock go on from where they stood.
+      stage.hold += d;
+      held.total += d;
+      held.since = -1;
+      hold.k = -1;
+    }
     const begins = sc.from - sc.pre;
     if (!stage.begun) {
       // The script waits for the page (its type sharp) before its first touch and before recording.
@@ -2009,6 +2179,14 @@ void main() { o = texture(t, v); }`,
       }
     }
     const at = now() - stage.hold;
+    if (stage.on && hold.next < HOLDS.length && at - begins >= HOLDS[hold.next] * 1000) {
+      hold.k = hold.next++;
+      hold.start = now();
+      hold.frame = 0;
+      held.since = hold.start;
+      hold.zooms[hold.k] = R.art?.press?.view?.zoom ?? 0;
+      return;
+    }
     while (stage.next < sc.events.length && sc.events[stage.next].t <= at) fire(sc.events[stage.next++]);
     // Where everything is, at the moments the script's own session noted it (or each second).
     while (stage.want ? stage.marks.length < stage.want.length && stage.want[stage.marks.length][0] <= at : (stage.marks.length + 1) * 1000 <= Math.min(at, sc.to)) stage.marks.push(mark(stage.want ? stage.want[stage.marks.length][0] : (stage.marks.length + 1) * 1000));
@@ -2038,14 +2216,29 @@ void main() { o = texture(t, v); }`,
   const AB_BLOCK = 1000;
   // ?abflip: off first.
   const AB_FLIP = new URLSearchParams(location.search).get("abflip") ? 1 : 0;
+  // ab=runs flips every run feature; ab=runsTint, runsNumber, runsBand or runsPrint one part of
+  // them, the rest on (the engine's art._runs<Part>).
+  const RUNS_AB = /^runs(Tint|Number|Band|Print)?$/.test(AB ?? "");
+  // ab=printRows, printBlock, printSheet, printClip or printTable: one part of the print's run
+  // work (the engine's art._print<Part>; only the print changes, so nothing is emitted again).
+  const PRINT_AB = /^print(Rows|Block|Sheet|Fold|Clip|Table|Draws|Edges|OwnRows|Twice|Flat|TableTex|TableMath|PinFetch|RunsProgram|Bands|Steps|Rings|Keys|Invalidate|DepthOnce|Held)$/.test(AB ?? "");
+  // ab=same flips a flag nothing reads, with changed() as the run switches do: both halves do the
+  // same work, so its on − off is the measure's own spread (an A/A).
+  const SAME_AB = AB === "same";
   const abSet = (/** @type {any} */ rec) => {
     const art = R.art;
+    if (SAME_AB && art && !("_same" in art)) art._same = true;
     if (!AB || !art || !(`_${AB}` in art)) return -1;
-    const on = (1 + AB_FLIP + Math.floor((now() - rec.t0) / AB_BLOCK)) % 2;
+    const on = HOLDS.length
+      ? hold.k >= 0
+        ? (1 + AB_FLIP + Math.floor(hold.frame / HOLD_FLIP) + Math.floor(hold.frame / HOLD_FLIP / 2)) % 2
+        : 1
+      : (1 + AB_FLIP + Math.floor((now() - rec.t0) / AB_BLOCK)) % 2;
     const was = art[`_${AB}`];
     art[`_${AB}`] = !!on;
-    // Pictures drawn or not: what the artwork emitted before the flip no longer holds.
-    if (AB === "pictures" && was !== !!on) art.changed();
+    // Pictures drawn or not, run options honoured or ignored (with appruns=1 the app gives them in
+    // both halves): what the artwork emitted before the flip no longer holds.
+    if ((AB === "pictures" || RUNS_AB || SAME_AB) && was !== !!on) art.changed();
     return on;
   };
   // After a recording that flipped the press's own copy: on this device, the canvas as p5's
@@ -2155,6 +2348,60 @@ void main() { o = texture(t, v); }`,
   // this device, at the view as the session left it and at five other zooms, the artwork drawn and
   // then printed by the shader's own lines, by the switch's, and by its own again, and how many of
   // the canvas's bytes differ. Once, outside the frames that were timed, the press's clock held.
+  // A print switch's picture on this device, after the recording: the canvas printed with it on,
+  // off and on again at the session's zoom and five others (rec.printSwitch.pictures: bytes that
+  // differ, and the most, off against on and on against on).
+  const switchCheck = (/** @type {any} */ rec) => {
+    const art = R.art;
+    const press = art?.press;
+    if (!press) return;
+    const was = art[`_${AB}`];
+    const zoom = press.view.zoom;
+    const time = press.time;
+    try {
+      press.time = press.now();
+      const gl = /** @type {WebGL2RenderingContext} */ (art.p.drawingContext);
+      const w = gl.drawingBufferWidth;
+      const h = gl.drawingBufferHeight;
+      const read = (/** @type {boolean} */ v) => {
+        art[`_${AB}`] = v;
+        art.lastKey = "";
+        art.draw();
+        press.lastKey = null;
+        press.print();
+        const px = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return px;
+      };
+      const differ = (/** @type {Uint8Array} */ a, /** @type {Uint8Array} */ b) => {
+        let n = 0;
+        let most = 0;
+        for (let i = 0; i < a.length; i++) {
+          const d = Math.abs(a[i] - b[i]);
+          if (d) n++;
+          if (d > most) most = d;
+        }
+        return [n, most];
+      };
+      /** @type {any[]} */
+      const at = [];
+      for (const z of [zoom, 1, 0.5, 0.36, 0.2, 0.05]) {
+        press.view.zoom = z;
+        read(true);
+        const on = read(true);
+        const off = read(false);
+        const again = read(true);
+        at.push({ zoom: Math.round(z * 1000) / 1000, differ: differ(off, on), again: differ(again, on) });
+      }
+      rec.printSwitch.pictures = at;
+    } catch (e) {
+      rec.errors.push(`switch check: ${e}`);
+    } finally {
+      art[`_${AB}`] = was;
+      press.view.zoom = zoom;
+      press.time = time;
+    }
+  };
   const printCheck = (/** @type {any} */ rec) => {
     const art = R.art;
     const press = art?.press;
@@ -2289,7 +2536,7 @@ void main() { o = texture(t, v); }`,
     const F = rec.frames;
     if (!AB || !F.some((/** @type {number[]} */ f) => f[16] >= 0)) return;
     if (R.art) R.art[`_${AB}`] = !DIAGS.includes(AB) && !OFF_AFTER.includes(AB);
-    if (AB === "pictures") R.art?.changed();
+    if (AB === "pictures" || RUNS_AB || SAME_AB) R.art?.changed();
     const mean = (/** @type {number[]} */ v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : Number.NaN);
     const med = (/** @type {number[]} */ v) => [...v].sort((x, y) => x - y)[v.length >> 1];
     /** Per block: the intervals after frames that moved cards and weren't waited for. @type {{on: number, ms: number[]}[]} */
@@ -2340,6 +2587,61 @@ void main() { o = texture(t, v); }`,
     note({ kind: "ab", text, js: rec.js, ...rec.ab, ua: navigator.userAgent });
   };
 
+  // ?hold: per hold, blocks of HOLD_FLIP frames (the first 2 of each, which may still carry the
+  // other setting's work, and the first two blocks, the hold settling, left out; frames that
+  // compiled or baked too), and blocks 2j and 2j + 1 paired: on − off of a frame's whole work, every wait on
+  // the GPU in it (the frame before's, after the artwork, after the print, after the rest) and its
+  // script. A frame here is the GPU's and the script's work one after the other, not the overlap
+  // a frame that isn't waited for gets.
+  const holdReport = (/** @type {any} */ rec) => {
+    if (!HOLDS.length) return;
+    const F = rec.frames;
+    const mean = (/** @type {number[]} */ v) => (v.length ? v.reduce((x, y) => x + y, 0) / v.length : Number.NaN);
+    const stat = (/** @type {number[]} */ v) => {
+      const n = v.length;
+      const m = mean(v);
+      const sd = n > 1 ? Math.sqrt(v.reduce((x, y) => x + (y - m) ** 2, 0) / (n - 1)) : Number.NaN;
+      return { n, mean: +m.toFixed(3), ci: +(((1.96 + 2.5 / Math.max(n, 1)) * sd) / Math.sqrt(n)).toFixed(3) };
+    };
+    const parts = /** @type {const} */ (["total", "print", "art", "script"]);
+    rec.holds = HOLDS.map((at, k) => {
+      /** @type {Map<number, any>} */
+      const blocks = new Map();
+      let frames = 0;
+      for (const f of F) {
+        if (f[17] !== k) continue;
+        frames++;
+        const n = f[18];
+        const b = Math.floor(n / HOLD_FLIP);
+        if (n % HOLD_FLIP < 2 || b < 2 || f[14] > 0 || f[15] > 0 || !f[8] || f[16] < 0) continue;
+        const o = blocks.get(b) ?? { on: f[16], total: [], print: [], art: [], script: [] };
+        o.total.push(f[12] + f[1] + f[6]);
+        o.print.push(f[5]);
+        o.art.push(f[4]);
+        o.script.push(f[1] - f[4] - f[5]);
+        blocks.set(b, o);
+      }
+      /** @type {Record<string, number[]>} */
+      const d = { total: [], print: [], art: [], script: [] };
+      const ms = { on: /** @type {number[]} */ ([]), off: /** @type {number[]} */ ([]) };
+      for (const [b, o] of blocks) {
+        const q = blocks.get(b + 1);
+        if (b % 2 || !q || o.on === q.on) continue;
+        for (const x of parts) d[x].push((o.on ? 1 : -1) * (mean(o[x]) - mean(q[x])));
+        (o.on ? ms.on : ms.off).push(mean(o.total));
+        (q.on ? ms.on : ms.off).push(mean(q.total));
+      }
+      return { at, zoom: +(hold.zooms[k] ?? 0).toFixed(3), frames, on: +mean(ms.on).toFixed(2), off: +mean(ms.off).toFixed(2), ...Object.fromEntries(parts.map((x) => [x, stat(d[x])])) };
+    });
+    const text = rec.holds
+      .map(
+        (/** @type {any} */ h) =>
+          `held at ${h.at} s (zoom ${h.zoom}), ${h.frames} frames, ${h.total.n} pairs of blocks: a frame's work ${h.on} ms on, ${h.off} off; on − off ${h.total.mean} ± ${h.total.ci} (95%), of it GPU after the print ${h.print.mean} ± ${h.print.ci}, after the artwork ${h.art.mean} ± ${h.art.ci}, script ${h.script.mean} ± ${h.script.ci}`,
+      )
+      .join("\n");
+    note({ kind: "hold", text: `art._${AB}, ${location.href}, engine ${riso.VERSION}\n${text}`, holds: rec.holds, js: rec.js, ua: navigator.userAgent });
+  };
+
   const save = (/** @type {any} */ rec) => {
     say("Saving…");
     fetch("/__phone-record", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(rec) })
@@ -2370,6 +2672,10 @@ void main() { o = texture(t, v); }`,
           depth: g.getParameter(g.DEPTH_BITS),
           stencil: g.getParameter(g.STENCIL_BITS),
           platesRG: R.platesRG ?? 0,
+          // The limits that decide the artwork's one pass (an attachment an ink, and the marks).
+          drawBuffers: g.getParameter(g.MAX_DRAW_BUFFERS),
+          attachments: g.getParameter(g.MAX_COLOR_ATTACHMENTS),
+          textureUnits: g.getParameter(g.MAX_TEXTURE_IMAGE_UNITS),
           // The canvas's own pixels, and the print's.
           size: [g.drawingBufferWidth, g.drawingBufferHeight],
           print: art.press?.cache ? [art.press.cache.width * art.press.cache.density, art.press.cache.height * art.press.cache.density] : null,
@@ -2389,6 +2695,7 @@ void main() { o = texture(t, v); }`,
       called: now(),
       at: new Date().toISOString(),
       href: location.href,
+      deck: DECK && MADE[DECK] ? DECK : null,
       ua: navigator.userAgent,
       window: [innerWidth, innerHeight],
       dpr: devicePixelRatio,
@@ -2400,6 +2707,9 @@ void main() { o = texture(t, v); }`,
       bake: /** @type {any} */ (globalThis).__newPasses?.bake === false ? "off" : "",
       gpu,
       display: { quality: d.quality, ppi: d.ppi, show: d.show, zoomedOut: d.zoomedOut, texture: d.texture },
+      // The app's run features: on, and whether this page forced them on (appruns=1); the artwork's
+      // board option; each drawn frame's scene carries every placement's run.
+      appRuns: { on: !!(/** @type {any} */ (globalThis).RISO_RUNS), forced: APPRUNS, board: R.board, boardTakenOut: !!R.boardTakenOut },
       inks: art.press.drums?.length,
       rate: 0.25,
       js: jsSpeed(),
@@ -2453,6 +2763,25 @@ void main() { o = texture(t, v); }`,
     // Pictures: what there is when the clock starts, the artwork drawn once with them and once
     // without (so nothing is compiled in the first second of either).
     if (AB === "pictures" && R.art && !("_pictures" in R.art)) rec.errors.push("ab=pictures: not a switch of this engine");
+    if (RUNS_AB && R.art && !(`_${AB}` in R.art)) rec.errors.push(`ab=${AB}: not a switch of this engine`);
+    if (RUNS_AB && !(/** @type {any} */ (globalThis).RISO_RUNS)) rec.errors.push(`ab=${AB} with the app's run features off: add appruns=1`);
+    // A print switch: both prints compiled before the clock starts.
+    if (PRINT_AB && R.art) {
+      if (!(`_${AB}` in R.art)) rec.errors.push(`ab=${AB}: not a switch of this engine`);
+      else if (!(/** @type {any} */ (globalThis).RISO_RUNS)) rec.errors.push(`ab=${AB} with the app's run features off: add appruns=1`);
+      else
+        try {
+          for (const on of [false, true]) {
+            R.art[`_${AB}`] = on;
+            R.art.draw();
+            R.art.press.print();
+          }
+          const st = R.art.press.plateEngine?.().stats;
+          rec.printSwitch = { texture: st?.texture ?? null, byRun: st?.byRun ?? null };
+        } catch (e) {
+          rec.errors.push(`${AB}: ${e}`);
+        }
+    }
     if (PICTURES) {
       try {
         rec.pictures = picturesNow(true);
@@ -2466,6 +2795,17 @@ void main() { o = texture(t, v); }`,
     prof.self = {};
     prof.draws = 0;
     prof.ms = 0;
+    prof.prints = 0;
+    prof.printMs = 0;
+    // With ?profile, the print engine's own timing of its parts (an engine that has it).
+    const timing = PROFILE ? R.art?.press.plateEngine?.().timing : null;
+    if (timing) {
+      timing.on = true;
+      timing.prints = 0;
+      timing.ms = {};
+    }
+    // And the artwork's timing of its runs' parts (frame.js reads art._timing).
+    if (PROFILE && R.art) R.art._timing = { on: true, frames: 0, ms: {} };
     R.rec = rec;
     // Every animation frame's start (the time the browser gives all of a frame's callbacks).
     let shown = -1;
@@ -2489,6 +2829,7 @@ void main() { o = texture(t, v); }`,
     // What a script of this session needs (a played session isn't made a script again).
     if (!SCRIPT) rec.session = sessionOf(rec);
     abReport(rec);
+    holdReport(rec);
     if (rec.pictures) {
       try {
         rec.pictures.end = picturesNow(true);
@@ -2497,14 +2838,71 @@ void main() { o = texture(t, v); }`,
       }
     }
     copyCheck(rec);
+    // Prints whose runs were in the runs texture (past the uniform block, or printBlock's off half).
+    if (PRINT_AB && rec.printSwitch) switchCheck(rec);
+    if (PRINT_AB && rec.printSwitch) {
+      const st = R.art?.press.plateEngine?.().stats;
+      rec.printSwitch.texture = (st?.texture ?? 0) - (rec.printSwitch.texture ?? 0);
+      rec.printSwitch.byRun = (st?.byRun ?? 0) - (rec.printSwitch.byRun ?? 0);
+    }
     leanCheck(rec);
     printCheck(rec);
     platesCheck(rec);
     if (PROFILE) {
-      const keys = Object.keys(prof.self).sort((x, y) => prof.self[y] - prof.self[x]).slice(0, 60);
-      rec.profile = { draws: prof.draws, ms: r1(prof.ms), rows: keys.map((k) => [k, prof.n[k] ?? prof.draws, r1(prof.self[k])]) };
+      const keys = Object.keys(prof.self).sort((x, y) => prof.self[y] - prof.self[x]).slice(0, 120);
+      rec.profile = { draws: prof.draws, ms: r1(prof.ms), prints: prof.prints, printMs: r1(prof.printMs), rows: keys.map((k) => [k, prof.n[k] ?? (k.startsWith("print ") ? prof.prints : prof.draws), r1(prof.self[k])]) };
+      const timing = R.art?.press.plateEngine?.().timing;
+      if (timing?.on) {
+        timing.on = false;
+        rec.profile.parts = { prints: timing.prints, ms: Object.fromEntries(Object.entries(timing.ms).map(([k, v]) => [k, r1(v)])) };
+      }
+      const at = R.art?._timing;
+      if (at?.on) {
+        at.on = false;
+        rec.profile.artParts = { frames: at.frames, ms: Object.fromEntries(Object.entries(at.ms).map(([k, v]) => [k, r1(v)])) };
+      }
     }
-    save(rec);
+    if (GETTERS && R.art) getters(rec).then(() => save(rec));
+    else save(rec);
+  };
+  const getters = async (/** @type {any} */ rec) => {
+    say("Timing state reads…");
+    const art = R.art;
+    const gl = /** @type {WebGL2RenderingContext} */ (art.p.drawingContext);
+    const px = new Uint8Array(4);
+    const names = ["COLOR_WRITEMASK", "DEPTH_WRITEMASK", "DEPTH_FUNC", "BLEND_EQUATION_RGB", "BLEND_SRC_RGB", "VIEWPORT", "CURRENT_PROGRAM", "ACTIVE_TEXTURE", "TEXTURE_BINDING_2D", "UNPACK_ALIGNMENT", "UNIFORM_BUFFER_BINDING"];
+    /** @type {[string, () => any][]} */
+    const reads = [...names.map((n) => /** @type {[string, () => any]} */ ([n, () => gl.getParameter(/** @type {any} */ (gl)[n])])), ["isEnabled(DEPTH_TEST)", () => gl.isEnabled(gl.DEPTH_TEST)], ["getIndexedParameter(UNIFORM_BUFFER_BINDING, 0)", () => gl.getIndexedParameter(gl.UNIFORM_BUFFER_BINDING, 0)], ["none", () => 0]];
+    /** @type {Record<string, [number, number]>} */
+    const out = {};
+    const N = 40;
+    try {
+      for (const [name, read] of reads) {
+        let after = 0;
+        let again = 0;
+        for (let i = 0; i < N; i++) {
+          art.moved();
+          art.draw();
+          const t0 = now();
+          read();
+          const t1 = now();
+          read();
+          const t2 = now();
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          after += t1 - t0;
+          again += t2 - t1;
+          await new Promise((ok) => setTimeout(ok, 0));
+        }
+        out[name] = [Math.round((after / N) * 1000), Math.round((again / N) * 1000)];
+      }
+    } catch (e) {
+      rec.errors.push(`getters: ${e}`);
+    }
+    rec.getters = out;
+    const text = `µs a read (mean of ${N}; the clock's step makes one read's figure coarse), just after the artwork's draw / straight after  ${location.href}  engine ${riso.VERSION}\n${Object.entries(out)
+      .map(([k, [a, b]]) => `  ${String(a).padStart(6)} ${String(b).padStart(6)}  ${k}`)
+      .join("\n")}`;
+    await note({ kind: "getters", text, getters: out, js: rec.js, ua: navigator.userAgent });
   };
   // With ?parts in the address: a second button measures the frame on screen, drawn by the artwork's
   // own passes whole and with parts left out (type, then everything but the cards' papers, then
@@ -2652,6 +3050,308 @@ void main() { o = texture(t, v); }`,
     addParts();
     R.parts = parts;
   }
+
+  // The print on its own, for print-bench.mjs (the session held): each variant (switches of the
+  // artwork, one difference each) printed once with its GL calls written down, then those calls
+  // played again K times a sample, timed by a one-pixel read of the print's target, the variants
+  // in turn, round after round. Playing calls again costs little script, so a sample is the GPU's
+  // time for the print (its uploads too). A variant's filter leaves calls out: "noDraws" (what's
+  // left: state, uploads, the script of playing), "noUploads" (the data stays as last sent).
+  const SKIP = /^(get|is|check|create|delete|finish)/;
+  const UPLOAD = /^(bufferData|bufferSubData|texImage|texSubImage|compressedTex)/;
+  const copyArg = (/** @type {any} */ a) => (ArrayBuffer.isView(a) ? /** @type {any} */ (a).slice() : Array.isArray(a) ? a.slice() : a);
+  /** The GL calls fn() makes inside the plate engine's print. */
+  const glCalls = (/** @type {WebGL2RenderingContext} */ gl, /** @type {any} */ engine, /** @type {() => void} */ fn) => {
+    /** @type {[string, any[]][]} */
+    const calls = [];
+    const proto = Object.getPrototypeOf(gl);
+    const names = Object.getOwnPropertyNames(proto).filter((n) => typeof Object.getOwnPropertyDescriptor(proto, n)?.value === "function" && n !== "constructor");
+    const own = engine.print;
+    engine.print = (/** @type {any[]} */ ...a) => {
+      for (const n of names) {
+        const f = proto[n];
+        /** @type {any} */ (gl)[n] = (/** @type {any[]} */ ...args) => {
+          calls.push([n, args.map(copyArg)]);
+          return f.apply(gl, args);
+        };
+      }
+      try {
+        return own.apply(engine, a);
+      } finally {
+        for (const n of names) delete (/** @type {any} */ (gl)[n]);
+      }
+    };
+    try {
+      fn();
+    } finally {
+      engine.print = own;
+    }
+    return calls;
+  };
+  R.glCalls = glCalls;
+  globalThis.__printBench = async (/** @type {any} */ opts) => {
+    const art = R.art;
+    const press = art.press;
+    const gl = /** @type {WebGL2RenderingContext} */ (art.p.drawingContext);
+    const engine = press.plateEngine();
+    const { variants, K = 40, N = 5, rounds = 8, sources = false } = opts;
+    const SWITCHES = ["_runs", "_printDraws", "_printClip", "_printEdges", "_printProbe", "_printRows", "_printBlock", "_printSheet", "_printFold", "_printTable"];
+    const base = Object.fromEntries(SWITCHES.map((k) => [k, art[k]]));
+    const tick = () => new Promise((ok) => setTimeout(ok, 15));
+    const px = new Uint8Array(4);
+    /** The variant's switches, its print ready (its programs made, in idle time). */
+    const apply = async (/** @type {any} */ v) => {
+      Object.assign(art, base, v.set);
+      art.changed();
+      let byRun = false;
+      for (let i = 0; i < 80; i++) {
+        art.moved();
+        art.draw();
+        press.lastKey = "";
+        const b0 = engine.stats.byRun;
+        press.print();
+        byRun = engine.stats.byRun > b0;
+        await tick();
+        if (i >= 6 && !press._screensPending && !engine.status.pending && (byRun || !art._printDraws || !art._runs)) break;
+      }
+      return byRun;
+    };
+    const capture = () => {
+      art.moved();
+      art.draw();
+      press.lastKey = "";
+      const calls = glCalls(gl, engine, () => press.print());
+      const fb = calls.find(([n, a]) => n === "bindFramebuffer" && a[1])?.[1][1] ?? null;
+      return { calls, fb };
+    };
+    const play = (/** @type {[string, any[]][]} */ calls, /** @type {string} */ filter) => {
+      for (const [n, a] of calls) {
+        if (SKIP.test(n)) continue;
+        if (filter === "noDraws" && (n === "drawArrays" || n.startsWith("clear"))) continue;
+        if (filter === "noUploads" && UPLOAD.test(n)) continue;
+        /** @type {any} */ (gl)[n](...a);
+      }
+    };
+    const sync = (/** @type {WebGLFramebuffer | null} */ fb) => {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fb);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    };
+    const dbg = gl.getExtension("WEBGL_debug_shaders");
+    /** Each program's fragment source in the calls (and ANGLE's own, translated). */
+    const sourcesOf = (/** @type {[string, any[]][]} */ calls) =>
+      [...new Set(calls.filter(([n]) => n === "useProgram").map(([, a]) => a[0]))].map((prog) => {
+        const sh = (gl.getAttachedShaders(prog) ?? []).find((x) => gl.getShaderParameter(x, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER);
+        return sh ? { glsl: gl.getShaderSource(sh), angle: dbg ? dbg.getTranslatedShaderSource(sh) : null } : null;
+      });
+    /** @type {Record<string, any>} */
+    const out = {};
+    for (const v of variants) out[v.name] = { samples: [], issue: [], blocks: [], byRun: null, calls: null };
+    const readBack = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    try {
+      // Round -1 warms every variant up (first draws, first uploads) and isn't kept.
+      for (let r = -1; r < rounds; r++) {
+        const order = r % 2 ? [...variants].reverse() : variants;
+        for (const v of order) {
+          const o = out[v.name];
+          const byRun = await apply(v);
+          const { calls, fb } = capture();
+          if (r === 0) {
+            /** @type {Record<string, number>} */
+            const count = {};
+            for (const [n] of calls) count[n] = (count[n] ?? 0) + 1;
+            o.byRun = byRun;
+            o.calls = count;
+            o.played = calls.filter(([n]) => !SKIP.test(n)).length;
+            if (sources) o.sources = sourcesOf(calls);
+          }
+          const block = [];
+          for (let s = 0; s < N; s++) {
+            sync(fb);
+            const t0 = now();
+            for (let i = 0; i < K; i++) {
+              play(calls, v.filter);
+              gl.flush();
+            }
+            const t1 = now();
+            sync(fb);
+            const ms = (now() - t0) / K;
+            if (r < 0) continue;
+            o.samples.push(ms);
+            o.issue.push((t1 - t0) / K);
+            block.push(ms);
+          }
+          if (r >= 0) o.blocks.push(block.reduce((a, b) => a + b, 0) / block.length);
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, readBack);
+          await tick();
+        }
+      }
+    } finally {
+      Object.assign(art, base);
+      art.changed();
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, readBack);
+    }
+    const size = [press.cache.width * press.cache.density, press.cache.height * press.cache.density];
+    return { K, N, rounds, size, version: riso.VERSION, runs: art.stats.runs ?? 0, out };
+  };
+  // Frames as the held measure takes them (print-bench.mjs --serial): the artwork drawn, the GPU
+  // waited for, then the print, the GPU waited for; and then the print's own GL calls (the plate
+  // engine's) played once more and waited for, and the press's print with the plate engine's left
+  // out (the runs it works out, the copy to the canvas). Each frame's script and waits, the
+  // variants in turn, round after round.
+  globalThis.__printSerial = async (/** @type {any} */ opts) => {
+    const art = R.art;
+    const press = art.press;
+    const gl = /** @type {WebGL2RenderingContext} */ (art.p.drawingContext);
+    const engine = press.plateEngine();
+    const { variants, N = 20, rounds = 8 } = opts;
+    const SWITCHES = ["_runs", "_printDraws", "_printClip", "_printEdges", "_printProbe"];
+    const base = Object.fromEntries(SWITCHES.map((k) => [k, art[k]]));
+    const tick = () => new Promise((ok) => setTimeout(ok, 15));
+    // The recorder's own wait (it covers earlier work on other targets: checkSync).
+    const sync = makeSync(gl);
+    const play = (/** @type {[string, any[]][]} */ calls) => {
+      for (const [n, a] of calls) if (!SKIP.test(n)) /** @type {any} */ (gl)[n](...a);
+    };
+    const parts = ["artScript", "artWait", "printScript", "printWait", "engineScript", "playFresh", "playWait", "restScript", "restWait"];
+    /** @type {Record<string, any>} */
+    const out = {};
+    for (const v of variants) out[v.name] = Object.fromEntries(parts.map((k) => [k, []]));
+    try {
+      for (let r = -1; r < rounds; r++) {
+        const order = r % 2 ? [...variants].reverse() : variants;
+        for (const v of order) {
+          Object.assign(art, base, v.set);
+          art.changed();
+          for (let i = 0; i < 40; i++) {
+            art.moved();
+            art.draw();
+            press.lastKey = "";
+            press.print();
+            await tick();
+            if (i >= 6 && !press._screensPending && !engine.status.pending) break;
+          }
+          const o = out[v.name];
+          // The plate engine's calls, written down once (outside the timed frames).
+          const calls = glCalls(gl, engine, () => {
+            art.moved();
+            art.draw();
+            press.lastKey = "";
+            press.print();
+          });
+          for (let s = 0; s < N; s++) {
+            sync();
+            let t0 = now();
+            art.moved();
+            art.draw();
+            let t1 = now();
+            sync();
+            let t2 = now();
+            const p0 = now();
+            press.lastKey = "";
+            // The plate engine's own script inside the print.
+            const own = engine.print;
+            let es = 0;
+            engine.print = (/** @type {any[]} */ ...a) => {
+              const e0 = now();
+              try {
+                return own.apply(engine, a);
+              } finally {
+                es = now() - e0;
+              }
+            };
+            try {
+              press.print();
+            } finally {
+              engine.print = own;
+            }
+            const p1 = now();
+            sync();
+            const p2 = now();
+            if (r >= 0) {
+              o.artScript.push(t1 - t0);
+              o.artWait.push(t2 - t1);
+              o.printScript.push(p1 - p0);
+              o.printWait.push(p2 - p1);
+              o.engineScript.push(es);
+            }
+            // The engine's calls on their own just after the artwork is drawn (its plates new).
+            sync();
+            art.moved();
+            art.draw();
+            sync();
+            t0 = now();
+            play(calls);
+            t1 = now();
+            sync();
+            t2 = now();
+            if (r >= 0) o.playFresh.push(t2 - t0);
+            // The engine's calls once more, alone.
+            sync();
+            t0 = now();
+            play(calls);
+            t1 = now();
+            sync();
+            t2 = now();
+            if (r >= 0) o.playWait.push(t2 - t1 + (t1 - t0));
+            // The press's print without the plate engine's.
+            sync();
+            engine.print = () => {};
+            t0 = now();
+            try {
+              press.lastKey = "";
+              press.print();
+            } finally {
+              engine.print = own;
+            }
+            t1 = now();
+            sync();
+            t2 = now();
+            if (r >= 0) {
+              o.restScript.push(t1 - t0);
+              o.restWait.push(t2 - t1);
+            }
+            await tick();
+          }
+        }
+      }
+    } finally {
+      Object.assign(art, base);
+      art.changed();
+    }
+    return { N, rounds, version: riso.VERSION, out };
+  };
+  // Frames as when a card moved, for a profile (print-bench.mjs --profile): the variant's
+  // switches, its print ready, then n frames of the artwork drawn and printed.
+  globalThis.__printFrames = async (/** @type {any} */ v, /** @type {number} */ n) => {
+    const art = R.art;
+    const press = art.press;
+    const SWITCHES = ["_runs", "_printDraws", "_printClip", "_printEdges", "_printProbe"];
+    const base = Object.fromEntries(SWITCHES.map((k) => [k, art[k]]));
+    Object.assign(art, v.set);
+    art.changed();
+    for (let i = 0; i < 30; i++) {
+      art.moved();
+      art.draw();
+      press.lastKey = "";
+      press.print();
+      await new Promise((ok) => setTimeout(ok, 15));
+    }
+    const gl = /** @type {WebGL2RenderingContext} */ (art.p.drawingContext);
+    const px = new Uint8Array(4);
+    const t0 = now();
+    for (let i = 0; i < n; i++) {
+      art.moved();
+      art.draw();
+      press.lastKey = "";
+      press.print();
+      // The GPU waited for, as a held frame does, so the script never runs ahead of it.
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    }
+    const ms = (now() - t0) / n;
+    Object.assign(art, base);
+    art.changed();
+    return ms;
+  };
 
   btn.addEventListener("click", (e) => {
     e.stopPropagation();

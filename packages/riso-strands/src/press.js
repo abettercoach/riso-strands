@@ -72,6 +72,9 @@ const QUALITY = /** @type {Record<string, ["device" | number, "dense" | "light" 
   fastest: [1, "lightest"],
 });
 const ZOOMED_OUT = ["fade", "coarsen", "exact"];
+const TEXTURE = ["sheet", "canvas"];
+// Runs' own ink sets kept at once (their overlap colors).
+const RUN_SETS_KEPT = 64;
 
 /** Old names and where they went (ADR-0013); each warns once. */
 const RENAMED = {
@@ -120,6 +123,17 @@ function makeView(display, start = {}) {
 /**
  * @typedef {import("drumroll").InkName | import("drumroll").Ink} InkSpec
  * @typedef {(typeof SCREENS)[number]} ScreenType
+ * @typedef {object} PlateRun A run the artwork drew into the plates (its own inks, paper, sheet or
+ *   registration), and where its placement is.
+ * @property {{inks?: (string | null | undefined)[], paper?: string | number[], ownSheet?: boolean, registration?: {offset?: number[], rotation?: number}[], screens?: ({kind?: string, lpi?: number, angle?: number} | null | undefined)[]}} run
+ * @property {number[]} corner Its artwork's origin on the canvas, canvas px.
+ * @property {number} turn Radians.
+ * @property {number} scale Its size against the press's sheet at this zoom.
+ * @property {boolean} pinned
+ * @property {number} mask The drums it prints with, a bit each.
+ * @property {number[]} [box] For the print by run: a box holding its run's pixels, target pixels.
+ * @property {number[][]} [edges] Its papers' edges and those of cards over it, target pixels.
+ * @property {number} [margin] How far past its box those were looked for, target pixels.
  * @typedef {"print" | number | string} ViewShow
  * @typedef {object} PressView Where you're looking (ADR-0009, ADR-0013).
  * @property {number} x The sheet position at the canvas's left edge, in the press's units.
@@ -140,6 +154,10 @@ function makeView(display, start = {}) {
  * @property {"fade" | "coarsen" | "exact"} zoomedOut Detail too small for the screen: "fade"
  *   (default) fades the screen into its tone and the fine texture away; "coarsen" doubles the
  *   ruling so dots stay visible; "exact" keeps the true ruling and texture at any zoom.
+ * @property {"sheet" | "canvas"} texture Where the paper's and the ink's texture (tooth, paper
+ *   texture, mottle, streaks, edges, pinholes) sits as the view moves: on the sheet with the
+ *   screens ("sheet", default), or held still on the canvas and sized by the zoom ("canvas": it
+ *   doesn't pan, it zooms about the canvas's center). Pinned drawing keeps its own (ADR-0009).
  * @property {number} ppi Canvas pixels per inch of paper at zoom 1. Default 96, the web's inch
  *   (not the screen's physical ppi).
  * @property {number} antialias MSAA samples for shapes drawn into the drums. Default 4.
@@ -233,6 +251,7 @@ export class Press {
     this.display = {
       quality: /** @type {Quality} */ (options.quality ?? "normal"),
       zoomedOut: "fade",
+      texture: "sheet",
       ppi: options.dpi ?? 96,
       antialias: options.antialias ?? 4,
       show: "print",
@@ -304,10 +323,19 @@ export class Press {
     /**
      * Plates drawn for every drum at once (the drumroll ADR), standing in for the drums' own
      * buffers: `versions` is each drum's version when they were drawn, `unpacked` whether the
-     * drums' buffers have them yet. Internal: see setPlates().
-     * @type {{textures: WebGLTexture[], versions: number[], unpacked: boolean} | null}
+     * drums' buffers have them yet, `runs` what their run numbers stand for. Internal: see
+     * setPlates().
+     * @type {{textures: WebGLTexture[], versions: number[], unpacked: boolean, runs: (PlateRun | null)[], depth?: {renderbuffer: WebGLRenderbuffer, width: number, height: number}} | null}
      */
     this.plates = null;
+    /** Internal, for A/Bs: which parts of the print's run work to leave out (drumroll runSplit, set by the artwork). @type {any} */
+    this._runSplit = null;
+    /** Internal, a probe: the print made twice (set by the artwork). */
+    this._printTwice = false;
+    /** The last print with runs' own screens printed the press's while their print compiles. */
+    this._screensPending = false;
+    /** Overlap colors of runs' own ink sets and papers, by set. @type {Map<string, number[][]>} */
+    this.runSets = new Map();
     /**
      * Drumroll's print engine, made when plates are first printed.
      * @type {ReturnType<typeof createEngine> | null}
@@ -414,14 +442,24 @@ export class Press {
    * plateLayout({ perInk: true }). Until something else writes to a drum, the press prints straight
    * from them; a drum's own buffer gets its plate when it is read or written to.
    * @param {WebGLTexture[]} textures
+   * @param {(PlateRun | null)[]} [runs] By run number, what the marks plate's run numbers stand
+   *   for (null: the press's own, as run 0 always is).
+   * @param {{renderbuffer: WebGLRenderbuffer, width: number, height: number}} [depth] The plates'
+   *   depth buffer, which the print may use after them (drumroll's print by run).
    */
-  setPlates(textures) {
+  setPlates(textures, runs = [null], depth = undefined) {
     for (const d of this.drums) {
       d.writes = [];
       d.fresh = false;
       d.version++;
     }
-    this.plates = { textures, versions: this.drums.map((d) => d.version), unpacked: false };
+    this.plates = {
+      textures,
+      versions: this.drums.map((d) => d.version),
+      unpacked: false,
+      runs: runs.length ? runs : [null],
+      depth,
+    };
   }
 
   /**
@@ -691,10 +729,15 @@ export class Press {
     if (!ZOOMED_OUT.includes(zoomedOut)) {
       throw new Error(`riso: display.zoomedOut is "fade", "coarsen" or "exact", got "${zoomedOut}"`);
     }
+    const texture = this.display.texture ?? "sheet";
+    if (!TEXTURE.includes(texture)) {
+      throw new Error(`riso: display.texture is "sheet" or "canvas", got "${texture}"`);
+    }
     this.state.view = {
       at: [v.x * k, v.y * k],
       zoom: v.zoom,
       zoomedOut,
+      ...(texture === "sheet" ? {} : { texture }),
       pxPerMm: (this.display.ppi / 25.4) * v.zoom,
     };
     this.state.sheet = this.sheet && [this.sheet[0] * k, this.sheet[1] * k];
@@ -717,6 +760,7 @@ export class Press {
       this.printerKey,
       !!plates,
       this._lean,
+      this._runSplit,
       [p.width, p.height, pd],
       this.state.view,
       this.state.sheet,
@@ -735,10 +779,10 @@ export class Press {
         d.uniforms.invert,
       ]),
     ]);
-    if (key !== this.lastKey) {
+    if (key !== this.lastKey || this._screensPending) {
       this.lastKey = key;
       if (plates) {
-        this.plateEngine().print({
+        const printing = {
           config: {
             inks: this.drums.length,
             screens: this.screens,
@@ -750,16 +794,22 @@ export class Press {
             cut: this.cutUsed,
             perInk: true,
             lean: this._lean,
+            ...(this._runSplit && { runSplit: this._runSplit }),
           },
           state: this.state,
-          runs: [{ drums: this.state.drums, primaries: this.state.P }],
+          runs: this.plateRuns(plates.runs, k, pd, jitter),
           plates: plates.textures,
+          ...(this._runSplit?.draws && plates.depth && { depth: plates.depth }),
           target: {
             fb: this.cache.framebuffer,
             width: Math.floor(this.cache.width * this.cache.density),
             height: Math.floor(this.cache.height * this.cache.density),
           },
-        });
+        };
+        this.plateEngine().print(printing);
+        // A probe (the artwork's _printTwice): the same print again, into the same target.
+        if (this._printTwice) this.plateEngine().print(printing);
+        this._screensPending = this.plateEngine().status.pending;
       } else {
         /** @type {NonNullable<Press["printer"]>} */ (this.printer).draw(this.cache);
       }
@@ -786,6 +836,105 @@ export class Press {
     } else {
       blit();
     }
+  }
+
+  /**
+   * What drumroll's print takes per run: the press's drums and colours, or a run's own.
+   * @param {(PlateRun | null)[]} runs
+   * @param {number} k Sheet pixels per press unit.
+   * @param {number} pd Device pixels per canvas pixel.
+   * @param {number[][]} jitter The boil's shift per drum, press units.
+   * @returns {any[]} drumroll's runs (its print's Run).
+   */
+  plateRuns(runs, k, pd, jitter) {
+    const press = { drums: this.state.drums, primaries: this.state.P };
+    const rad = Math.PI / 180;
+    return runs.map((e) => {
+      if (!e) return press;
+      const run = e.run;
+      const named = run.inks ?? [];
+      const ownInks = named.some((n, i) => n && n !== (this.drums[i]?.inkName ?? null));
+      const ownPaper = run.paper !== undefined && JSON.stringify(run.paper) !== JSON.stringify(this.paper);
+      const reg = Array.isArray(run.registration) && run.registration.length > 0 ? run.registration : null;
+      // Its own screens: per drum where it names one, the press's drum's kind, ruling and angle
+      // where it leaves one out (cell and angle as a drum's are set).
+      const screens =
+        Array.isArray(run.screens) && run.screens.length > 0
+          ? this.drums.map((d, i) => {
+              const sc = run.screens?.[i];
+              if (!sc) return null;
+              const kind = sc.kind ?? this.screens[i];
+              if (!SCREENS.includes(/** @type {any} */ (kind)))
+                throw new Error(
+                  `riso: a run's screens[${i}].kind is one of ${SCREENS.join(", ")}, got "${kind}"`,
+                );
+              const lpi = sc.lpi ?? d.screen.lpi;
+              if (!(lpi > 0)) throw new Error(`riso: a run's screens[${i}].lpi must be above 0, got ${lpi}`);
+              return { kind, cell: (this.display.ppi * pd) / lpi, angle: (sc.angle ?? d.screen.angle) * rad };
+            })
+          : undefined;
+      return {
+        primaries:
+          (ownInks || ownPaper) && this.display.show === "print"
+            ? this.runColors(named, ownPaper ? /** @type {string | number[]} */ (run.paper) : this.paper)
+            : this.state.P,
+        // Its own registration: per drum where it names one, set as a drum's is.
+        drums: reg
+          ? this.state.drums.map((d, i) => {
+              const r = reg[i];
+              if (!r) return d;
+              const off = r.offset ?? this.drums[i].offset;
+              const j = jitter[i] ?? [0, 0];
+              return {
+                ...d,
+                offset: [(off[0] + j[0]) * k, (off[1] + j[1]) * k],
+                rotation: (r.rotation ?? this.drums[i].rotation) * rad,
+              };
+            })
+          : this.state.drums,
+        frame: {
+          corner: [e.corner[0] * pd, e.corner[1] * pd],
+          turn: e.turn,
+          scale: e.scale,
+          pinned: e.pinned,
+          ...(e.box && { box: e.box, edges: e.edges, margin: e.margin }),
+        },
+        ownSheet: !!run.ownSheet,
+        pivot: !!reg,
+        mask: e.mask,
+        screens,
+      };
+    });
+  }
+
+  /**
+   * The overlap colors of a run's own inks (by name per drum, the press's where it names none) on
+   * a paper, at the press's densities and order. Kept per distinct set.
+   * @param {(string | undefined | null)[]} named
+   * @param {string | number[]} paper
+   * @returns {number[][]}
+   */
+  runColors(named, paper) {
+    const density = this.drums.map((d) => d.density);
+    const key = JSON.stringify([
+      this.drums.map((d, i) => named[i] || (d.inkName ?? d.ink)),
+      density,
+      this.order,
+      paper,
+    ]);
+    let P = this.runSets.get(key);
+    if (!P) {
+      const inks = this.drums.map((d, i) => {
+        const name = named[i];
+        return name ? getInk(name) : /** @type {import("drumroll").Ink} */ (d.ink);
+      });
+      const prim = neugebauerPrimaries({ inks, density, order: this.order, paper: paperRGB(paper) });
+      P = Array.from({ length: prim.length / 3 }, (_, m) => [prim[3 * m], prim[3 * m + 1], prim[3 * m + 2]]);
+      if (this.runSets.size >= RUN_SETS_KEPT)
+        this.runSets.delete(/** @type {string} */ (this.runSets.keys().next().value));
+      this.runSets.set(key, P);
+    }
+    return P;
   }
 
   /**
