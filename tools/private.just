@@ -22,3 +22,7 @@ labels:
 # Lists what public files mention that's private (tools/public-repo/files.mjs).
 public-check *args:
     node tools/public-repo/check.mjs {{args}}
+
+# The public repo's files in release/public/, checked on their own (ADR-0023). --no-check: copy only.
+public-preview *args:
+    node tools/public-repo/preview.mjs {{args}}

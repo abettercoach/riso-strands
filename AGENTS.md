@@ -88,8 +88,9 @@ Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`
 | `just bench` | Serve the speed spikes for this machine's GPU (not in CI) |
 | `just labels` | Create or update the GitHub labels |
 | `just public-check` | List what files that go public mention that's private (`--report` always passes) |
+| `just public-preview` | Make the public repo's files in `release/public/` and run `just check` on them alone |
 
-`bench`, `bench-app`, `labels` and `public-check` live in `tools/private.just`, which doesn't go public.
+`bench`, `bench-app`, `labels`, `public-check` and `public-preview` live in `tools/private.just`, which doesn't go public.
 
 New dependencies: pin exact versions, and only versions published at least 7 days ago.
 
@@ -111,3 +112,5 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `docs/decisions/` | ADRs (numbered, short; accepted ADRs are not edited, only superseded) |
 | `docs/process/` | Working agreement, retros, setup guides |
 | `.github/` | Issue and PR templates, CI |
+| `public/` | Files only the public repo has (its `.gitignore`, contributing guide); they go to its root |
+| `tools/public-repo/` | What goes public and what it mustn't mention; `just public-check`, `just public-preview` (private) |

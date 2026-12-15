@@ -58,10 +58,46 @@ export const PRIVATE = [
   { what: "the old name", re: /riso[-.]strands/, instead: "say drumroll, drumroll-p5 or drumroll-layout" },
 ];
 
-/** The tracked files that go public. */
+/** Files only the public repo has live here under this folder, and go to its root. */
+export const OVERLAY = "public/";
+
+const tracked = () =>
+  execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean);
+
+/**
+ * Every file of the public repo: where it is here (`from`) and where it goes there (`to`). The
+ * public folder's files win over a listed file at the same place.
+ * @returns {{from: string, to: string}[]}
+ */
 export function publicFiles() {
-  const all = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean);
-  return all.filter((f) => PUBLIC.some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p)));
+  const all = tracked();
+  const overlay = all.filter((f) => f.startsWith(OVERLAY)).map((f) => ({ from: f, to: f.slice(OVERLAY.length) }));
+  const taken = new Set(overlay.map((o) => o.to));
+  const listed = all
+    .filter((f) => PUBLIC.some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p)))
+    .filter((f) => !taken.has(f))
+    .map((f) => ({ from: f, to: f }));
+  return [...listed, ...overlay].sort((a, b) => a.to.localeCompare(b.to));
+}
+
+/**
+ * The lines of these files that mention something private.
+ * @param {{from: string, to: string}[]} files
+ * @param {(file: string) => string} read
+ */
+export function mentions(files, read) {
+  const out = [];
+  for (const f of files.filter((f) => readable(f.to))) {
+    read(f.from)
+      .split("\n")
+      .forEach((line, i) => {
+        for (const p of PRIVATE) {
+          const m = line.match(p.re);
+          if (m) out.push({ file: f.from, line: i + 1, what: p.what, match: m[0], instead: p.instead });
+        }
+      });
+  }
+  return out;
 }
 
 /** @param {string} file */
