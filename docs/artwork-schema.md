@@ -1,20 +1,14 @@
-# Artwork schema
-
-- **Status:** Accepted, 2026-12-01
-- **Issue:** #50
-- **Input:** the canvas prototype's object format, and an app's brief listing every field its
-  cards, game screens and card maker use (2026-12-01)
+# The artwork format
 
 Artwork is plain JSON: a list of objects (shapes, type, groups, frames) that `drumroll-layout`
-prints through a press. Apps store it, send it, edit it and place it on a board. This document is
-the format; the package's API is sketched at the end and settled with the build.
+prints through a press. Apps store it, send it, edit it and place it on a board. This page is the
+format; the package's functions are in its [README](../packages/drumroll-layout/README.md).
 
-## Decisions
-Each has a recommendation; the rest of the document assumes it.
+## Principles
 
 1. **Names.** Readable riso and design-tool names replace the prototype's short keys (`t`, `sw`,
    `ko`, `trap`, `st`, `r`, `wt`, `sp`). They match the press where it has a name already
-   (`knockout`, `overlap`, `mode`, gradients from ADR-0010). Full table below. Card 011 is 7.0 KB
+   (`knockout`, `overlap`, `mode`, gradients). Full table below. Card 011 is 7.0 KB
    in the prototype's form and 4.4 KB in this one (defaults left out, numbers to 0.01), so the
    short keys aren't needed for size.
 2. **One length unit per artwork**, including overlap and holdback (the prototype mixes board
@@ -38,7 +32,7 @@ Each has a recommendation; the rest of the document assumes it.
    with `frame: false` and draws its own frame around them.
 8. **Holdback**, the prototype's `hold` (rich black: the other inks held back from the edge of the
    darkest), is the one name without a clear source; prepress also says "keep-away" or
-   "pullback". Recommendation: `holdback`.
+   "pullback". drumroll says `holdback`.
 
 ## The artwork
 ```jsonc
@@ -57,7 +51,7 @@ Each has a recommendation; the rest of the document assumes it.
 - **`inks`** (on a swatch or an object): ink amounts 0–1, by drum index (`"0"`…`"5"`) or ink name
   (`"blue"`), as `press.swatch()` takes them. An amount can be a gradient,
   `{ "from": 1, "to": 0, "angle": 90 }` or `{ "from": 1, "to": 0, "radial": true }`, across the
-  object's own box (ADR-0010).
+  object's own box.
 - **`"paper"`** is a built-in swatch with no ink: in `cover` mode it clears every drum it names; with
   `knockout`, every drum.
 - No author, time, device or id fields exist. Apps that want them keep them outside the artwork.
@@ -79,7 +73,7 @@ Every object has `type`. Positions are from the parent's top-left (the frame's o
 | `rotate` | 0 | degrees about the center | `rot` |
 | `name` | none | a label for editors | `name`, `gname` |
 | `locked` | false | editors skip it when hit testing | `lock` |
-| `stencil` | type and hairlines `"cut"`, the rest `"screened"` | how the master treats its edge: `"cut"` keeps the object's own edge (a tint inside is still screened), `"screened"` screens the edge too (a riso's line and photo work, ADR-0016); on a group or frame, its items take it unless they set their own | none |
+| `stencil` | type and hairlines `"cut"`, the rest `"screened"` | how the master treats its edge: `"cut"` keeps the object's own edge (a tint inside is still screened), `"screened"` screens the edge too (as a riso does line and photo work); on a group or frame, its items take it unless they set their own | none |
 
 **Shapes**
 | `type` | Fields | Prototype |
@@ -115,8 +109,8 @@ gaps at its amounts times `gaps`, so a pattern can also sit over a tint.
 { "kind": "lines", "angle": 45, "spacing": 8, "weight": 0.4, "origin": [0.5, 0.5], "strands": 1, "gaps": 0 }
 ```
 - `kind`: `lines`, `crosshatch`, `contour`, `stipple`, `woodgrain`, `weave`, `topographic`,
-  `fingerprint`, `brick`, `rings`, `rays`, `ripple`, `spiral`, `waves` (ADR-0011's list; the
-  prototype's `cross`, `wood`, `topo` are renamed).
+  `fingerprint`, `brick`, `rings`, `rays`, `ripple`, `spiral`, `waves` (the prototype's `cross`,
+  `wood`, `topo` are renamed).
 - `spacing` (default 8) and `weight` (line weight as a share of the spacing, default 0.4) are in the
   artwork's units; `angle` defaults to 45.
 - `origin`: where `rings`, `rays`, `ripple`, `spiral` and `fingerprint` grow from, as a fraction of
@@ -165,27 +159,10 @@ canvas prototype's format, so an app can convert its stored cards once and then 
 - `"dark"` / `"darkh"` (follow the darkest drum) and `noClip` are the prototype's app logic, not
   artwork; the converter reports them and the app resolves them.
 
-## The package's API (sketch; names settled with the build)
-```js
-const art = riso.artwork(press, { fonts: [{ family, weight, italic, url }], defaultFont });
-const { artwork, errors } = art.parse(json, { untrusted: true });   // validates, upgrades versions
-await art.ready();                     // fonts loaded, type drawn
-
-const card = art.place(artwork, { x, y, scale, rotate, pinned, frame: true });
-card.move({ x, y, scale, rotate });    // cheap: no layout, no re-upload of type
-art.order([cardA, cardB, ...]);        // drawing order of placements; pinned ones included
-
-art.hit(card, x, y);                   // topmost object at a point: respects rotation, clips, masks,
-                                       // locked; skips masks; type by its lines
-art.bounds(object);                    // box and turned box; type: its laid-out lines
-art.layoutText(textObject);            // lines, positions, widths, without printing
-```
+## Placing artwork
 - Text is laid out once per artwork and font set; placing the same card many times, small or
-  large, shares the layout. A versions screen of many small cards is many small placements.
-- Pinned placements are in canvas pixels (ADR-0009) and print in the same order as the rest.
-- Rendering artwork to an image comes with export (#52).
+  large, shares the layout. A screen of many small cards is many small placements.
+- Pinned placements are in canvas pixels and print in the same order as the rest.
 
-## Changes this needs in the press
-- `overlap` below zero: today the press only shrinks the hole (erodes); a paper gap needs it to grow
-  (dilate). Small, in the composer.
-- Holdback: erode the other inks' masks of a rich black; the same erosion, per drum.
+## Not built yet
+Rendering artwork to an image, which comes with export.
