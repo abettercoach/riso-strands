@@ -2196,7 +2196,7 @@ void main() { o = texture(t, v); }`,
   const RUNS_AB = /^runs(Tint|Number|Band|Print)?$/.test(AB ?? "");
   // ab=printRows, printBlock, printSheet, printClip or printTable: one part of the print's run
   // work (the engine's art._print<Part>; only the print changes, so nothing is emitted again).
-  const PRINT_AB = /^print(Rows|Block|Sheet|Fold|Clip|Table|Draws|Edges|OwnRows|Twice|Flat|TableTex|TableMath|PinFetch|RunsProgram|Bands|Steps|Rings|Keys)$/.test(AB ?? "");
+  const PRINT_AB = /^print(Rows|Block|Sheet|Fold|Clip|Table|Draws|Edges|OwnRows|Twice|Flat|TableTex|TableMath|PinFetch|RunsProgram|Bands|Steps|Rings|Keys|Invalidate)$/.test(AB ?? "");
   // ab=same flips a flag nothing reads, with changed() as the run switches do: both halves do the
   // same work, so its on − off is the measure's own spread (an A/A).
   const SAME_AB = AB === "same";
@@ -2323,6 +2323,60 @@ void main() { o = texture(t, v); }`,
   // this device, at the view as the session left it and at five other zooms, the artwork drawn and
   // then printed by the shader's own lines, by the switch's, and by its own again, and how many of
   // the canvas's bytes differ. Once, outside the frames that were timed, the press's clock held.
+  // A print switch's picture on this device, after the recording: the canvas printed with it on,
+  // off and on again at the session's zoom and five others (rec.printSwitch.pictures: bytes that
+  // differ, and the most, off against on and on against on).
+  const switchCheck = (/** @type {any} */ rec) => {
+    const art = R.art;
+    const press = art?.press;
+    if (!press) return;
+    const was = art[`_${AB}`];
+    const zoom = press.view.zoom;
+    const time = press.time;
+    try {
+      press.time = press.now();
+      const gl = /** @type {WebGL2RenderingContext} */ (art.p.drawingContext);
+      const w = gl.drawingBufferWidth;
+      const h = gl.drawingBufferHeight;
+      const read = (/** @type {boolean} */ v) => {
+        art[`_${AB}`] = v;
+        art.lastKey = "";
+        art.draw();
+        press.lastKey = null;
+        press.print();
+        const px = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return px;
+      };
+      const differ = (/** @type {Uint8Array} */ a, /** @type {Uint8Array} */ b) => {
+        let n = 0;
+        let most = 0;
+        for (let i = 0; i < a.length; i++) {
+          const d = Math.abs(a[i] - b[i]);
+          if (d) n++;
+          if (d > most) most = d;
+        }
+        return [n, most];
+      };
+      /** @type {any[]} */
+      const at = [];
+      for (const z of [zoom, 1, 0.5, 0.36, 0.2, 0.05]) {
+        press.view.zoom = z;
+        read(true);
+        const on = read(true);
+        const off = read(false);
+        const again = read(true);
+        at.push({ zoom: Math.round(z * 1000) / 1000, differ: differ(off, on), again: differ(again, on) });
+      }
+      rec.printSwitch.pictures = at;
+    } catch (e) {
+      rec.errors.push(`switch check: ${e}`);
+    } finally {
+      art[`_${AB}`] = was;
+      press.view.zoom = zoom;
+      press.time = time;
+    }
+  };
   const printCheck = (/** @type {any} */ rec) => {
     const art = R.art;
     const press = art?.press;
@@ -2760,6 +2814,7 @@ void main() { o = texture(t, v); }`,
     }
     copyCheck(rec);
     // Prints whose runs were in the runs texture (past the uniform block, or printBlock's off half).
+    if (PRINT_AB && rec.printSwitch) switchCheck(rec);
     if (PRINT_AB && rec.printSwitch) {
       const st = R.art?.press.plateEngine?.().stats;
       rec.printSwitch.texture = (st?.texture ?? 0) - (rec.printSwitch.texture ?? 0);

@@ -661,6 +661,11 @@ export function createEngine(gl) {
     // press's table brick; run 0's program as one full-screen draw, no depth step; the depth step
     // alone.
     const probe = ask.probe ?? "";
+    // A candidate (runSplit invalidate): what the target and the depth buffer held is dropped before
+    // the print (every pixel is printed, and the depth step writes every pixel's depth), and the
+    // depth after it (the artwork clears it before its next use), so a tiled GPU neither loads them
+    // nor stores the depth.
+    const drop = !!ask.invalidate && !probe && !count;
     const vertex = DRAW_VERTEX;
     /** @type {Map<string, Prepared>} */
     const byKinds = new Map();
@@ -858,6 +863,7 @@ export function createEngine(gl) {
             gl.RENDERBUFFER,
             o.depth?.renderbuffer ?? null,
           );
+          if (drop) gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
           try {
             gl.viewport(0, 0, size[0], size[1]);
             gl.disable(gl.BLEND);
@@ -949,6 +955,7 @@ export function createEngine(gl) {
           } finally {
             gl.depthMask(kept.mask);
             gl.depthFunc(kept.func);
+            if (drop) gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
             gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, null);
             spent("gl", t1);
           }

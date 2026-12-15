@@ -189,6 +189,7 @@ export function frameBuilder(art) {
       // the canvas.
       const shows = new Uint8Array(C);
       const mask = new Uint8Array(C);
+      let tn = clock();
       for (const it of items) {
         if (!shows[it.placement] && owns(it) && onCanvas(it)) shows[it.placement] = 1;
         it.ink.amounts.forEach((/** @type {number} */ a, /** @type {number} */ j) => {
@@ -199,6 +200,8 @@ export function frameBuilder(art) {
       // and sin of its turn, corner radius), and its clip's where it has one (what it owns is
       // inside both, so a pixel far from both edges is far from its own), and its box, as
       // onCanvas puts it there.
+      spent("n.items", tn);
+      tn = clock();
       const pd = press.density();
       /** @type {{e: number[][], box: number[]}[][]} */
       const rects = Array.from({ length: C }, () => []);
@@ -236,6 +239,12 @@ export function frameBuilder(art) {
         }
         rects[it.placement].push({ e, box: [X - ex, Y - ey, X + ex, Y + ey] });
       }
+      spent("n.rects", tn);
+      tn = clock();
+      if (timing?.on) {
+        timing.ms.items = (timing.ms.items ?? 0) + items.length;
+        timing.ms.C = (timing.ms.C ?? 0) + C;
+      }
       const margin = EDGE_MARGIN * pd;
       for (let c = C - 1; c >= 0; c--) {
         const pl = art.placed[c];
@@ -272,6 +281,7 @@ export function frameBuilder(art) {
           ...(rects[c].length && { box, margin, edges }),
         });
       }
+      spent("n.runs", tn);
     }
     spent("numbers", t0);
     t0 = clock();

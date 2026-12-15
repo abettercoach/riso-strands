@@ -251,6 +251,11 @@ export class Art {
      * as before; the same programs and picture).
      */
     this._printKeys = true;
+    /**
+     * With _printDraws, a candidate: the target's and the depth buffer's contents dropped before
+     * the print by run, and the depth after it (no load or store of them on a tiled GPU).
+     */
+    this._printInvalidate = false;
     this._printRows = true;
     this._printBlock = true;
     this._printSheet = true;
@@ -443,7 +448,8 @@ export class Art {
       !this._printSteps ||
       this._printBands ||
       this._printRings ||
-      !this._printKeys
+      !this._printKeys ||
+      this._printInvalidate
         ? {
             ...(this._printDraws && { draws: this._printDraws }),
             ...(!this._printEdges && { edges: false }),
@@ -458,6 +464,7 @@ export class Art {
             ...(this._printBands && { bands: true }),
             ...(this._printRings && { rings: true }),
             ...(!this._printKeys && { keys: false }),
+            ...(this._printInvalidate && { invalidate: true }),
             ...(rows && { rows }),
             ...(!this._printFold && { fold: true }),
             ...(!this._printClip && { clip: false }),
