@@ -9,9 +9,13 @@ each colour best-matched to the inks, dithering in one ink, and later video. The
 app on a phone keeps its frame time.
 
 ## The branch
-- `feat/images-1a`, 37 commits on top of `next/fresh` (merge base 4e8dcf9). Neither branch is
-  pushed. `next/fresh` is itself 85 commits ahead of `main` (the fresh line: releases
-  0.3.0-fresh.4 and 0.3.0-fresh.5), so images land after `next/fresh` does, or are rebased.
+- **2026-12-15:** the branch now holds the run features too (099e6a2: the runs on fresh merged in,
+  `just check` green). Merging took four conflicts in pass 2 (its programs are keyed by ink count,
+  form, runs, plate group and picture) and two fixes: an unchanged frame kept the artwork pending
+  only for runs' screens, not for pictures still loading; and the picture programs compiled ahead
+  must be in the frame's own tint form. A picture never owns pixels for a run. The fresh line
+  (with 0.3.0-fresh.6) goes into `main`, so images land on `main` next.
+- Before that: `feat/images-1a`, 37 commits on top of `next/fresh` (merge base 4e8dcf9).
 - Two commits are on `next/fresh` too, in equivalent form, and drop out in a rebase: the drum
   index limited to 0–5 (d6b711c, there 227bf6e) and a drum's ink change bumping its version
   only when the ink really changes (9ad1e58 + 6f484f0, there 72591f2).
