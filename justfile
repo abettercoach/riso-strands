@@ -65,7 +65,7 @@ pack: check
     mkdir -p "$out"
     cp {{lib}}/dist/riso-strands.js {{lib}}/dist/riso-strands.min.js {{lib}}/dist/riso-strands.esm.js "$out/"
     cp {{art}}/dist/riso-strands-artwork.js {{art}}/dist/riso-strands-artwork.min.js {{art}}/dist/riso-strands-artwork.esm.js "$out/"
-    cp {{lib}}/NOTICE.md {{lib}}/CHANGELOG.md "$out/"
+    cp LICENSE {{lib}}/NOTICE.md {{lib}}/CHANGELOG.md "$out/"
     cp README.md "$out/README.md"
     cp {{art}}/README.md "$out/ARTWORK.md"
     cp {{art}}/NOTICE.md "$out/ARTWORK-NOTICE.md"

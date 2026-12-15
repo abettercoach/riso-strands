@@ -18,9 +18,9 @@ Start with `reference/riso-handoff/HANDOFF.md` (everything learned while prototy
 `docs/notes/engines-and-options.md` (the two existing engines and p5.riso's feature list).
 
 ## Hard rules
-1. **Clean room for p5.riso.** Its license (Anti-Capitalist License) isn't open source and isn't
-   compatible with MIT. Never copy or paraphrase its code. Its docs and examples may be read for
-   the feature list. Credit it as inspiration.
+1. **Clean room for p5.riso.** Never copy or paraphrase its code. riso.strands is under the same
+   Anti-Capitalist license (ADR-0022), but copying would keep it from ever moving to MIT. Its docs
+   and examples may be read for the feature list. Credit it as inspiration.
 2. **Licenses before anything goes public.** Wherever the ink table ships, credit the measured
    spectra (Studio Tillack Knöll, Sven Tillack: Exploriso; MIT by permission) and riso-colors (MIT):
    `packages/riso-strands/NOTICE.md`, ADR-0012. The rest of the check is #8.
@@ -54,6 +54,9 @@ Start with `reference/riso-handoff/HANDOFF.md` (everything learned while prototy
 ## Environment
 Tool versions are pinned in `mise.toml` (ADR-0002). First-time setup: `docs/process/dev-setup.md`.
 GitHub access and tokens: `docs/process/github-setup.md`.
+
+License: Anti-Capitalist Software License v1.4 (`LICENSE`, ADR-0022); parts by others keep theirs
+(`NOTICE.md`).
 
 Stack (ADR-0004): **JavaScript (ESM) with JSDoc types**, type-checked by TypeScript; p5.js 2.x
 as a peer dependency (`>=2.4.0 <3`, tested on 2.4.0) and p5.strands; pnpm workspace; esbuild
