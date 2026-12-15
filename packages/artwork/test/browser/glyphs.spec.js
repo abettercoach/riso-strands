@@ -565,13 +565,14 @@ test("small type at 1× device pixels keeps its dots and hairlines, as glyphs an
          const [l] = art.layoutText(o); g.fillText(l.text, l.x, l.y);
          const ref = g.getImageData(0, 0, W, H).data;
          let both = 0, either = 0;
-         for (let i = 0; i < W * H; i++) { const a = fb.pixels[i*4] > 127, n = ref[i*4+3] > 127; if (a&&n) both++; if (a||n) either++; }
-         return { iou: both / either, glyphs: art.type.stats.glyphs, density: fb.density };
+         let lib = 0, br = 0;
+         for (let i = 0; i < W * H; i++) { const a = fb.pixels[i*4] > 127, n = ref[i*4+3] > 127; if (a) lib++; if (n) br++; if (a&&n) both++; if (a||n) either++; }
+         return { iou: both / either, glyphs: art.type.stats.glyphs, density: fb.density, lib, br, both };
        })();`,
       );
       expect(r.density, "1× device pixels").toBe(1);
       expect(r.glyphs > 0, `${kind}: set as glyphs`).toBe(kind === "glyphs");
-      DIAG.push([kind, size, least, Math.round(r.iou * 1000) / 1000]);
+      DIAG.push([kind, size, Math.round(r.iou * 1000) / 1000, r.lib, r.br, r.both]);
     }
   expect(DIAG, `DIAG ${JSON.stringify(DIAG)}`).toBe(null);
 });
