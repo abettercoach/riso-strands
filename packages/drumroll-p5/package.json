@@ -10,6 +10,8 @@
       "default": "./dist/drumroll-p5.esm.js"
     }
   },
+  "jsdelivr": "dist/drumroll-p5.min.js",
+  "unpkg": "dist/drumroll-p5.min.js",
   "files": [
     "dist",
     "NOTICE.md",
