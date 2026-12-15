@@ -23,14 +23,14 @@ build:
       (cd "$d" && node build.mjs && pnpm exec tsc -p tsconfig.json)
     done
 
-# Rebuild on change and serve the repo at http://localhost:8000/examples/
+# Rebuild on change and serve the examples at http://localhost:8000/examples/
 dev:
     #!/usr/bin/env bash
     set -euo pipefail
     for d in packages/*/; do
       if [ -f "$d/build.mjs" ]; then (cd "$d" && node build.mjs --watch) & fi
     done
-    python3 -m http.server 8000 --bind 127.0.0.1
+    node tools/dev-server.mjs
 
 # Lint, typecheck, and test: run before every PR
 check: lint typecheck test
@@ -63,24 +63,6 @@ typecheck:
 fixtures:
     cd tools/color-data && uv run --frozen python gen.py
     node tools/blue-noise.mjs
-
-# The p5 editor sketches, each with the built files it loads, in release/editor-kit/
-editor-kit: build
-    #!/usr/bin/env bash
-    set -euo pipefail
-    out=release/editor-kit
-    rm -rf "$out"
-    mkdir -p "$out"
-    cp examples/editor/README.md "$out/"
-    for d in examples/editor/*/; do
-      n=$(basename "$d")
-      cp -R "$d" "$out/$n"
-      # The built files its index.html loads by name, from the package that makes each.
-      for f in $(grep -o 'src="[^":/]*\.min\.js"' "$d/index.html" | cut -d'"' -f2); do
-        cp packages/*/dist/"$f" "$out/$n/"
-      done
-    done
-    echo "$out"
 
 # Fix formatting and safe lint issues
 fmt:

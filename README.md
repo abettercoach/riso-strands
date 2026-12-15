@@ -19,7 +19,7 @@ newer, then drumroll:
 
 ```html
 <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/drumroll-p5"></script>
+<script src="https://cdn.jsdelivr.net/npm/drumroll-p5@0.4/dist/drumroll-p5.min.js"></script>
 ```
 
 Then put this in `sketch.js`:
@@ -50,7 +50,8 @@ function draw() {
 }
 ```
 
-More sketches made for the editor are in [`examples/editor`](examples/editor).
+This is the [`hello`](examples/hello) example. Every example is a sketch like it, ready to paste
+into the editor.
 
 ## Install
 ```sh
@@ -95,17 +96,18 @@ Every one of these can change from one frame to the next. The full list of optio
 [`packages/drumroll-p5`](packages/drumroll-p5/README.md).
 
 ## Examples
-`just dev` serves them at http://localhost:8000/examples/.
+Each is an `index.html` and a `sketch.js`: paste both into a new editor sketch, or run `just dev`
+to see them all at http://localhost:8000/examples/ ([more](examples/README.md)).
 
 | Example | What it shows |
 |---|---|
-| [`press`](examples/press) | Three inks, one drawing on each drum; keys show each drum's master |
+| [`hello`](examples/hello) | The smallest sketch: one drum drawn straight, and a swatch |
+| [`press`](examples/press) | Three inks, one drawing on each drum; the mouse pushes blue out of register; keys show each drum's master |
 | [`swatches`](examples/swatches) | Colors made of ink amounts, overprinting and knocking out |
 | [`gradients`](examples/gradients) | Gradients inside swatches |
 | [`screens`](examples/screens) | Every screen, side by side |
 | [`pinned`](examples/pinned) | Drawing that stays put on the screen while the sheet moves |
 | [`ideas`](examples/ideas) | Six sketches, each on one idea shared by a generative artist and a riso maker |
-| [`editor`](examples/editor) | Sketches ready to paste into the p5 editor |
 
 ## Packages
 | Package | What it is |

@@ -8,8 +8,8 @@ npm install drumroll-p5 p5
 ```
 
 Or load `drumroll-p5.min.js` after p5 for the global `riso`, from
-`https://cdn.jsdelivr.net/npm/drumroll-p5`. In global mode, `riso.createPress({ inks: [...] })`;
-in instance mode, `createPress(p, { inks: [...] })`.
+`https://cdn.jsdelivr.net/npm/drumroll-p5@0.4/dist/drumroll-p5.min.js`. In global mode,
+`riso.createPress({ inks: [...] })`; in instance mode, `createPress(p, { inks: [...] })`.
 
 ## What you can set
 

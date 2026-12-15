@@ -1,21 +1,13 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>drumroll: hello</title>
-  <script src="../../node_modules/p5/lib/p5.min.js"></script>
-  <script src="../../packages/drumroll-p5/dist/drumroll-p5.js"></script>
-</head>
-<body>
-<script>
-  // Checks that the single-file build loads next to p5 in instance mode.
-  new p5((p) => {
-    p.setup = () => {
-      p.createCanvas(320, 120, p.WEBGL);
-      p.background(240);
-      document.title = `drumroll ${riso.VERSION}`;
-    };
-  });
-</script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <title>drumroll: hello</title>
+    <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/drumroll-p5@0.4/dist/drumroll-p5.min.js"></script>
+    <style>body { margin: 0; background: #ddd; display: grid; place-items: center; min-height: 100vh; font: 14px system-ui; }</style>
+  </head>
+  <body>
+    <script src="sketch.js"></script>
+  </body>
 </html>

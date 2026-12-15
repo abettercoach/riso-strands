@@ -46,3 +46,7 @@ pack: check
     cp docs/artwork-schema.md "$out/ARTWORK-SCHEMA.md"
     (cd release && zip -qr "drumroll-$v.zip" "drumroll-$v")
     echo "$out.zip"
+
+# Every example as a p5 editor sketch with the built files beside it, in release/editor-kit/
+editor-kit: build
+    node tools/editor-kit.mjs
