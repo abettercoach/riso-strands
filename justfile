@@ -3,7 +3,6 @@
 
 core := "packages/drumroll"
 lib := "packages/drumroll-p5"
-art := "packages/drumroll-layout"
 
 # List recipes
 default:
@@ -14,30 +13,37 @@ setup:
     pnpm install --frozen-lockfile
     pnpm exec playwright install chromium
 
-# Build the library (ESM + single file) and its type declarations
+# Build every package (ESM + single file) and its type declarations
 build:
-    cd {{core}} && pnpm exec tsc -p tsconfig.json
-    cd {{lib}} && node build.mjs && pnpm exec tsc -p tsconfig.json
-    cd {{art}} && node build.mjs && pnpm exec tsc -p tsconfig.json
+    #!/usr/bin/env bash
+    set -euo pipefail
+    (cd {{core}} && pnpm exec tsc -p tsconfig.json)
+    for d in packages/*/; do
+      [ -f "$d/build.mjs" ] || continue
+      (cd "$d" && node build.mjs && pnpm exec tsc -p tsconfig.json)
+    done
 
 # Rebuild on change and serve the repo at http://localhost:8000/examples/
 dev:
     #!/usr/bin/env bash
     set -euo pipefail
-    cd {{lib}} && node build.mjs --watch &
-    cd {{art}} && node build.mjs --watch &
+    for d in packages/*/; do
+      if [ -f "$d/build.mjs" ]; then (cd "$d" && node build.mjs --watch) & fi
+    done
     python3 -m http.server 8000 --bind 127.0.0.1
 
 # Lint, typecheck, and test: run before every PR
 check: lint typecheck test
 
-# Run all tests: unit (node:test) and browser (Playwright, on a fresh build)
+# Run all tests: unit (node:test) and browser (Playwright, on a fresh build), in every package
 test: build
-    cd {{core}} && node --test test/
-    cd {{lib}} && node --test test/
-    cd {{art}} && node --test test/
-    cd {{lib}} && pnpm exec playwright test
-    cd {{art}} && pnpm exec playwright test
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for d in packages/*/; do (cd "$d" && node --test test/); done
+    for d in packages/*/; do
+      [ -f "$d/playwright.config.js" ] || continue
+      (cd "$d" && pnpm exec playwright test)
+    done
 
 # Lint and format check (no changes)
 lint:
@@ -45,32 +51,18 @@ lint:
 
 # Typecheck the JSDoc-typed sources
 typecheck:
-    cd {{core}} && pnpm exec tsc -p tsconfig.json
-    cd {{lib}} && pnpm exec tsc -p tsconfig.json --noEmit
-    cd {{art}} && pnpm exec tsc -p tsconfig.json --noEmit
+    #!/usr/bin/env bash
+    set -euo pipefail
+    (cd {{core}} && pnpm exec tsc -p tsconfig.json)
+    for d in packages/*/; do
+      [ -f "$d/build.mjs" ] || continue
+      (cd "$d" && pnpm exec tsc -p tsconfig.json --noEmit)
+    done
 
 # The ink table, the color-model fixtures (from the Python reference) and the grain screen's noise
 fixtures:
     cd tools/color-data && uv run --frozen python gen.py
     node tools/blue-noise.mjs
-
-# Build and pack the release files into release/drumroll-<version>.zip (for apps to vendor)
-pack: check
-    #!/usr/bin/env bash
-    set -euo pipefail
-    v=$(node -p "require('./{{lib}}/package.json').version")
-    out="release/drumroll-$v"
-    rm -rf "$out" "$out.zip"
-    mkdir -p "$out"
-    cp {{lib}}/dist/drumroll-p5.js {{lib}}/dist/drumroll-p5.min.js {{lib}}/dist/drumroll-p5.esm.js "$out/"
-    cp {{art}}/dist/drumroll-layout.js {{art}}/dist/drumroll-layout.min.js {{art}}/dist/drumroll-layout.esm.js "$out/"
-    cp LICENSE {{lib}}/NOTICE.md {{lib}}/CHANGELOG.md "$out/"
-    cp README.md "$out/README.md"
-    cp {{art}}/README.md "$out/ARTWORK.md"
-    cp {{art}}/NOTICE.md "$out/ARTWORK-NOTICE.md"
-    cp docs/artwork-schema.md "$out/ARTWORK-SCHEMA.md"
-    (cd release && zip -qr "drumroll-$v.zip" "drumroll-$v")
-    echo "$out.zip"
 
 # The p5 editor sketches, each with the built files it loads, in release/editor-kit/
 editor-kit: build
@@ -83,8 +75,10 @@ editor-kit: build
     for d in examples/editor/*/; do
       n=$(basename "$d")
       cp -R "$d" "$out/$n"
-      cp {{lib}}/dist/drumroll-p5.min.js "$out/$n/"
-      if grep -q drumroll-layout "$d/index.html"; then cp {{art}}/dist/drumroll-layout.min.js "$out/$n/"; fi
+      # The built files its index.html loads by name, from the package that makes each.
+      for f in $(grep -o 'src="[^":/]*\.min\.js"' "$d/index.html" | cut -d'"' -f2); do
+        cp packages/*/dist/"$f" "$out/$n/"
+      done
     done
     echo "$out"
 

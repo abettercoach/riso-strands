@@ -5,8 +5,9 @@ that accepts an ADR updates this file. The public overview is `docs/architecture
 
 Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-options.md`.
 
-## Packaging *(ADR-0004, ADR-0020)*
-- Three packages in a pnpm workspace, all private until the repo goes public:
+## Packaging *(ADR-0004, ADR-0020, ADR-0024)*
+- Three packages in a pnpm workspace. The first public release is `drumroll` and `drumroll-p5`;
+  `drumroll-layout` comes later in its own release, with an API from code and one from data (#225):
   - **`drumroll`** (`packages/drumroll/`, no p5): the colour model (`color/`), the artwork passes
     (`draw/`) and the print engine in WebGL2 with GLSL (`print/`). It shares the host's GL context
     and puts back the state it changes. Bundled into the two builds below; not published alone yet.
@@ -14,7 +15,6 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   - **`drumroll-layout`** (`packages/drumroll-layout/`, ADR-0011): placed objects as data, type
     (#12), hit testing.
 
-  ADR-0020 names them `drumroll`, `drumroll-p5` and `drumroll-layout`; the renaming isn't done.
 - JS (ESM) + JSDoc types. Builds: `dist/drumroll-p5.esm.js` for npm, and
   `dist/drumroll-p5.js` / `.min.js` as one file for the p5 web editor, exposing the global `riso`.
 - p5 is a peer dependency (`>=2.4.0 <3`), never imported. The library attaches with

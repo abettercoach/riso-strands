@@ -29,9 +29,9 @@ import {
   shapeVertex,
 } from "./glsl.js";
 
-/** Floats per instance (packages/drumroll-layout/src/scene.js STRIDE). */
+/** Floats per instance row: what each holds is listed in glsl.js. */
 export const ROW = 36;
-/** Floats per mask shape (scene.js MASK_FLOATS). */
+/** Floats per mask shape. */
 export const MASK_ROW = 15;
 
 /**

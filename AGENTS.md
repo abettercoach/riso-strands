@@ -14,7 +14,9 @@ export.
 
 This is the working repo. It goes private once the public repo, `drumroll`, is live: a fresh repo
 made from a fixed list of this one's files, without the agent and working files
-(`docs/decisions/0023-public-repo.md`).
+(`docs/decisions/0023-public-repo.md`). The first public release is drumroll and drumroll-p5;
+drumroll-layout comes in its own release, with an API from code and one from data (ADR-0024,
+#225), and public files don't mention it until then.
 
 Current design: `docs/notes/design-details.md` (public overview: `docs/architecture.md`) ·
 Decisions: `docs/decisions/` ·
@@ -98,7 +100,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 |---|---|
 | `packages/drumroll-p5/` | The library: `src/` (never imports p5; adds no p5 prototype methods), `test/` (unit), `test/browser/` (Playwright) |
 | `packages/drumroll/` | The engine (ADR-0020), no p5: colour model, artwork passes and print in WebGL2; bundled into the builds |
-| `packages/drumroll-layout/` | Placed artwork as data, type and hit testing (ADR-0011); draws through drumroll |
+| `packages/drumroll-layout/` | Placed artwork as data, type and hit testing (ADR-0011); draws through drumroll. Not public yet (ADR-0024) |
 | `examples/` | Example sketches, served by `just dev` |
 | `tools/color-data/` | Python reference for the color model (uv, colour-science 0.4.7): writes `packages/drumroll/src/color/data.js` and the test fixtures |
 | `tools/blue-noise.mjs` | Writes the grain screen's blue-noise map (`packages/drumroll/src/print/blue-noise.js`) |

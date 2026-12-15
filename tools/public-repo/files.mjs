@@ -1,16 +1,27 @@
-// Which of this repo's files go to the public repo, `drumroll` (ADR-0023), and what they must not
+// Which of this repo's files go to the public repo, `drumroll` (ADR-0023, ADR-0024), and what they must not
 // mention. Shared by the check and, later, the copy script. This folder itself stays private.
 
 import { execFileSync } from "node:child_process";
 
 /** Tracked paths that go public, copied unchanged: folders end in "/". */
 export const PUBLIC = [
-  "packages/",
-  "examples/",
+  // drumroll-layout waits for a release of its own (ADR-0024).
+  "packages/drumroll/",
+  "packages/drumroll-p5/",
+  "examples/editor/README.md",
+  "examples/editor/press/",
+  "examples/editor/swatches/",
+  "examples/gradients/",
+  "examples/hello/",
+  "examples/ideas/",
+  "examples/pinned/",
+  "examples/press/",
+  "examples/screens/",
+  "examples/shared/",
+  "examples/swatches/",
   "tools/color-data/",
   "tools/blue-noise.mjs",
   "docs/architecture.md",
-  "docs/artwork-schema.md",
   "docs/images/",
   "LICENSE",
   "README.md",
@@ -55,7 +66,12 @@ export const PRIVATE = [
   { what: "a milestone", re: /\bM\d(\.\d)?\b/, instead: "leave it out" },
   { what: "the app's name", re: /values[ -]?sort|abetter[- ]inventory/i, instead: "say \"an app\"" },
   { what: "the owner's domain", re: /abetter\.coach/, instead: "leave it out" },
-  { what: "the old name", re: /riso[-.]strands/, instead: "say drumroll, drumroll-p5 or drumroll-layout" },
+  { what: "the old name", re: /riso[-.]strands/, instead: "say drumroll or drumroll-p5" },
+  {
+    what: "the artwork package",
+    re: /drumroll-layout|riso\.artwork|artwork-schema|\bscene\.js\b/,
+    instead: "leave it out until it's released (ADR-0024)",
+  },
 ];
 
 /** Files only the public repo has live here under this folder, and go to its root. */

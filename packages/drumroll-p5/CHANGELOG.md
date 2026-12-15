@@ -9,7 +9,4 @@ The first public release.
   printing lighter as it does on paper. Seven screens, misregistration on each drum, paper and ink
   texture, a sheet you can pan and zoom, drawing pinned to the screen, and swatches with
   gradients, knockouts and overlap. Quality presets for phones.
-- **drumroll-layout:** artwork as JSON: shapes, type set from your fonts, patterns, gradients,
-  frames and masks; what's under the pointer; and placements printed as their own runs, with their
-  own tint, inks, screens, registration and paper.
-- **drumroll:** the engine under both: the ink color model and the print, in WebGL2.
+- **drumroll:** the engine underneath: the ink color model and the print, in WebGL2.

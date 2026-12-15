@@ -5,7 +5,7 @@ risograph print, drawn on the GPU every frame: the colors of Riso's inks, printe
 another as they are on paper, halftone screens, misregistration, and the texture of paper and
 ink. Anything in it can move.
 
-![Cards printed in blue and fluorescent pink, overlapping, with halftone dots and type](docs/images/cards.jpg)
+![Three inks on cream paper: a pink gradient in dots, blue bars in lines and a yellow sun in grain, printing purple, green and coral where they overlap](docs/images/print.jpg)
 
 ## What's a risograph?
 A risograph prints one ink at a time, each from its own drum, through a stencil (the master).
@@ -94,12 +94,6 @@ single-file build (`drumroll-p5.js`) adds one global, `riso`, with the same func
 Every one of these can change from one frame to the next. The full list of options is in
 [`packages/drumroll-p5`](packages/drumroll-p5/README.md).
 
-## Artwork as data
-[`drumroll-layout`](packages/drumroll-layout/README.md) prints artwork described as plain JSON:
-shapes, type, patterns, gradients and masks, grouped into cards. It sets type from the fonts you
-give it, tells you which card and shape is under the pointer, and can print each card as its own
-run, with its own inks and paper, as if printed separately and laid on the others.
-
 ## Examples
 `just dev` serves them at http://localhost:8000/examples/.
 
@@ -109,7 +103,6 @@ run, with its own inks and paper, as if printed separately and laid on the other
 | [`swatches`](examples/swatches) | Colors made of ink amounts, overprinting and knocking out |
 | [`gradients`](examples/gradients) | Gradients inside swatches |
 | [`screens`](examples/screens) | Every screen, side by side |
-| [`artwork`](examples/artwork) | Cards made of shapes, type and patterns, on a sheet you can pan and zoom |
 | [`pinned`](examples/pinned) | Drawing that stays put on the screen while the sheet moves |
 | [`ideas`](examples/ideas) | Six sketches, each on one idea shared by a generative artist and a riso maker |
 | [`editor`](examples/editor) | Sketches ready to paste into the p5 editor |
@@ -118,18 +111,17 @@ run, with its own inks and paper, as if printed separately and laid on the other
 | Package | What it is |
 |---|---|
 | [`drumroll-p5`](packages/drumroll-p5) | The p5 add-on. Start here. |
-| [`drumroll-layout`](packages/drumroll-layout) | Artwork as data: shapes, type, patterns, cards |
 | [`drumroll`](packages/drumroll) | The engine underneath: the ink color model and the print, in WebGL2, without p5 |
 
 ## Speed
-drumroll is built for interactive pages on phones. The print is one pass over the canvas, and
-artwork draws every ink at once, skipping what a card on top hides. On an iPhone 15, an app
-dragging a pile of printed cards runs at about 58 frames a second. `display.quality` trades
-sharpness for speed when a page needs it.
+drumroll is built to print every frame. The print is one pass over the canvas, and each drum's
+drawing is one more. `display.quality` trades sharpness for speed when a page needs it, on a
+phone for example.
 
 ## Status
-0.x: usable, and measured on phones, but names can still change before 1.0. Not yet: export at
-600 dpi for printing on a real machine, and images (in progress).
+0.x: usable, but names can still change before 1.0. Not yet: artwork (type set from font files,
+patterns, frames with their own inks and screens, cards you can pick up), export at 600 dpi for
+printing on a real machine, and images.
 
 ## Working on it
 [mise](https://mise.jdx.dev) installs the tools; then `just setup` once, `just dev` for the
