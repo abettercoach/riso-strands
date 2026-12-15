@@ -64,6 +64,9 @@ const flat = (source) =>
   `${source.slice(0, source.lastIndexOf("}"))}  color = vec4(0.5, 0.5, 0.5, 1.0);\n}\n`;
 
 /** Overprint tables kept, so switching between a few ink sets doesn't rebuild one. */
+/** The anchors' effect amounts and per-ink offsets, as the print's uniforms name them. */
+const FX_NAMES = ["edges", "tooth", "paperTexture", "pinholes", "streaks", "drift", "mottle", "wobble"];
+const OFFSET_NAMES = ["streaks", "drift", "mottle", "wobble", "edges", "reach"];
 const TABLES_KEPT = 4;
 /** Sets of baked fields kept, one per shader configuration. */
 const BAKES_KEPT = 3;
@@ -522,6 +525,10 @@ export function createEngine(gl) {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, rows, gl.RGBA, gl.FLOAT, data.subarray(0, w * rows * 4));
   }
 
+  /** Each print program's uniforms as last sent (setup). @type {WeakMap<WebGLProgram, Map<string, number[]>>} */
+  const uniformsHeld = new WeakMap();
+  /** A probe (runSplit held false): every uniform sent each time, as before the cache. */
+  let sendAll = false;
   /**
    * Sets a print program's uniforms and binds its textures (all but the Runs block's buffer).
    * @param {ReturnType<typeof program>} p
@@ -534,6 +541,37 @@ export function createEngine(gl) {
    * @param {boolean} many
    */
   function setup(p, prep, o, st, size, baked, tb, many) {
+    // A uniform is sent only when its value isn't the one the program holds already (a program
+    // keeps its uniforms; only this sets the print programs'). The print by run sets up a program
+    // per kind set and band, ~110 uniforms each, most of them the same every frame.
+    let held = uniformsHeld.get(p.program);
+    if (!held) {
+      held = new Map();
+      uniformsHeld.set(p.program, held);
+    }
+    const kept = held;
+    const put = (
+      /** @type {string} */ name,
+      /** @type {ArrayLike<number>} */ v,
+      /** @type {(l: WebGLUniformLocation) => void} */ send,
+    ) => {
+      const l = p.loc(name);
+      if (l === null) return;
+      const was = sendAll ? undefined : kept.get(name);
+      if (was && was.length === v.length) {
+        let same = true;
+        for (let i = 0; i < v.length && same; i++) same = was[i] === v[i];
+        if (same) return;
+      }
+      kept.set(name, Array.from(v));
+      send(l);
+    };
+    const f1 = (/** @type {string} */ name, /** @type {number} */ x) =>
+      put(name, [x], (l) => gl.uniform1f(l, x));
+    const fv = (/** @type {string} */ name, /** @type {Float32List} */ v, /** @type {number} */ n) =>
+      put(name, v, (l) =>
+        n === 2 ? gl.uniform2fv(l, v) : n === 3 ? gl.uniform3fv(l, v) : gl.uniform4fv(l, v),
+      );
     // Make every texture first: making one runs its own program.
     const fixed = {
       uNoise: p.loc("uNoise") !== null ? noise() : null,
@@ -549,32 +587,30 @@ export function createEngine(gl) {
     }
 
     const anchor = (/** @type {string} */ name, /** @type {any} */ a) => {
-      const u = (/** @type {string} */ f) => p.loc(`${name}.${f}`);
-      gl.uniform2fv(u("sheetQ"), a.sheetQ);
-      gl.uniform2fv(u("sheetH"), a.sheetH);
-      gl.uniform1f(u("zoom"), a.zoom);
-      gl.uniform1f(u("tu"), a.tu);
-      gl.uniform4fv(u("grain"), a.grain);
-      for (const e of ["edges", "tooth", "paperTexture", "pinholes", "streaks", "drift", "mottle", "wobble"])
-        gl.uniform1f(u(`fx${e[0].toUpperCase()}${e.slice(1)}`), a.fx[e] ?? 0);
-      for (const f of ["streaks", "drift", "mottle", "wobble", "edges", "reach"]) {
-        const key = `o${f[0].toUpperCase()}${f.slice(1)}`;
-        for (let i = 0; i < o.config.inks; i++) gl.uniform2fv(u(`${key}[${i}]`), a[f][i]);
+      fv(`${name}.sheetQ`, a.sheetQ, 2);
+      fv(`${name}.sheetH`, a.sheetH, 2);
+      f1(`${name}.zoom`, a.zoom);
+      f1(`${name}.tu`, a.tu);
+      fv(`${name}.grain`, a.grain, 4);
+      for (const e of FX_NAMES) f1(`${name}.fx${e[0].toUpperCase()}${e.slice(1)}`, a.fx[e] ?? 0);
+      for (const f of OFFSET_NAMES) {
+        const key = `${name}.o${f[0].toUpperCase()}${f.slice(1)}`;
+        for (let i = 0; i < o.config.inks; i++) fv(`${key}[${i}]`, a[f][i], 2);
       }
-      gl.uniform4fv(u("oSheet"), a.sheet);
-      gl.uniform2fv(u("oSheetPh"), a.sheetPh);
-      gl.uniform4fv(u("pinAt"), a.pins);
+      fv(`${name}.oSheet`, a.sheet, 4);
+      fv(`${name}.oSheetPh`, a.sheetPh, 2);
+      fv(`${name}.pinAt`, a.pins, 4);
     };
     anchor("uS", st.at);
     if (o.config.pinned) anchor("uP", st.atPin);
-    gl.uniform2f(p.loc("uSize"), size[0], size[1]);
-    gl.uniform1f(p.loc("uFlipY"), (o.target.flipY ?? o.target.fb === null) ? 1 : 0);
-    gl.uniform1f(p.loc("uSpread"), o.state.spread ?? 0.05);
-    gl.uniform1f(p.loc("uYN"), o.state.yn ?? 1.6);
-    gl.uniform1f(p.loc("uTableDepth"), tb.depth);
-    if (many) gl.uniform2f(p.loc("uTableSize"), tb.size[0], tb.size[1]);
+    fv("uSize", size, 2);
+    f1("uFlipY", (o.target.flipY ?? o.target.fb === null) ? 1 : 0);
+    f1("uSpread", o.state.spread ?? 0.05);
+    f1("uYN", o.state.yn ?? 1.6);
+    f1("uTableDepth", tb.depth);
+    if (many) fv("uTableSize", tb.size, 2);
     const pins = o.state.pins ?? { base: 0, pull: 0, move: 0 };
-    gl.uniform3f(p.loc("uPins"), pins.base, pins.pull, pins.move);
+    fv("uPins", [pins.base, pins.pull, pins.move], 3);
 
     let unit = 0;
     const bind = (/** @type {string} */ name, /** @type {WebGLTexture | null} */ t, three = false) => {
@@ -583,7 +619,8 @@ export function createEngine(gl) {
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(three ? gl.TEXTURE_3D : gl.TEXTURE_2D, t);
       gl.bindSampler(unit, null);
-      gl.uniform1i(l, unit++);
+      const u = unit++;
+      put(name, [u], () => gl.uniform1i(l, u));
     };
     bind("uTable", tb.texture, true);
     if (many) bind("uRuns", runTex.texture);
@@ -594,8 +631,8 @@ export function createEngine(gl) {
       for (const [k, t] of baked.entry.targets.entries()) bind(`uBake${k}`, t.tex);
       for (const [k, t] of baked.entry.still.entries()) bind(`uStill${k}`, t.tex);
       for (const [k, t] of baked.entry.pin.entries()) bind(`uStillPin${k}`, t.tex);
-      gl.uniform3fv(p.loc("uBakeXf"), baked.xf);
-      gl.uniform2fv(p.loc("uBakeSize"), baked.size);
+      fv("uBakeXf", baked.xf, 3);
+      fv("uBakeSize", baked.size, 2);
     }
     if (fixed.uBlue) bind("uBlue", fixed.uBlue);
     if (fixed.uLut) bind("uLut", fixed.uLut);
@@ -648,6 +685,7 @@ export function createEngine(gl) {
     // shaders joined into a new string, and the draws sorted by their fragment shaders' text (the
     // same programs and the same picture; what the old lookups cost in a JavaScript engine).
     const legacy = ask.keys === false;
+    sendAll = ask.held === false;
     /** @type {Map<string, true>} */
     const joined = legacyKeys;
     const look = (/** @type {string} */ f, /** @type {string} */ v) => {

@@ -261,6 +261,8 @@ export class Art {
      * depth its run's from the marks plate (false: the press's everywhere, then each run's box).
      */
     this._printDepthOnce = false;
+    /** With _printDraws, a probe: false, every print uniform sent each time (true: only changes). */
+    this._printHeld = true;
     this._printRows = true;
     this._printBlock = true;
     this._printSheet = true;
@@ -455,7 +457,8 @@ export class Art {
       this._printRings ||
       !this._printKeys ||
       this._printInvalidate ||
-      this._printDepthOnce
+      this._printDepthOnce ||
+      !this._printHeld
         ? {
             ...(this._printDraws && { draws: this._printDraws }),
             ...(!this._printEdges && { edges: false }),
@@ -472,6 +475,7 @@ export class Art {
             ...(!this._printKeys && { keys: false }),
             ...(this._printInvalidate && { invalidate: true }),
             ...(this._printDepthOnce && { depthOnce: true }),
+            ...(!this._printHeld && { held: false }),
             ...(rows && { rows }),
             ...(!this._printFold && { fold: true }),
             ...(!this._printClip && { clip: false }),
