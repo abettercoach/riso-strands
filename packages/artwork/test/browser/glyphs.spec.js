@@ -523,7 +523,15 @@ test("big glyphs as MTSDF: hairlines, overlapping contours and other scripts, as
   ])) {
     const w0 = Date.now();
     const r = await sketch(page, bigCompare(font, text, weight));
-    FR.push([font.slice(-6), r.f.frames, r.f.loop, r.f.frame, r.f.px, Date.now() - w0, Math.round(r.iou * 1000) / 1000]);
+    FR.push([
+      font.slice(-6),
+      r.f.frames,
+      r.f.loop,
+      r.f.frame,
+      r.f.px,
+      Date.now() - w0,
+      Math.round(r.iou * 1000) / 1000,
+    ]);
   }
   expect(FR, `FRAMES ${JSON.stringify(FR)}`).toBe(null);
 });
