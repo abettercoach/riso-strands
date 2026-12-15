@@ -36,8 +36,8 @@ Start with `reference/riso-handoff/HANDOFF.md` (everything learned while prototy
    relying on it, and say what's approximate (e.g. fitted inks).
 6. **Public files stand alone** (ADR-0023). A file that goes to the public repo must make sense to
    a stranger: no issue numbers, decision records, notes, spikes, the handoff, agent files or the
-   app's name in it. Write the reason itself. Older files still break this until the readable pass
-   is done; don't add to it.
+   app's name in it. Write the reason itself. `just public-check` lists what breaks this; older files
+   still do until the readable pass is done, so don't add to it.
 7. **Never read the Keychain or print tokens.** `GH_TOKEN` comes from the owner's shell.
    No secrets in the repo, issues, commits, or PRs.
 8. **Ask before deciding** anything in the working agreement's "Owner decides" list
@@ -86,6 +86,9 @@ Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`
 | `just fmt` | Fix formatting |
 | `just bench` | Serve the speed spikes for this machine's GPU (not in CI) |
 | `just labels` | Create or update the GitHub labels |
+| `just public-check` | List what files that go public mention that's private (`--report` always passes) |
+
+`bench`, `bench-app`, `labels` and `public-check` live in `tools/private.just`, which doesn't go public.
 
 New dependencies: pin exact versions, and only versions published at least 7 days ago.
 

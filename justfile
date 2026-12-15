@@ -1,5 +1,5 @@
-# Every command for this project. Run `just` to list them. Tools come from mise (mise.toml);
-# the stack is ADR-0004.
+# Every command for this project. Run `just` to list them. Tools and their versions come from mise
+# (mise.toml).
 
 core := "packages/drumroll"
 lib := "packages/drumroll-p5"
@@ -49,8 +49,7 @@ typecheck:
     cd {{lib}} && pnpm exec tsc -p tsconfig.json --noEmit
     cd {{art}} && pnpm exec tsc -p tsconfig.json --noEmit
 
-# Regenerate generated data: the ink table and color-model fixtures (Python reference), and the
-# grain screen's blue noise
+# The ink table, the color-model fixtures (from the Python reference) and the grain screen's noise
 fixtures:
     cd tools/color-data && uv run --frozen python gen.py
     node tools/blue-noise.mjs
@@ -73,8 +72,7 @@ pack: check
     (cd release && zip -qr "drumroll-$v.zip" "drumroll-$v")
     echo "$out.zip"
 
-# The p5 editor sketches (examples/editor), each folder with the built files it loads:
-# release/editor-kit/
+# The p5 editor sketches, each with the built files it loads, in release/editor-kit/
 editor-kit: build
     #!/usr/bin/env bash
     set -euo pipefail
@@ -94,20 +92,5 @@ editor-kit: build
 fmt:
     pnpm exec biome check --write .
 
-# Speed benches on this machine's GPU: serves spikes/ at http://localhost:8766/ (not in CI)
-bench:
-    cd spikes && python3 -m http.server 8766 --bind 127.0.0.1
-
-# Replay an app's recorded sessions (.devdata/captures) on engine builds, GPU-timed (not in CI).
-# e.g. just bench-app --engines=0.3.0-runs.13,head --app=<the app's public folder>
-bench-app *args:
-    node tools/bench-app/run.mjs {{args}}
-
-# Create or update the GitHub labels in .github/labels.txt (safe to re-run)
-labels:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    while IFS='|' read -r name color desc; do
-      [[ -z "$name" || "$name" == \#* ]] && continue
-      gh label create "$name" --color "$color" --description "$desc" --force
-    done < .github/labels.txt
+# Maintainer commands that aren't published, if present.
+import? "tools/private.just"
