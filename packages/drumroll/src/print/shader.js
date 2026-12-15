@@ -51,7 +51,7 @@ export const EFFECTS = /** @type {const} */ ([
  *   press's, in the Runs block. Default false.
  * @property {boolean} [runTexture] With runs, the runs are in the runs texture: more than the
  *   Runs block holds (blockHolds). Default false.
- * @property {{clip?: false, clipAll?: true, table?: false, fold?: true, pinFetch?: false, tableMath?: false, flat?: true}} [runSplit] Internal, for A/Bs of what the
+ * @property {{clip?: false, clipAll?: true, table?: false, fold?: true, pinFetch?: true, tableMath?: false, flat?: true}} [runSplit] Internal, for A/Bs of what the
  *   print's run work costs: no clip reads; every pixel's colour from run 0's table (each the wrong
  *   picture); fold, an own sheet's rows folded on the CPU into two vec4s an ink (mode 3: cos and sin
  *   of the angle, cell, screen shown; the phase) instead of worked out per pixel. clipAll (drawn by
@@ -585,8 +585,9 @@ void main() {
   // The run and the pinned mark from one read of the marks plate's texel (the plates may be
   // drawn smaller than the print).
   const mark = layout.run && layout.pin?.plate === layout.run.plate;
-  // A probe: drawn by run, the pin read as the print without runs reads it.
-  const pinMark = mark && !(drawn && split.pinFetch === false);
+  // Drawn by run, the pin is read as the print without runs reads it (the run is the draw's): one
+  // texelFetch for both cost the iPhone's print ~0.2 ms (a probe, pinFetch, reads it so again).
+  const pinMark = mark && !(drawn && split.pinFetch !== true);
   if (drawn) {
     const t = `uPlate${/** @type {any} */ (layout.run).plate}`;
     s += `  int run = int(drawData[1].y + 0.5);

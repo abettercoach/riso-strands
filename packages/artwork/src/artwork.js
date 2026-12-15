@@ -223,13 +223,13 @@ export class Art {
     this._printOwnRows = true;
     // Probes of the print with runs (a phone's held A/Bs), each one difference: the same print
     // twice; every print fragment a constant colour (false); the press's own table and brick
-    // (false); the table's place as without runs (false); the pin read as without runs (false);
-    // every run drawn with the print without runs' program (false).
+    // (false); the table's place as without runs (false); the pin read by one texelFetch with the
+    // run, as before (true); every run drawn with the print without runs' program (false).
     this._printTwice = false;
     this._printFlat = true;
     this._printTableTex = true;
     this._printTableMath = true;
-    this._printPinFetch = true;
+    this._printPinFetch = false;
     this._printRunsProgram = true;
     /** A probe: false, run 0's print program drawn once over the whole target, no depth step. */
     this._printSteps = true;
@@ -450,7 +450,7 @@ export class Art {
       !this._printFlat ||
       !this._printTableTex ||
       !this._printTableMath ||
-      !this._printPinFetch ||
+      this._printPinFetch ||
       !this._printRunsProgram ||
       !this._printSteps ||
       this._printBands ||
@@ -468,7 +468,7 @@ export class Art {
             ...(!this._printFlat && { flat: true }),
             ...(!this._printTableTex && { tableTex: false }),
             ...(!this._printTableMath && { tableMath: false }),
-            ...(!this._printPinFetch && { pinFetch: false }),
+            ...(this._printPinFetch && { pinFetch: true }),
             ...(!this._printRunsProgram && { v0: true }),
             ...(this._printBands && { bands: true }),
             ...(this._printRings && { rings: true }),

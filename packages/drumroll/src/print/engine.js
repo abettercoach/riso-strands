@@ -716,7 +716,7 @@ export function createEngine(gl) {
     // fragment a constant colour.
     const shaderSplit = {
       ...(!clip && { clip: false }),
-      ...(ask.pinFetch === false && { pinFetch: false }),
+      ...(ask.pinFetch === true && { pinFetch: true }),
       ...(ask.tableMath === false && { tableMath: false }),
       ...(ask.flat && { flat: true }),
     };
