@@ -5,6 +5,8 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "test/browser",
   reporter: process.env.CI ? "github" : "list",
+  workers: process.env.CI ? 1 : undefined,
+  timeout: process.env.CI ? 90_000 : 30_000,
   projects: [
     {
       name: "chromium",

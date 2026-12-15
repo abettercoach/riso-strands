@@ -571,9 +571,11 @@ test("small type at 1× device pixels keeps its dots and hairlines, as glyphs an
       );
       expect(r.density, "1× device pixels").toBe(1);
       expect(r.glyphs > 0, `${kind}: set as glyphs`).toBe(kind === "glyphs");
-      expect(r.iou, `${kind} at ${size} px`).toBeGreaterThan(/** @type {number} */ (least));
+      DIAG.push([kind, size, least, Math.round(r.iou * 1000) / 1000]);
     }
+  expect(DIAG, `DIAG ${JSON.stringify(DIAG)}`).toBe(null);
 });
+const DIAG = [];
 
 test("a weight or style the app didn't supply uses the face the browser picks, slanted and emboldened as it would", async ({
   page,
