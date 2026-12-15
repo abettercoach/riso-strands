@@ -231,6 +231,11 @@ export class Art {
     this._printTableMath = true;
     this._printPinFetch = true;
     this._printRunsProgram = true;
+    /**
+     * With _printDraws, a candidate: each run printed without the clip but where the band step finds
+     * a pixel near one of its edges, there with it (a program each); false, one program with both.
+     */
+    this._printBands = false;
     this._printRows = true;
     this._printBlock = true;
     this._printSheet = true;
@@ -419,7 +424,8 @@ export class Art {
       !this._printTableTex ||
       !this._printTableMath ||
       !this._printPinFetch ||
-      !this._printRunsProgram
+      !this._printRunsProgram ||
+      this._printBands
         ? {
             ...(this._printDraws && { draws: this._printDraws }),
             ...(!this._printEdges && { edges: false }),
@@ -429,6 +435,7 @@ export class Art {
             ...(!this._printTableMath && { tableMath: false }),
             ...(!this._printPinFetch && { pinFetch: false }),
             ...(!this._printRunsProgram && { v0: true }),
+            ...(this._printBands && { bands: true }),
             ...(rows && { rows }),
             ...(!this._printFold && { fold: true }),
             ...(!this._printClip && { clip: false }),

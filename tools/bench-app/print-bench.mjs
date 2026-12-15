@@ -59,7 +59,7 @@ const stat = (/** @type {number[]} */ v) => {
 if (opt.switches) {
   // Each probe's switch, on and off (and on again): whether it flips, the print's bytes against
   // on, the engine's prints a frame, the plate engine's GL calls against on's, the 3D table bound.
-  const res = await page.evaluate(async () => {
+  const res = await page.evaluate(async (NAMES) => {
     const R = globalThis.__phoneRecord;
     const art = R.art;
     const press = art.press;
@@ -97,13 +97,24 @@ if (opt.switches) {
       for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d++;
       return d;
     };
+    // Bytes off by more than 1, and the most.
+    const far = (/** @type {Uint8Array} */ a, /** @type {Uint8Array} */ b) => {
+      let d = 0;
+      let m = 0;
+      for (let i = 0; i < a.length; i++) {
+        const e = Math.abs(a[i] - b[i]);
+        if (e > 1) d++;
+        if (e > m) m = e;
+      }
+      return [d, m];
+    };
     const colours = (/** @type {Uint8Array} */ a) => {
       const s = new Set();
       for (let i = 0; i < a.length && s.size < 9; i += 4) s.add((a[i] << 16) | (a[i + 1] << 8) | a[i + 2]);
       return s.size;
     };
     const out = [];
-    for (const [name, runs] of [["_printTwice", true], ["_printTwice", false], ["_printFlat", true], ["_printTableTex", true], ["_printTableMath", true], ["_printPinFetch", true], ["_printRunsProgram", true]]) {
+    for (const [name, runs] of NAMES ?? [["_printTwice", true], ["_printTwice", false], ["_printFlat", true], ["_printTableTex", true], ["_printTableMath", true], ["_printPinFetch", true], ["_printRunsProgram", true]]) {
       const was = art[name];
       art._runs = runs;
       art.changed();
@@ -118,6 +129,8 @@ if (opt.switches) {
         name: `${name}${runs ? "" : " (runs off)"}`,
         bytesOffVsOn: diff(on.px, off.px),
         bytesOnVsOn: diff(on.px, again.px),
+        farOffVsOn: far(on.px, off.px),
+        bands: engine.stats.bands,
         printsOn: on.prints,
         printsOff: off.prints,
         drawsOn: on.draws,
@@ -132,7 +145,7 @@ if (opt.switches) {
     art._runs = true;
     art.changed();
     return out;
-  });
+  }, opt.names ? opt.names.split(",").map((n) => [n, true]) : null);
   for (const r of res) console.log(JSON.stringify(r));
   await browser.close();
   process.exit(0);

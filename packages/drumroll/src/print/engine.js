@@ -12,6 +12,7 @@ import {
   BASE_DEPTH_FRAGMENT,
   BLOCK_VEC4,
   bakeFragments,
+  bandDepth,
   blockHolds,
   COUNT_FRAGMENT,
   DRAW_EDGES,
@@ -24,6 +25,7 @@ import {
   RUN_NUMBERS,
   RUN_TEX_WIDTH,
   RUN_VEC4,
+  runBandFragment,
   runDepth,
   runDepthFragment,
   runHeader,
@@ -105,7 +107,7 @@ export function createEngine(gl) {
    * past the Runs block; `byRun`: prints drawn once per run (runSplit draws); `near`: in the last of
    * those, the runs whose clip read only near their edges.
    */
-  const stats = { bakes: 0, tables: 0, compiles: 0, waited: 0, texture: 0, byRun: 0, near: 0 };
+  const stats = { bakes: 0, tables: 0, compiles: 0, waited: 0, texture: 0, byRun: 0, near: 0, bands: 0 };
   /** `pending`: a print with runs' own screens waits for its program, the press's screens standing in. */
   const status = { pending: false };
   /** Programs being built in idle time, by fragment. @type {Map<string, ReturnType<typeof programLater>>} */
@@ -591,7 +593,10 @@ export function createEngine(gl) {
    * depth is its (EQUAL), its Runs block its own range of one buffer (its box, depth, number, its
    * clip's reach and edges, its info and rows), its kinds compiled in. Each pixel is printed once,
    * by the run the marks plate gives it. False (nothing printed) until every program it takes is
-   * made (in idle time).
+   * made (in idle time). With bands (runSplit bands, a candidate), each kind set has two programs:
+   * one without the clip, one with it read wherever it's drawn; a band step gives a run's pixels
+   * near one of its edges its band depth, and the print draws the run without the clip at its
+   * depth and with it at its band depth (a run whose clip reads everywhere, with it at its depth).
    * @param {PrintOptions} o
    * @param {any} c What print() worked out: the size, each run's kinds, the base configuration,
    *   the runSplit, placeOf, the press's drums placed.
@@ -602,6 +607,7 @@ export function createEngine(gl) {
     const n = o.config.inks;
     const clip = ask.clip !== false;
     const count = ask.draws === "count";
+    const bands = !!ask.bands && clip && !count;
     // Probes (a bench's variants, one difference each): every run with the press's rows or the
     // press's table brick; run 0's program as one full-screen draw, no depth step; the depth step
     // alone.
@@ -617,32 +623,56 @@ export function createEngine(gl) {
       ...(ask.tableMath === false && { tableMath: false }),
       ...(ask.flat && { flat: true }),
     };
-    const runsPrep = (/** @type {number} */ k) =>
-      prepared({
+    const runsPrep = (/** @type {number} */ k, /** @type {any} */ more = null) => {
+      const split = { ...shaderSplit, ...more };
+      return prepared({
         ...base,
         screens: kinds[k],
         runDraw: true,
-        ...(Object.keys(shaderSplit).length > 0 && { runSplit: shaderSplit }),
+        ...(Object.keys(split).length > 0 && { runSplit: split }),
       });
+    };
+    // With bands: each kind set's program without the clip (preps) and with it everywhere (clips).
+    /** @type {Map<string, Prepared>} */
+    const clipKinds = new Map();
+    const clips = !bands
+      ? []
+      : runs.map((_, k) => {
+          const key = kinds[k].join();
+          let pr = clipKinds.get(key);
+          if (!pr) {
+            pr = runsPrep(k, { clipAll: true });
+            clipKinds.set(key, pr);
+          }
+          return pr;
+        });
     const preps = runs.map((_, k) => {
       // A probe (v0): every run's draw with the print without runs' own program.
       const key = ask.v0 ? "v0" : kinds[k].join();
       let pr = byKinds.get(key);
       if (!pr) {
-        pr = ask.v0 ? prepared({ ...base, runs: 1 }) : runsPrep(k);
+        pr = ask.v0 ? prepared({ ...base, runs: 1 }) : runsPrep(k, bands ? { clip: false } : null);
         byKinds.set(key, pr);
       }
       return pr;
     });
     const run = /** @type {{plate: number, comp: string, hi?: string}} */ (runsPrep(0).layout.run);
     const depthFragment = runDepthFragment(run);
-    const frags = [...new Set(preps.map((pr) => pr.fragment)), depthFragment, BASE_DEPTH_FRAGMENT];
+    const bandFragment = runBandFragment(run);
+    const frags = [
+      ...new Set([...preps, ...clips].map((pr) => pr.fragment)),
+      depthFragment,
+      BASE_DEPTH_FRAGMENT,
+    ];
     if (count) frags.push(COUNT_FRAGMENT);
+    if (bands) frags.push(bandFragment);
     // Every one asked for, so they're all built in the same idle time.
     if (!frags.map((f) => made(f, vertex)).every(Boolean)) return false;
-    for (const pr of byKinds.values()) pr.units ??= samplers(prog(pr.fragment, vertex).program);
+    for (const pr of [...byKinds.values(), ...clipKinds.values()])
+      pr.units ??= samplers(prog(pr.fragment, vertex).program);
     stats.byRun++;
     stats.near = 0;
+    stats.bands = 0;
 
     // Each run's rows: the press's, or on its own sheet, with its own registration or its own
     // screens, as place.js makes them.
@@ -662,7 +692,9 @@ export function createEngine(gl) {
     const drawBytes = DRAW_HEAD * 16;
     const runBytes = (1 + n * RUN_INK_VEC4) * 16;
     const stride = up(up(drawBytes) + runBytes);
-    if (drawData.length < (runs.length * stride) / 4) drawData = new Float32Array((runs.length * stride) / 4);
+    // With bands, room for a second entry per run (its band, at its band depth).
+    const slots = runs.length * (bands ? 2 : 1);
+    if (drawData.length < (slots * stride) / 4) drawData = new Float32Array((slots * stride) / 4);
     const data = drawData;
     // How far a misregistered spot may be from its pixel, target pixels: the turn about the
     // sheet's centre at its farthest, the shift, the edges' wander, a pixel's rounding either way.
@@ -694,6 +726,12 @@ export function createEngine(gl) {
                   return { ...one, at: runs.map(() => one.at[0]) };
                 })()
               : tables(runs, o.state.yn ?? 1.6);
+          // What the print draws, [program, entry] pairs; with bands, each band's entry after the
+          // runs'.
+          /** @type {[Prepared, number][]} */
+          const draws = [];
+          /** @type {number[]} */
+          const banded = [];
           runs.forEach((r, k) => {
             const at = (k * stride) / 4;
             const f = /** @type {any} */ (r.frame);
@@ -717,9 +755,27 @@ export function createEngine(gl) {
             drums.forEach((/** @type {any} */ d, /** @type {number} */ i) => {
               rows(data, info + (1 + i * RUN_INK_VEC4) * 4, d, 0);
             });
+            if (!bands || !r.mask) draws.push([preps[k], k]);
+            else if (!known) draws.push([clips[k], k]);
+            else {
+              draws.push([preps[k], k]);
+              if (list.length > 0) {
+                // Its band: the same entry at its band depth.
+                const b = runs.length + banded.length;
+                data.copyWithin((b * stride) / 4, at, at + stride / 4);
+                data[(b * stride) / 4 + 4] = bandDepth(k);
+                banded.push(b);
+                draws.push([clips[k], b]);
+              }
+            }
           });
+          stats.bands = banded.length;
           gl.bindBuffer(gl.UNIFORM_BUFFER, drawUbo);
-          gl.bufferData(gl.UNIFORM_BUFFER, data.subarray(0, (runs.length * stride) / 4), gl.DYNAMIC_DRAW);
+          gl.bufferData(
+            gl.UNIFORM_BUFFER,
+            data.subarray(0, ((runs.length + banded.length) * stride) / 4),
+            gl.DYNAMIC_DRAW,
+          );
           const range = (/** @type {number} */ k) => {
             gl.bindBufferRange(gl.UNIFORM_BUFFER, 1, drawUbo, k * stride, drawBytes);
             gl.bindBufferRange(gl.UNIFORM_BUFFER, 0, drawUbo, k * stride + up(drawBytes), runBytes);
@@ -766,6 +822,16 @@ export function createEngine(gl) {
                 range(k);
                 gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
               }
+              // The band step: a run's pixels near one of its edges at its band depth.
+              if (banded.length > 0) {
+                const bp = prog(bandFragment, vertex);
+                use(bp);
+                gl.uniform1i(bp.loc("uMarks"), 0);
+                for (const b of banded) {
+                  range(b);
+                  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+                }
+              }
               if (probe === "depthOnly") return;
             } else gl.disable(gl.DEPTH_TEST);
             // The print, a run at a time (those with the same kinds together).
@@ -786,13 +852,12 @@ export function createEngine(gl) {
               }
               return;
             }
-            const order = (probe === "one" ? [0] : runs.map((_, k) => k)).sort((a, b) =>
-              preps[a].fragment < preps[b].fragment ? -1 : preps[a].fragment > preps[b].fragment ? 1 : a - b,
+            const order = (probe === "one" ? draws.slice(0, 1) : draws).sort(([pa, a], [pb, b]) =>
+              pa.fragment < pb.fragment ? -1 : pa.fragment > pb.fragment ? 1 : a - b,
             );
             /** @type {ReturnType<typeof program> | null} */
             let now = null;
-            for (const k of order) {
-              const pr = preps[k];
+            for (const [pr, k] of order) {
               const p = prog(pr.fragment, vertex);
               if (p !== now) {
                 now = p;
@@ -808,7 +873,7 @@ export function createEngine(gl) {
             gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, null);
           }
         },
-        Math.max(...[...byKinds.values()].map((pr) => pr.units ?? 16)),
+        Math.max(...[...byKinds.values(), ...clipKinds.values()].map((pr) => pr.units ?? 16)),
       ) ?? true
     );
   }

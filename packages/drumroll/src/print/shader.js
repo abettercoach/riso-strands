@@ -51,10 +51,12 @@ export const EFFECTS = /** @type {const} */ ([
  *   press's, in the Runs block. Default false.
  * @property {boolean} [runTexture] With runs, the runs are in the runs texture: more than the
  *   Runs block holds (blockHolds). Default false.
- * @property {{clip?: false, table?: false, fold?: true, pinFetch?: false, tableMath?: false, flat?: true}} [runSplit] Internal, for A/Bs of what the
+ * @property {{clip?: false, clipAll?: true, table?: false, fold?: true, pinFetch?: false, tableMath?: false, flat?: true}} [runSplit] Internal, for A/Bs of what the
  *   print's run work costs: no clip reads; every pixel's colour from run 0's table (each the wrong
  *   picture); fold, an own sheet's rows folded on the CPU into two vec4s an ink (mode 3: cos and sin
- *   of the angle, cell, screen shown; the phase) instead of worked out per pixel.
+ *   of the angle, cell, screen shown; the phase) instead of worked out per pixel. clipAll (drawn by
+ *   run): the clip read wherever the run's draw reaches, with no test of its edges (the engine's
+ *   bands draw it only where the band step said a pixel is near one).
  * @property {boolean} [runDraw] With runs: the print drawn once per run (the engine's runSplit
  *   draws), each run's Draw block its own (its box, depth, number, its clip's reach and edges) and
  *   its Runs block too, its info and rows as one run's are. DRAW_VERTEX draws its box at its depth,
@@ -149,6 +151,52 @@ void main() {
   vec4 mk = texelFetch(uMarks, ivec2(px * vec2(textureSize(uMarks, 0)) / uSize), 0);
   int run = int(mk.${run.comp} * 255.0 + 0.5)${run.hi ? ` + (int(mk.${run.hi} * 255.0 + 0.5) << 8)` : ""};
   if (run != int(drawData[1].y + 0.5)) discard;
+  color = vec4(0.0);
+}
+`;
+
+/**
+ * The depth of a run's pixels near one of its edges, when the print draws those apart (the
+ * engine's bands): the other half of clip space from runDepth's, exact and distinct as it is.
+ * @param {number} run
+ */
+export const bandDepth = (run) => (run + 1) / 65536;
+
+/** Whether the pixel at `px` is within the reach of one of its run's edges (its Draw block). */
+const nearEdges = () => `  int edges = int(floor(drawData[1].w + 0.5));
+  float reach = drawData[1].z;
+  bool near = edges < 0;
+${Array.from(
+  { length: DRAW_EDGES },
+  (_, e) => `  if (edges > ${e}) {
+    vec4 ea = drawData[${2 + 2 * e}];
+    vec4 eb = drawData[${3 + 2 * e}];
+    vec2 ed = px - ea.xy;
+    vec2 eq = abs(vec2(eb.x * ed.x + eb.y * ed.y, eb.x * ed.y - eb.y * ed.x)) - ea.zw + eb.z;
+    if (abs(length(max(eq, 0.0)) + min(max(eq.x, eq.y), 0.0) - eb.z) < reach) near = true;
+  }
+`,
+).join("")}`;
+
+/**
+ * The band step's fragment shader (after the depth step): a run's pixel near one of its edges
+ * (its Draw block's) gets the run's band depth, so the print draws it with the clip and the rest
+ * of the run without.
+ * @param {{plate: number, comp: string, hi?: string}} run Where the run is (plateLayout's run).
+ */
+export const runBandFragment = (run) => `#version 300 es
+precision highp float;
+uniform sampler2D uMarks;
+uniform vec2 uSize;
+uniform float uFlipY;
+${DRAW_BLOCK}
+out vec4 color;
+void main() {
+  vec2 px = vec2(gl_FragCoord.x, mix(gl_FragCoord.y, uSize.y - gl_FragCoord.y, uFlipY));
+  vec4 mk = texelFetch(uMarks, ivec2(px * vec2(textureSize(uMarks, 0)) / uSize), 0);
+  int run = int(mk.${run.comp} * 255.0 + 0.5)${run.hi ? ` + (int(mk.${run.hi} * 255.0 + 0.5) << 8)` : ""};
+  if (run != int(drawData[1].y + 0.5)) discard;
+${nearEdges()}  if (!near) discard;
   color = vec4(0.0);
 }
 `;
@@ -477,23 +525,9 @@ void main() {
   ivec2 marks = textureSize(${t}, 0);
 ${pinned && pinMark ? `  vec4 mk = texelFetch(${t}, ivec2(px * vec2(marks) / size), 0);\n` : ""}`;
     // Near an edge (its own card's, or one over it) the spot an ink comes from may be another
-    // run's; elsewhere it's this run's, and the clip needn't read.
-    if (split.clip !== false)
-      // Written out edge by edge: every read of the run's block at a fixed place.
-      s += `  int edges = int(floor(drawData[1].w + 0.5));
-  float reach = drawData[1].z;
-  bool near = edges < 0;
-${Array.from(
-  { length: DRAW_EDGES },
-  (_, e) => `  if (edges > ${e}) {
-    vec4 ea = drawData[${2 + 2 * e}];
-    vec4 eb = drawData[${3 + 2 * e}];
-    vec2 ed = px - ea.xy;
-    vec2 eq = abs(vec2(eb.x * ed.x + eb.y * ed.y, eb.x * ed.y - eb.y * ed.x)) - ea.zw + eb.z;
-    if (abs(length(max(eq, 0.0)) + min(max(eq.x, eq.y), 0.0) - eb.z) < reach) near = true;
-  }
-`,
-).join("")}`;
+    // run's; elsewhere it's this run's, and the clip needn't read. Written out edge by edge: every
+    // read of the run's block at a fixed place. clipAll: the band step has found the pixels.
+    if (split.clip !== false && !split.clipAll) s += nearEdges();
   } else if (layout.run) {
     const t = `uPlate${layout.run.plate}`;
     const { comp, hi } = /** @type {{comp: string, hi?: string}} */ (layout.run);
@@ -549,7 +583,7 @@ ${Array.from(
       stillAt,
       lean,
       row,
-      split.clip === false ? false : drawn ? "near" : true,
+      split.clip === false ? false : drawn && !split.clipAll ? "near" : true,
       own,
     );
   // A probe (tableMath false): the table's place worked out as without runs (one ink set only).
