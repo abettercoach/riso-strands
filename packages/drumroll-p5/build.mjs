@@ -10,7 +10,7 @@ const banner = {
 const common = { entryPoints: ["src/index.js"], bundle: true, target: "es2022", logLevel: "info", banner };
 const outputs = [
   { ...common, format: "esm", outfile: "dist/drumroll-p5.esm.js" },
-  // src/global.js sets the global `riso` itself, so it can keep a `riso.artwork` loaded first.
+  // src/global.js sets the global `riso` itself, keeping what another file added to it first.
   { ...common, entryPoints: ["src/global.js"], format: "iife", outfile: "dist/drumroll-p5.js" },
   {
     ...common,

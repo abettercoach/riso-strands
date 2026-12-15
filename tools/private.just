@@ -1,6 +1,8 @@
 # Commands for working on drumroll that don't go to the public repo (ADR-0023).
 # Imported by the justfile.
 
+art := "packages/drumroll-layout"
+
 # Speed benches on this machine's GPU: serves spikes/ at http://localhost:8766/ (not in CI)
 bench:
     cd spikes && python3 -m http.server 8766 --bind 127.0.0.1
@@ -26,3 +28,21 @@ public-check *args:
 # The public repo's files in release/public/, checked on their own (ADR-0023). --no-check: copy only.
 public-preview *args:
     node tools/public-repo/preview.mjs {{args}}
+
+# Pack release/drumroll-<version>.zip, with drumroll-layout, for an app to vendor
+pack: check
+    #!/usr/bin/env bash
+    set -euo pipefail
+    v=$(node -p "require('./{{lib}}/package.json').version")
+    out="release/drumroll-$v"
+    rm -rf "$out" "$out.zip"
+    mkdir -p "$out"
+    cp {{lib}}/dist/drumroll-p5.js {{lib}}/dist/drumroll-p5.min.js {{lib}}/dist/drumroll-p5.esm.js "$out/"
+    cp {{art}}/dist/drumroll-layout.js {{art}}/dist/drumroll-layout.min.js {{art}}/dist/drumroll-layout.esm.js "$out/"
+    cp LICENSE {{lib}}/NOTICE.md {{lib}}/CHANGELOG.md "$out/"
+    cp README.md "$out/README.md"
+    cp {{art}}/README.md "$out/ARTWORK.md"
+    cp {{art}}/NOTICE.md "$out/ARTWORK-NOTICE.md"
+    cp docs/artwork-schema.md "$out/ARTWORK-SCHEMA.md"
+    (cd release && zip -qr "drumroll-$v.zip" "drumroll-$v")
+    echo "$out.zip"

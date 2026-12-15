@@ -1,9 +1,7 @@
-// The artwork passes' shaders (passes 1 and 2), ported from
-// the artwork package's shape shader (packages/drumroll-layout/src/shader.js) to plain GLSL ES 3.00: the
-// same shapes, cut patterns, clips, masks and type, read from vertex attributes instead of 8-bit
-// packed textures, written to every ink's plate in one draw.
+// The artwork passes' shaders (passes 1 and 2), in GLSL ES 3.00: shapes, cut patterns, clips,
+// masks and type, read from vertex attributes and written to every ink's plate in one draw.
 //
-// Instance row (36 floats, packages/drumroll-layout/src/scene.js): 0 kind, 1–4 geometry, 5–6 parameters,
+// Instance row (36 floats): 0 kind, 1–4 geometry, 5–6 parameters,
 // 7 coverage, 8–11 glyph texture coordinates, 12 angle, 13–14 center, 15 fill, 16–17 from / to,
 // 18 pattern angle, 19 spacing, 20 weight, 21–22 origin, 23–26 style box, 27–32 clip, 33–34 masks
 // (first, count), 35 stencil. As nine vec4 attributes i0–i8, plus iPlace: the placement's depth

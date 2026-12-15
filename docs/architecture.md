@@ -1,27 +1,23 @@
 # How drumroll works
 
-drumroll does what a risograph does, every frame, on the GPU. A sketch or a piece of artwork is
-split into separations, one grayscale image per ink. Each separation is screened into dots, the
+drumroll does what a risograph does, every frame, on the GPU. A sketch is split into
+separations, one grayscale image per ink. Each separation is screened into dots, the
 way a riso burns a master, and printed in its ink: a little out of register, ink on ink in the
 order the drums run, with the texture of paper and ink. Then the next frame does it again, so
 anything can move.
 
 ## The packages
-- **`drumroll`** is the engine, without p5: the ink color model, the artwork passes and the print,
-  in WebGL2. It shares the host's GL context and puts back the state it changes.
+- **`drumroll`** is the engine, without p5: the ink color model and the print, in WebGL2. It shares the host's GL context and puts back the state it changes.
 - **`drumroll-p5`** is the p5 add-on: the press, its drums and swatches. p5 is a peer dependency,
   never imported; the add-on attaches through p5's add-on hooks. Its single-file build adds one
   global, `riso`.
-- **`drumroll-layout`** prints artwork described as data ([the format](artwork-schema.md)): shapes,
-  type, patterns, gradients, frames, masks and runs, plus hit testing.
 
 ## A frame, in riso terms
-1. **The separations are drawn.** White is full ink, black is none, gray is a tint.
-   - **From a sketch:** each drum is a `p5.Framebuffer` that the sketch draws into with ordinary
-     p5 calls. A swatch's shape is drawn once and written into each drum it names, at its amount.
-     The writes wait in order and each drum applies them all in one pass when the print needs it,
-     because a phone pays about a millisecond every time drawing switches to another target.
-   - **From artwork:** two passes draw every ink at once (below), every frame, whole.
+1. **The separations are drawn.** White is full ink, black is none, gray is a tint. Each drum is
+   a `p5.Framebuffer` that the sketch draws into with ordinary p5 calls. A swatch's shape is drawn
+   once and written into each drum it names, at its amount. The writes wait in order and each drum
+   applies them all in one pass when the print needs it, because a phone pays about a millisecond
+   every time drawing switches to another target.
 2. **The ink colors are worked out** on the CPU, only when the inks, their order or their density
    change: the color of every overlap, 2ⁿ of them for n inks.
 3. **The print runs once, straight onto the canvas.** For each pixel it shifts each drum by its
@@ -61,35 +57,11 @@ each pull ("boil") move across it; the others stay put. Where the canvas sits on
 worked out on the CPU in double precision, so the print looks the same far from the sheet's origin
 as near it.
 
-## Artwork
-Each frame that changed, every placement is flattened into rows, one per shape, line segment or
-glyph, in drawing order. A placement that hasn't changed keeps its rows. Two passes draw them:
-- **Pass 1** draws each card's paper into a depth buffer, top card first, so that pass 2 skips
-  whatever a card on top hides.
-- **Pass 2** draws every shape and glyph once into every ink's plate at the same time (multiple
-  render targets), plus a plate of marks for drawing pinned to the screen. Each pixel works out only what its own shape needs: distance to the edge for rectangles,
-  ellipses, triangles and lines; gradients; the cut patterns; clipping by frames and masks.
-
-**Type** is shaped with HarfBuzz from the font files you give (text direction with bidi-js). Each
-glyph is made once per font and size as a distance field and shared by every text that uses it;
-large glyphs are kept as multi-channel fields so their corners stay sharp. They're made in a
-worker, and a smaller version stands in until they're ready. Text in a font that wasn't supplied
-is drawn a line at a time with the browser's own text, then turned into a distance field. Because the edge is a distance, overlap, a paper gap, holdback
-and ink spread move it exactly.
-
-**The stencil** decides an object's edge: type and hairlines are cut, so their edge stays sharp
-and only a tint inside is screened; everything else is screened right up to its edge.
-
-**Runs:** a placement can print as its own run, as a card printed separately and laid on the
-others. Pass 1 writes which run owns each pixel, the top paper's; the print then uses that run's
-inks, screens, registration and paper there.
-
-**Hit testing** runs on the CPU with the same geometry, so what you click is what printed.
-
 ## Checks
 `just check` runs Biome, the TypeScript checker over the JSDoc types, unit tests (the color model
 against the Python reference) and browser tests in Chromium that check what the shaders print.
 Speed is measured on real devices, not in CI.
 
 ## Not built yet
-Export at 600 dpi, for printing on a real machine, and images.
+Artwork (type set from font files, patterns, frames with their own inks and screens, cards you
+can pick up), export at 600 dpi for printing on a real machine, and images.
