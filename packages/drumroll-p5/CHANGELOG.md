@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Renamed (ADR-0020): the package is `drumroll-p5` (was `riso-strands`), its single file
+`drumroll-p5.js`, and the artwork package `drumroll-layout` (was `riso-strands-artwork`). The globals
+`riso` and `riso.artwork` stay. The release zip is `drumroll-<version>.zip`.
+
 ## 0.3.0-fresh.6 (2026-12-15), side line (next/fresh): not a beta
 
 Runs on the fresh line: a placement printed as its own run, as a card printed separately and laid

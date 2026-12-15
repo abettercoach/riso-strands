@@ -13,7 +13,7 @@ import { expect, test } from "@playwright/test";
 
 const require = createRequire(import.meta.url);
 const p5Path = join(dirname(require.resolve("p5")), "..", "lib", "p5.min.js");
-const bundlePath = new URL("../../dist/riso-strands.js", import.meta.url).pathname;
+const bundlePath = new URL("../../dist/drumroll-p5.js", import.meta.url).pathname;
 
 /**
  * Runs `body(p, riso, read)` in setup on a 128×64 WEBGL canvas; `read()` returns the canvas's RGBA

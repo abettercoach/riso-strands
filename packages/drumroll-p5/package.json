@@ -1,5 +1,5 @@
 {
-  "name": "riso-strands",
+  "name": "drumroll-p5",
   "version": "0.3.0-fresh.6",
   "private": true,
   "description": "Real-time risograph prints for p5.js 2.x, on the GPU.",
@@ -7,7 +7,7 @@
   "exports": {
     ".": {
       "types": "./dist/types/index.d.ts",
-      "default": "./dist/riso-strands.esm.js"
+      "default": "./dist/drumroll-p5.esm.js"
     }
   },
   "files": [

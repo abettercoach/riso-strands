@@ -1,13 +1,13 @@
-# riso-strands-artwork
+# drumroll-layout
 
-Artwork for [riso.strands](../riso-strands): shapes, type, cut patterns, gradients, frames and
+Artwork for [drumroll-p5](../drumroll-p5): shapes, type, cut patterns, gradients, frames and
 masks as plain JSON ([the schema](../../docs/artwork-schema.md)), printed by a press (ADR-0011).
 It draws the press's plates with drumroll's artwork passes, every ink at once (ADR-0020).
 
 ```html
 <script src="p5.min.js"></script>
-<script src="riso-strands.js"></script>
-<script src="riso-strands-artwork.js"></script>
+<script src="drumroll-p5.js"></script>
+<script src="drumroll-layout.js"></script>
 <script>
   new p5((p) => {
     let press, art;

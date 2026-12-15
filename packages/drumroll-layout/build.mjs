@@ -1,5 +1,5 @@
-// Builds riso-strands-artwork (ADR-0011): an ES module for npm, and a single file that adds
-// `riso.artwork` to the global `riso` (load it after riso-strands.js). Run with `just build`.
+// Builds drumroll-layout (ADR-0011): an ES module for npm, and a single file that adds
+// `riso.artwork` to the global `riso` (load it after drumroll-p5.js). Run with `just build`.
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { build, context } from "esbuild";
@@ -51,7 +51,7 @@ const worker = {
 };
 // Every built file starts with the license notice (ADR-0022).
 const banner = {
-  js: "/*! riso.strands | Copyright (c) 2026 Iris | Anti-Capitalist Software License v1.4: LICENSE | parts by others under their own licenses: NOTICE.md */",
+  js: "/*! drumroll | Copyright (c) 2026 Iris | Anti-Capitalist Software License v1.4: LICENSE | parts by others under their own licenses: NOTICE.md */",
 };
 const common = {
   entryPoints: ["src/index.js"],
@@ -71,11 +71,11 @@ const global = {
   footer: { js: "(globalThis.riso ??= {}).artwork = __risoArtwork.artwork;" },
 };
 const outputs = [
-  { ...common, format: "esm", outfile: "dist/riso-strands-artwork.esm.js" },
-  { ...global, outfile: "dist/riso-strands-artwork.js" },
+  { ...common, format: "esm", outfile: "dist/drumroll-layout.esm.js" },
+  { ...global, outfile: "dist/drumroll-layout.js" },
   // Not syntax minifying: it rewrites if statements in the p5.strands shader callback into && and
   // ?:, which p5.strands doesn't turn into shader branches.
-  { ...global, minifyWhitespace: true, minifyIdentifiers: true, outfile: "dist/riso-strands-artwork.min.js" },
+  { ...global, minifyWhitespace: true, minifyIdentifiers: true, outfile: "dist/drumroll-layout.min.js" },
 ];
 
 if (watch) {

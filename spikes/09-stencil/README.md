@@ -11,7 +11,7 @@ never touches the edge of solid type, and dots and edges belong to the paper.
 
 ## 1. What in the print shader assumes one pass
 
-Read from `packages/riso-strands/src/print/source.js` (order at its line 8). Every step falls on
+Read from `packages/drumroll-p5/src/print/source.js` (order at its line 8). Every step falls on
 one side:
 
 | Step | Pass | Note |

@@ -6,7 +6,7 @@ does SVG need that glyphs don't: arcs and relative commands, fill rules, strokes
 
 **How.** `svgpath.js` reads a path's `d` (every command: relative, H, V, S, T, and arcs turned into
 cubics, SVG 1.1 F.6.5) into the absolute M, L, Q, C, Z commands the stamps take. `bench.js` (in the
-page) makes the stamp with the library's own `mtsdfOf` (`packages/artwork/src/mtsdf.js`, unchanged)
+page) makes the stamp with the library's own `mtsdfOf` (`packages/drumroll-layout/src/mtsdf.js`, unchanged)
 at 128 px per em, the em being the viewBox's larger side, and draws it with spike 15's shader at 64
 to 1200 px per em on screen, against the browser filling or stroking the same `d` at that size
 (Canvas `Path2D`). Measures as spike 15: IoU, the farthest wrong pixel from the true edge, pixels more

@@ -5,7 +5,7 @@
 
 import * as hb from "/node_modules/harfbuzzjs/dist/index.mjs";
 import { CUBIC, EdgeSegment, generateShapeMSDF, LINEAR, QUADRATIC } from "/node_modules/msdfgen-ts/dist/msdfgen-ts.js";
-import { field } from "/packages/artwork/src/distance.js";
+import { field } from "/packages/drumroll-layout/src/distance.js";
 
 const fonts = new Map();
 /** @param {string} name @param {string} url */

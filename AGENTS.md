@@ -4,8 +4,8 @@ This is the onboarding doc for **any** AI coding agent (Claude, Codex, Cursor, l
 and for humans. Keep it short. If a fact is load-bearing, it belongs here or in a doc linked
 from here, not in one tool's private memory.
 
-## What riso-strands is
-riso.strands, to be renamed drumroll (ADR-0020): a real-time risograph look for the web, on the GPU: measured ink color with print
+## What drumroll is
+drumroll (ADR-0020): a real-time risograph look for the web, on the GPU: measured ink color with print
 order and trapping, misregistration, halftone screens, paper and ink texture, physical units, and riso
 settings you can animate every frame. For p5.js 2.x. Inspired by p5.riso, by Sam Lavigne and Tega
 Brain. For creative coders, and as the base
@@ -23,12 +23,12 @@ Start with `reference/riso-handoff/HANDOFF.md` (everything learned while prototy
 `docs/notes/engines-and-options.md` (the two existing engines and p5.riso's feature list).
 
 ## Hard rules
-1. **Clean room for p5.riso.** Never copy or paraphrase its code. riso.strands is under the same
+1. **Clean room for p5.riso.** Never copy or paraphrase its code. drumroll is under the same
    Anti-Capitalist license (ADR-0022), but copying would keep it from ever moving to MIT. Its docs
    and examples may be read for the feature list. Credit it as inspiration.
 2. **Licenses before anything goes public.** Wherever the ink table ships, credit the measured
    spectra (Studio Tillack Knöll, Sven Tillack: Exploriso; MIT by permission) and riso-colors (MIT):
-   `packages/riso-strands/NOTICE.md`, ADR-0012. The rest of the check is #8.
+   `packages/drumroll-p5/NOTICE.md`, ADR-0012. The rest of the check is #8.
 3. **A library, not an app:** p5 instance mode, and nothing global except one namespace. No p5
    name collisions (HANDOFF lesson 6).
 4. **`reference/` is read-only.** Copy what a spike needs into `spikes/`.
@@ -92,9 +92,9 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 ## Repo map
 | Path | What |
 |---|---|
-| `packages/riso-strands/` | The library: `src/` (never imports p5; adds no p5 prototype methods), `test/` (unit), `test/browser/` (Playwright) |
+| `packages/drumroll-p5/` | The library: `src/` (never imports p5; adds no p5 prototype methods), `test/` (unit), `test/browser/` (Playwright) |
 | `packages/drumroll/` | The engine (ADR-0020), no p5: colour model, artwork passes and print in WebGL2; bundled into the builds |
-| `packages/artwork/` | Placed artwork as data, type and hit testing (ADR-0011); draws through drumroll |
+| `packages/drumroll-layout/` | Placed artwork as data, type and hit testing (ADR-0011); draws through drumroll |
 | `examples/` | Example sketches, served by `just dev` |
 | `tools/color-data/` | Python reference for the color model (uv, colour-science 0.4.7): writes `packages/drumroll/src/color/data.js` and the test fixtures |
 | `tools/blue-noise.mjs` | Writes the grain screen's blue-noise map (`packages/drumroll/src/print/blue-noise.js`) |

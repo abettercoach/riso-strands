@@ -1,6 +1,6 @@
-# riso-strands
+# drumroll
 
-**riso.strands** (to be renamed drumroll): a real-time risograph look for the web, on the GPU: measured ink color with print
+**drumroll**: a real-time risograph look for the web, on the GPU: measured ink color with print
 order and trapping, misregistration, halftone screens, paper and ink texture, physical units, and riso
 settings you can animate every frame. For p5.js 2.x. Inspired by p5.riso, by Sam Lavigne and Tega
 Brain.
@@ -10,7 +10,7 @@ Brain.
 whole, every ink in one pass, skipping what a card on top hides. In an app on an iPhone 15,
 dragging cards ran at 20 frames a second with beta.5 and at 58 with 0.3.0-fresh.5 (separate
 sessions). A placed artwork can also print as its own run, with its
-own tint, inks, screens, registration and paper ([`packages/artwork`](packages/artwork/README.md)).
+own tint, inks, screens, registration and paper ([`packages/drumroll-layout`](packages/drumroll-layout/README.md)).
 Not yet: 600 dpi export, image separation.
 This is the working repo. The library goes public as `drumroll`, a fresh repo made from this one,
 and this repo goes private once that is live.
@@ -18,7 +18,7 @@ and this repo goes private once that is live.
 ## A sketch
 ```html
 <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
-<script src="riso-strands.js"></script>
+<script src="drumroll-p5.js"></script>
 <script>
   new p5((p) => {
     let press, plum;
@@ -44,7 +44,7 @@ and this repo goes private once that is live.
   });
 </script>
 ```
-As a module: `import { createPress } from "riso-strands"`. In global mode, leave out `p`:
+As a module: `import { createPress } from "drumroll-p5"`. In global mode, leave out `p`:
 `riso.createPress({ inks: [...] })`.
 
 ## What you can change
@@ -141,8 +141,8 @@ and a canvas copied or saved later than the turn that drew it can come out empty
 draws itself straight onto the canvas lose p5's smoothing.
 
 ## Using it from another repo (while private)
-`just pack` builds `release/riso-strands-<version>.zip`: `riso-strands.js` (one file, global
-`riso`) and `riso-strands-artwork.js` (adds `riso.artwork`), their `.min.js` and `.esm.js`
+`just pack` builds `release/drumroll-<version>.zip`: `drumroll-p5.js` (one file, global
+`riso`) and `drumroll-layout.js` (adds `riso.artwork`), their `.min.js` and `.esm.js`
 builds, the license, the notices and the changelog. Copy the files you need into your project
 (load p5 2.4.0 or later first, then the press, then artwork) and keep `LICENSE` and `NOTICE.md`
 with them.
@@ -153,14 +153,14 @@ types and all tests. Agents and contributors: start with [`AGENTS.md`](AGENTS.md
 Prototype background: [`reference/riso-handoff/HANDOFF.md`](reference/riso-handoff/HANDOFF.md).
 
 ## License
-riso.strands is anti-capitalist software, under the
+drumroll is anti-capitalist software, under the
 [Anti-Capitalist Software License v1.4](LICENSE) ([ADR-0022](docs/decisions/0022-license.md)):
 individuals, non-profits, schools and worker-owned co-operatives may use, change and sell it. It
 isn't open source. The parts by others inside it keep their own licenses (MIT and BSD; see the
 notices below).
 
 ## Credits
-Inspired by [p5.riso](https://antiboredom.github.io/p5.riso/), by Sam Lavigne and Tega Brain. riso.strands contains no p5.riso
+Inspired by [p5.riso](https://antiboredom.github.io/p5.riso/), by Sam Lavigne and Tega Brain. drumroll contains no p5.riso
 code. Measured ink spectra: the Exploriso colour profiles by Studio Tillack Knöll, Sven Tillack
 (MIT, with their permission), extracted with hafacc/color-separation. Ink names and colors from
-riso-colors (MIT). Details in `packages/riso-strands/NOTICE.md`.
+riso-colors (MIT). Details in `packages/drumroll-p5/NOTICE.md`.

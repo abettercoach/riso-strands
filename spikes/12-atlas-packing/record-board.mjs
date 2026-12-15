@@ -11,7 +11,7 @@ const N = Number(cardsArg);
 const root = new URL("../../", import.meta.url).pathname;
 // Playwright from the repo's own install.
 const { chromium } = createRequire(`${root}package.json`)("@playwright/test");
-let art = readFileSync(`${root}packages/artwork/dist/riso-strands-artwork.js`, "utf8");
+let art = readFileSync(`${root}packages/drumroll-layout/dist/drumroll-layout.js`, "utf8");
 // The trace hooks: every stamp the type wants in the atlas each frame (hits, adds tried, stand-ins).
 const HOOKS = [
   ["      frame() {\n        frameNo++;\n      },", "      frame() {\n        frameNo++;\n        globalThis.__trFrame?.(A);\n      },"],
@@ -31,7 +31,7 @@ const page = await br.newPage({ viewport: { width: 1000, height: 534 }, deviceSc
 page.on("pageerror", (e) => console.log("ERR", String(e).slice(0, 200)));
 await page.setContent("<!doctype html><meta charset=utf-8><body style=margin:0></body>");
 await page.addScriptTag({ path: `${root}node_modules/p5/lib/p5.min.js` });
-await page.addScriptTag({ path: `${root}packages/riso-strands/dist/riso-strands.js` });
+await page.addScriptTag({ path: `${root}packages/drumroll-p5/dist/drumroll-p5.js` });
 await page.addScriptTag({ content: art });
 const trace = await page.evaluate(
   ({ N, WORDS }) =>

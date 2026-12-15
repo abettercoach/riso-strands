@@ -10,13 +10,13 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   - **`drumroll`** (`packages/drumroll/`, no p5): the colour model (`color/`), the artwork passes
     (`draw/`) and the print engine in WebGL2 with GLSL (`print/`). It shares the host's GL context
     and puts back the state it changes. Bundled into the two builds below; not published alone yet.
-  - **`riso-strands`** (`packages/riso-strands/`): the press API, as a p5 add-on.
-  - **`riso-strands-artwork`** (`packages/artwork/`, ADR-0011): placed objects as data, type
+  - **`drumroll-p5`** (`packages/drumroll-p5/`): the press API, as a p5 add-on.
+  - **`drumroll-layout`** (`packages/drumroll-layout/`, ADR-0011): placed objects as data, type
     (#12), hit testing.
 
   ADR-0020 names them `drumroll`, `drumroll-p5` and `drumroll-layout`; the renaming isn't done.
-- JS (ESM) + JSDoc types. Builds: `dist/riso-strands.esm.js` for npm, and
-  `dist/riso-strands.js` / `.min.js` as one file for the p5 web editor, exposing the global `riso`.
+- JS (ESM) + JSDoc types. Builds: `dist/drumroll-p5.esm.js` for npm, and
+  `dist/drumroll-p5.js` / `.min.js` as one file for the p5 web editor, exposing the global `riso`.
 - p5 is a peer dependency (`>=2.4.0 <3`), never imported. The library attaches with
   `p5.registerAddon` lifecycle hooks only.
 - Checks (`just check`, CI): Biome, `tsc`, `node:test` (color model vs Python fixtures), and

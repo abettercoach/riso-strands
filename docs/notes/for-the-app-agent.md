@@ -5,6 +5,15 @@ Newest first; an item leaves the list when the app has taken it.
 
 ## 2026-12-15
 
+### 6. From the next release on, the files are named drumroll
+
+- The zip is `release/drumroll-<version>.zip`. Inside: `drumroll-p5.js` (was `riso-strands.js`) and
+  `drumroll-layout.js` (was `riso-strands-artwork.js`), with their `.min.js` and `.esm.js`.
+- The globals don't change: `riso`, and `riso.artwork` once the layout file is loaded.
+- Error messages don't change either: they start with `riso:` and `riso.artwork:`.
+- As modules (later, from npm): `drumroll-p5` and `drumroll-layout`.
+- Nothing else changes with the rename. 0.3.0-fresh.6 (item 5) keeps its old names.
+
 ### 5. Take 0.3.0-fresh.6 with the run features on: one engine for both
 
 - `release/riso-strands-0.3.0-fresh.6.zip` (the folder is not in git: ask the owner for the zip).

@@ -122,11 +122,11 @@ function layout() {
 }
 
 (async () => {
-  await loadPatched("../../packages/riso-strands/dist/riso-strands.js", [
+  await loadPatched("../../packages/drumroll-p5/dist/drumroll-p5.js", [
     ['    if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});',
      '    if (globalThis.__image) s += globalThis.__image(i, edges);\n    if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});'],
   ]);
-  await loadPatched("../../packages/artwork/dist/riso-strands-artwork.js", []);
+  await loadPatched("../../packages/drumroll-layout/dist/drumroll-layout.js", []);
   for (const f of ['400 17px "Fraunces"', '700 22px "Fraunces"', '400 12px "Space Grotesk"', '400 26px "Archivo Black"']) await document.fonts.load(f);
 
   new p5((p) => {

@@ -1,7 +1,7 @@
 // Builds the artwork package with the coverage map in place of today's test (type is hidden only if
 // one later placement's paper covers all four corners of it). The library's source isn't touched: a
 // copy is patched and bundled.
-// node spikes/13-coverage-map/build-variant.mjs <out dir>   → <out dir>/riso-strands-artwork.js
+// node spikes/13-coverage-map/build-variant.mjs <out dir>   → <out dir>/drumroll-layout.js
 //
 // The cell size can be set in the page before drawing: globalThis.__coverCell = 8 (default 16).
 
@@ -14,7 +14,7 @@ const out = process.argv[2] ?? `${here}variant`;
 const { build } = createRequire(`${root}package.json`)("esbuild");
 
 mkdirSync(out, { recursive: true });
-cpSync(`${root}packages/artwork/src`, `${out}/src`, { recursive: true });
+cpSync(`${root}packages/drumroll-layout/src`, `${out}/src`, { recursive: true });
 cpSync(`${here}coverage.js`, `${out}/src/coverage.js`);
 
 let scene = readFileSync(`${out}/src/scene.js`, "utf8");
@@ -83,7 +83,7 @@ await build({
   format: "iife",
   globalName: "__risoArtwork",
   footer: { js: "(globalThis.riso ??= {}).artwork = __risoArtwork.artwork;" },
-  outfile: `${out}/riso-strands-artwork.js`,
+  outfile: `${out}/drumroll-layout.js`,
   logLevel: "warning",
 });
-console.log(`${out}/riso-strands-artwork.js`);
+console.log(`${out}/drumroll-layout.js`);

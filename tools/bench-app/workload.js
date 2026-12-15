@@ -20,9 +20,9 @@ const STRIDE = 36;
 const G = 2; // CSS px per grid cell
 
 export async function workload({ rec: recUrl, app = "", every = 8, say = () => {} }) {
-  await script("/packages/artwork/node_modules/p5/lib/p5.min.js");
-  await script("/packages/riso-strands/dist/riso-strands.js");
-  await script("/packages/artwork/dist/riso-strands-artwork.js");
+  await script("/packages/drumroll-layout/node_modules/p5/lib/p5.min.js");
+  await script("/packages/drumroll-p5/dist/drumroll-p5.js");
+  await script("/packages/drumroll-layout/dist/drumroll-layout.js");
   const { riso, p5 } = globalThis;
   const cfg = await (await fetch("/tools/bench-app/press.json")).json();
   const rec = await (await fetch(recUrl)).json();

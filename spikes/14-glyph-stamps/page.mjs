@@ -14,7 +14,7 @@ export const FONTS = [
 
 /**
  * @param {any} browser
- * @param {string} artworkBuild Path to a riso-strands-artwork.js
+ * @param {string} artworkBuild Path to a drumroll-layout.js
  * @param {{width?: number, height?: number, hooks?: string}} [o] `hooks`: code run before the build loads.
  */
 export async function open(browser, artworkBuild, o = {}) {
@@ -36,7 +36,7 @@ export async function open(browser, artworkBuild, o = {}) {
   }, FONTS);
   if (o.hooks) await page.addScriptTag({ content: o.hooks });
   await page.addScriptTag({ path: `${root}node_modules/p5/lib/p5.min.js` });
-  await page.addScriptTag({ path: `${root}packages/riso-strands/dist/riso-strands.js` });
+  await page.addScriptTag({ path: `${root}packages/drumroll-p5/dist/drumroll-p5.js` });
   await page.addScriptTag({ content: readFileSync(artworkBuild, "utf8") });
   return page;
 }

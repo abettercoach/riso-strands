@@ -1,13 +1,13 @@
 {
-  "name": "riso-strands-artwork",
+  "name": "drumroll-layout",
   "version": "0.3.0-fresh.6",
   "private": true,
-  "description": "Artwork for riso.strands: shapes, type, patterns and masks as data, printed by the press.",
+  "description": "Artwork for drumroll: shapes, type, patterns and masks as data, printed by the press.",
   "type": "module",
   "exports": {
     ".": {
       "types": "./dist/types/index.d.ts",
-      "default": "./dist/riso-strands-artwork.esm.js"
+      "default": "./dist/drumroll-layout.esm.js"
     }
   },
   "files": [

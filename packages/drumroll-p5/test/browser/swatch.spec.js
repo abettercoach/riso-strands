@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 
 const require = createRequire(import.meta.url);
 const p5Path = join(dirname(require.resolve("p5")), "..", "lib", "p5.min.js");
-const bundlePath = new URL("../../dist/riso-strands.js", import.meta.url).pathname;
+const bundlePath = new URL("../../dist/drumroll-p5.js", import.meta.url).pathname;
 
 // A 128×64 canvas, 3 drums. `base` fills the whole page at 50% on every drum, then the swatch
 // draws a rect over the left half. Returns each drum's value (0–255) left (x 32) and right (x 96).

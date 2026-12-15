@@ -5,12 +5,12 @@
 // The press is the one the session printed with (press.json); the app's fonts are supplied when
 // `app` points at its public folder, as the app supplies them.
 
-const P5 = "/packages/artwork/node_modules/p5/lib/p5.min.js";
+const P5 = "/packages/drumroll-layout/node_modules/p5/lib/p5.min.js";
 
 /** The scripts of an engine build: "head" is this checkout's dist/, anything else a release in
  *  .devdata/engines/<version>/ (fetched by run.mjs). */
 function engineFiles(name) {
-  if (name === "head") return ["/packages/riso-strands/dist/riso-strands.js", "/packages/artwork/dist/riso-strands-artwork.js"];
+  if (name === "head") return ["/packages/drumroll-p5/dist/drumroll-p5.js", "/packages/drumroll-layout/dist/drumroll-layout.js"];
   const dir = `/.devdata/engines/${name}/riso-strands-${name}`;
   return [`${dir}/riso-strands.js`, `${dir}/riso-strands-artwork.js`];
 }

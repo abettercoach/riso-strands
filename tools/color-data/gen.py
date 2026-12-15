@@ -1,4 +1,4 @@
-"""Generate riso.strands' ink table and the color-model test fixtures.
+"""Generate drumroll' ink table and the color-model test fixtures.
 
 Run with `just fixtures` (or `uv run python gen.py` here). Writes:
 - packages/drumroll/src/color/data.js        CIE tables + ink table (generated, don't edit)
@@ -7,7 +7,7 @@ Run with `just fixtures` (or `uv run python gen.py` here). Writes:
 This file is the Python reference for the color model (HANDOFF section 2). The JS model in
 packages/drumroll/src/color/ must agree with it; the fixtures check that.
 
-Data (credits in packages/riso-strands/NOTICE.md, ADR-0012):
+Data (credits in packages/drumroll-p5/NOTICE.md, ADR-0012):
 - source/measured.json: Exploriso ICC-profile spectra (Studio Tillack Knöll, Sven Tillack; MIT by
   permission) via hafacc/color-separation (MIT).
 - source/fitted-inks.json: 68 inks fitted to riso-colors 1.0.1 (MIT) published colors,

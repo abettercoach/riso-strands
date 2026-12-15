@@ -1,4 +1,4 @@
-// riso.strands: real-time risograph prints for p5.js 2.x (ADR-0003, ADR-0005). Experimental until
+// drumroll: real-time risograph prints for p5.js 2.x (ADR-0003, ADR-0005). Experimental until
 // 1.0: names can still change.
 //
 // Rules for everything in src/ (AGENTS.md hard rule 3):

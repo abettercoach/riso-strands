@@ -8,10 +8,10 @@
 // angle, 19 spacing, 20 weight, 21–22 origin, 23–26 style box (center, half size), 27–32 clip
 // (center, half size, angle, corner), 33–34 masks (first, count).
 
-// Spike 11's copy of packages/artwork/src/shader.js: with globalThis.__atlasExp.sdfAll, every type
+// Spike 11's copy of packages/drumroll-layout/src/shader.js: with globalThis.__atlasExp.sdfAll, every type
 // stamp is a distance field (edge at 0.5, 4 / em of distance per em-px across levels), and its
 // coverage comes from the distance. Not part of the library.
-import { MASK_FLOATS, STRIDE } from "../../packages/artwork/src/scene.js";
+import { MASK_FLOATS, STRIDE } from "../../packages/drumroll-layout/src/scene.js";
 
 /**
  * @param {any} p

@@ -1,4 +1,4 @@
-// Runs a sketch body in setup on a 128×64 WEBGL canvas, with riso.strands and the artwork package.
+// Runs a sketch body in setup on a 128×64 WEBGL canvas, with drumroll and the artwork package.
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
@@ -23,8 +23,8 @@ export async function sketch(page, body, options = {}) {
   );
   await page.setContent("<!doctype html><meta charset=utf-8><body></body>");
   await page.addScriptTag({ path: p5Path });
-  await page.addScriptTag({ path: dist(`../../../riso-strands/dist/riso-strands${m}.js`) });
-  await page.addScriptTag({ path: dist(`../../dist/riso-strands-artwork${m}.js`) });
+  await page.addScriptTag({ path: dist(`../../../drumroll-p5/dist/drumroll-p5${m}.js`) });
+  await page.addScriptTag({ path: dist(`../../dist/drumroll-layout${m}.js`) });
   return page.evaluate(
     (src) =>
       new Promise((resolve, reject) => {
