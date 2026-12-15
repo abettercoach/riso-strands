@@ -147,6 +147,8 @@ export function createComposer(press) {
 
   /** Applies every waiting write, one pass per drum, and frees the sheets. */
   function flush() {
+    // Plates standing in for the drums go into the drums' buffers first: writes apply over them.
+    press.unpackPlates();
     for (const drum of press.drums) {
       if (!drum.fresh && drum.writes.length === 0) continue;
       drum.fit();

@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replay bench</title>
+<style>
+  body { margin: 0; background: #fff; font: 13px/1.4 system-ui, sans-serif; }
+  #out { position: fixed; left: 0; bottom: 0; background: #fffe; padding: 6px 10px; white-space: pre; z-index: 1; }
+</style>
+<body>
+<div id="out">loading…</div>
+<script type="module">
+  // Replays an app's recorded session on one engine build (?engine=<name>, ?rec=<url>); see run.mjs.
+  import { replay } from "./replay.js";
+  const q = new URLSearchParams(location.search);
+  const out = document.getElementById("out");
+  const say = (s) => { out.textContent = s; console.log("say:", s.split("\n")[0]); };
+  window.__bench = replay({
+    engine: q.get("engine") ?? "head",
+    rec: q.get("rec"),
+    app: q.get("app") ?? "",
+    every: Number(q.get("every") ?? 4),
+    shots: (q.get("shots") ?? "").split(",").filter(Boolean).map(Number),
+    say,
+  }).then((r) => { say(r.summary); return r; }, (e) => { say(`failed: ${e.stack ?? e}`); throw e; });
+</script>
+</body>

@@ -35,6 +35,9 @@ importers:
 
   packages/artwork:
     dependencies:
+      drumroll:
+        specifier: workspace:*
+        version: link:../drumroll
       p5:
         specifier: '>=2.4.0 <3'
         version: 2.4.0
@@ -52,8 +55,13 @@ importers:
         specifier: 2.0.1
         version: 2.0.1
 
+  packages/drumroll: {}
+
   packages/riso-strands:
     dependencies:
+      drumroll:
+        specifier: workspace:*
+        version: link:../drumroll
       p5:
         specifier: '>=2.4.0 <3'
         version: 2.4.0

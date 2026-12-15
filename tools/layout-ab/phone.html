@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Artwork passes phone test</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111);--ink:light-dark(#121212,#eee);--soft:light-dark(#5a5a5a,#aaa);--line:light-dark(#ddd,#333);--accent:#e3120b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif;overflow-x:clip}
+main{max-width:640px;margin:0 auto;padding:20px 16px 8px;position:relative;z-index:1;background:var(--bg)}
+h1{font-size:30px;line-height:1.1;margin:0 0 8px}
+p{margin:0 0 12px;color:var(--soft)}
+button{font:inherit;font-weight:600;min-height:44px;padding:0 20px;border-radius:10px;border:0;background:var(--accent);color:#fff}
+button.quiet{background:none;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.5}
+#status{margin:12px 0;font-weight:600}
+table{width:100%;border-collapse:collapse;margin:8px 0 16px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+td.n{text-align:right;white-space:nowrap}
+#out{display:none}
+canvas{position:fixed;left:0;top:0;opacity:0;pointer-events:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Artwork passes on this phone</h1>
+<p>Draws four recorded frames of an app's artwork with today's renderer and with drumroll's new passes, at about a phone screen's pixel count at 2×, and times each. Keep the screen on and the page in front; it takes a few minutes.</p>
+<button id="run">Run</button>
+<div id="status"></div>
+<section id="out">
+  <table><thead><tr><th>Frame</th><th>Today</th><th>New, GPU</th><th>New, CPU</th><th>New, both</th></tr></thead><tbody id="times"></tbody></table>
+  <p id="facts"></p>
+  <button id="copy" class="quiet">Copy results</button>
+</section>
+</main>
+<script type="module">
+{
+  const $ = (id) => document.getElementById(id);
+  const { jsSpeed, warning } = await import("./tools/bench-app/js-speed.js");
+  const js = jsSpeed();
+  $("status").textContent = warning(js);
+  let result = null;
+  $("run").addEventListener("click", async () => {
+    $("run").disabled = true;
+    try {
+      const { ab } = await import("./tools/layout-ab/ab.js");
+      // The recorded frame's layout at density 1: about a phone screen's pixels at 2×.
+      const density = 1;
+      const r = await ab({
+        rec: "rec-layout.json",
+        app: "app/",
+        frames: [0, 1, 2, 3],
+        iterations: 6,
+        density,
+        say: (s) => { $("status").textContent = s; },
+      });
+      result = { js, dpr: devicePixelRatio, density, ...r };
+      for (const x of result.results) delete x.probe;
+      const ms = (v) => `${v.median.toFixed(1)} ms`;
+      $("times").innerHTML = r.results.map((x, i) =>
+        `<tr><td>${i + 1} (${x.instances} shapes)</td><td class="n">${ms(x.timing.today)}</td><td class="n">${ms(x.timing.new)}</td><td class="n">${ms(x.timing["new, CPU build"])}</td><td class="n">${ms(x.timing["new, build and draw"])}</td></tr>`).join("");
+      const worst = Math.max(...r.results.map((x) => x.print.over2));
+      $("facts").textContent = `${r.size[0]} × ${r.size[1]} device pixels. JavaScript speed ${js.loop} ns a step. Printed pixels more than 2 levels apart from today's, worst frame: ${worst}.`;
+      $("out").style.display = "block";
+      const sent = await fetch("/__result", { method: "POST", body: JSON.stringify({ page: "layout", at: new Date().toISOString(), ua: navigator.userAgent, ...result }) }).then((x) => x.ok, () => false);
+      $("status").textContent = warning(js) || (sent ? "Done. The results were sent to the Mac. To run again, reload the page." : "Done. Copy the results and paste them into the chat. To run again, reload the page.");
+    } catch (e) {
+      result = { error: String(e && e.stack || e), ua: navigator.userAgent };
+      $("status").textContent = `Failed: ${e && e.message || e}. Copy the results to send the error.`;
+      $("out").style.display = "block";
+    }
+  });
+  $("copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(result));
+      $("copy").textContent = "Copied";
+    } catch {
+      $("copy").textContent = "Couldn't copy";
+    }
+  });
+}
+</script>
+</body>
+</html>

@@ -1,6 +1,9 @@
 // The package's API: place artwork on a press's sheet (or pinned to the screen), move it, and
-// draw everything into the drums. Built on the press's public API (ADR-0011).
+// draw everything onto the press's plates (the drumroll ADR), or into its drums where the GPU
+// can't draw that many plates at once (ADR-0011).
 
+import { createDrawing, ROW } from "drumroll/draw";
+import { frameBuilder } from "./frame.js";
 import { boundsOf, hitTest, inside, placementFrame } from "./hit.js";
 import { createRenderer } from "./render.js";
 import { buildScene } from "./scene.js";
@@ -17,6 +20,30 @@ import { createTypesetter } from "./text.js";
  * @property {boolean} [pinned] Drawn in canvas pixels, the screen and texture anchored to the
  *   canvas (ADR-0009). Default false.
  * @property {boolean} [frame] Print the root frame's border and clip. Default true.
+ * @property {Run} [run] Printed as its own run.
+ */
+
+/**
+ * A placement printed as its own run, as a card printed separately and laid on the others would
+ * be. Where placements meet, a pixel prints as the run of the top paper on it (a rect that clears
+ * every drum); an overlay in some inks leaves the pixel to the card under it. Any number of runs.
+ * @typedef {object} Run
+ * @property {number} [tint] 0–1: every ink amount multiplied, as printing it with less ink (a
+ *   fade; never opacity: the paper stays). Default 1. Changing it makes nothing new.
+ * @property {string[]} [inks] Printed in its own inks: `inks[i]` on drum i, by name (the press's
+ *   where it names none). Where it meets other placements, a pixel is printed in the inks of the
+ *   top paper on it.
+ * @property {{offset?: number[], rotation?: number}[]} [registration] Its own registration, as
+ *   separate prints have: per drum, how far its ink sits off (`offset`, [x, y] in the press's
+ *   units) and turned (`rotation`, degrees, about the placement's corner), the press's drum's where
+ *   it names none.
+ * @property {{kind?: string, lpi?: number, angle?: number}[]} [screens] Its own screens, per drum:
+ *   the kind (as the press's `screens`), ruling (`lpi`) and angle (degrees), the press's where it
+ *   names none.
+ * @property {string | number[]} [paper] Printed on its own paper: a name from `riso.papers`, or
+ *   [r, g, b] 0–255, as the press takes; the press's if none.
+ * @property {boolean} [ownSheet] Printed on its own sheet: the screens sit on it, so its dots move,
+ *   turn and scale with it, as a card printed on its own would. Default false: the press's screens.
  */
 
 /**
@@ -56,10 +83,14 @@ export class Placed {
     this.rotate = options.rotate ?? 0;
     this.pinned = options.pinned ?? false;
     this.frame = options.frame ?? true;
+    /** @type {Run} */
+    this.run = { ...options.run };
+    /** Bumped by move() and set(): what it emitted before no longer holds (scene.js). */
+    this.rev = 0;
   }
 
   /**
-   * Moves, scales or turns it.
+   * Moves, scales or turns it, or changes its run (`run` fields given replace those set).
    * @param {PlaceOptions} options
    */
   move(options) {
@@ -70,8 +101,18 @@ export class Placed {
         moved = true;
       }
     }
-    // Moving to where it is changes nothing, so the next draw can be skipped.
-    if (moved) this.art.changed();
+    // A run is read when the frame is laid out, never emitted: its rows stay.
+    let ran = false;
+    if (options.run)
+      for (const [k, v] of Object.entries(options.run))
+        if (JSON.stringify(/** @type {any} */ (this.run)[k]) !== JSON.stringify(v)) {
+          /** @type {any} */ (this.run)[k] = v;
+          ran = true;
+        }
+    // Moving to where it is changes nothing, so the next draw can be skipped; nor does a run
+    // while runs are off (changed() when they go on again).
+    if (moved) this.rev++;
+    if (moved || (ran && this.art._runs)) this.art.moved();
   }
 
   /**
@@ -83,7 +124,8 @@ export class Placed {
   set(artwork, options = {}) {
     this.artwork = ready(artwork, options);
     this.art.type.prepare(this.artwork);
-    this.art.changed();
+    this.rev++;
+    this.art.moved();
   }
 
   /** Takes it off the press. */
@@ -113,6 +155,10 @@ export class Art {
    * @param {ArtOptions} [options]
    */
   constructor(press, options = {}) {
+    if (/** @type {any} */ (options).board !== undefined)
+      throw new Error(
+        "riso.artwork: there's no `board` option: remove it. Every frame is drawn whole, which is what the board did.",
+      );
     this.press = press;
     this.p = press.p;
     /** @type {Placed[]} */
@@ -121,7 +167,117 @@ export class Art {
     this.lastKey = "";
     /** Stats from the last draw. */
     this.stats = { batches: 0, instances: 0, drawn: false, pending: false };
-    this.renderer = createRenderer(this.p, press);
+    /**
+     * Draw every ink's plate in one pass (the drumroll ADR), in groups where the GPU has too few
+     * draw buffers for an ink each and the marks (drumroll's plates()). An internal switch, for
+     * tests and A/Bs: false draws each drum in a pass of its own, into its own buffer, as before.
+     */
+    this._plates = true;
+    /** The most outputs a draw of the plates takes, below the GPU's (0: the GPU's). For tests and A/Bs. */
+    this._outputs = 0;
+    /** Pass 1 settles the papers it can (frame.js). An internal switch, for tests and A/Bs. */
+    this._settle = true;
+    /**
+     * Placements that haven't changed keep the rows they emitted (scene.js), and only the others
+     * are emitted again: the same frame, value for value. An internal switch: false for tests
+     * and A/Bs.
+     */
+    this._reuse = true;
+    /**
+     * Pass 2 is drawn by the shaders' own form (drumroll's `own`: each pixel works out only what
+     * its own shape needs): the same plates, byte for byte. An internal switch: false for tests and
+     * A/Bs.
+     */
+    this._own = true;
+    /**
+     * Placements' runs print (frame.js). An internal switch for A/Bs: false prints as if no
+     * placement had a run, as before runs. Flip it with changed().
+     */
+    this._runs = true;
+    /**
+     * Parts of runs, for A/Bs of what each costs (each false: that part left out, the rest as it
+     * is; flip with changed()): the tint in pass 2, numbering runs, pass 1's second step (the band
+     * up to each paper's edge), and the print reading the run.
+     */
+    this._runsTint = true;
+    this._runsNumber = true;
+    this._runsBand = true;
+    this._runsPrint = true;
+    /**
+     * Parts of the print's run work, for A/Bs on a device (each false: that part left out, all
+     * else as it is; no changed() needed): each ink's rows at the pixel's run (false: the press's),
+     * the runs in the uniform block while they fit (false: in the runs texture however few), an
+     * own sheet's rows worked out per pixel (false: read, five vec4s an ink, as place.js makes
+     * them; _printFold false: folded on the CPU, two vec4s an ink), the clip reads, and the run's
+     * own overprint table (false: run 0's). _printDraws: the print drawn once per run, every run's
+     * values uniform in its draw, each pixel printed by the run the marks plate gives it (the depth
+     * test against each run's depth); false: one draw, each pixel reading its run's (the rows,
+     * block, sheet and fold switches are of that).
+     */
+    this._printDraws = true;
+    /** With _printDraws, the clip reads only near a run's edges (false: everywhere, as one draw does). */
+    this._printEdges = true;
+    /** A bench's probe of the print by run (drumroll's runSplit probe); "" none. */
+    this._printProbe = "";
+    /** With _printDraws, each run's own rows (false: the press's, the same program: a probe). */
+    this._printOwnRows = true;
+    // Probes of the print with runs (a phone's held A/Bs), each one difference: the same print
+    // twice; every print fragment a constant colour (false); the press's own table and brick
+    // (false); the table's place as without runs (false); the pin read by one texelFetch with the
+    // run, as before (true); every run drawn with the print without runs' program (false).
+    this._printTwice = false;
+    this._printFlat = true;
+    this._printTableTex = true;
+    this._printTableMath = true;
+    this._printPinFetch = false;
+    this._printRunsProgram = true;
+    /** A probe: false, run 0's print program drawn once over the whole target, no depth step. */
+    this._printSteps = true;
+    /**
+     * With _printDraws, each run printed without the clip but where the band step finds a pixel near
+     * one of its edges, there with it (a program each); false, one program with both. The clip's
+     * edge tests in the print's program cost its every pixel on the iPhone, run or not (~3.2 ms).
+     */
+    this._printBands = true;
+    /**
+     * With _printBands, the band step as geometry round each of a run's known edges (strips and
+     * corner squares), with the depth step's fragment; false, every pixel of its box tested against
+     * its edges (on the iPhone 0.2 to 0.6 ms more).
+     */
+    this._printRings = true;
+    /**
+     * With _printDraws: each program found by its sources as made and the draws grouped by an id
+     * (false, a probe: by its sources joined into a new string and the draws sorted by their text,
+     * as before; the same programs and picture).
+     */
+    this._printKeys = true;
+    /**
+     * With _printDraws, a candidate: the target's and the depth buffer's contents dropped before
+     * the print by run, and the depth after it (no load or store of them on a tiled GPU).
+     */
+    this._printInvalidate = false;
+    /**
+     * With _printDraws, a candidate: the depth step as one draw over the whole target, each pixel's
+     * depth its run's from the marks plate (false: the press's everywhere, then each run's box).
+     */
+    this._printDepthOnce = false;
+    /** With _printDraws, a probe: false, every print uniform sent each time (true: only changes). */
+    this._printHeld = true;
+    this._printRows = true;
+    this._printBlock = true;
+    this._printSheet = true;
+    this._printFold = true;
+    this._printClip = true;
+    this._printTable = true;
+    /** Bumped by changed(): nothing emitted before is kept. */
+    this.epoch = 0;
+    /** @type {ReturnType<typeof createDrawing> | null} */
+    this.drawing = null;
+    /** @type {ReturnType<ReturnType<typeof createDrawing>["plates"]> | null} */
+    this.plates = null;
+    this.buildFrame = frameBuilder(this);
+    /** @type {ReturnType<typeof createRenderer> | null} */
+    this._renderer = null;
     /** How far ink spreads past the edge of type, in the press's units (0 or more). */
     this.inkSpread = options.inkSpread ?? 0;
     this.type = createTypesetter(this.p, options);
@@ -130,6 +286,12 @@ export class Art {
     this.waiting = [];
     /** The last draw finished everything, and nothing has changed since. */
     this.settled = false;
+  }
+
+  /** The drum-by-drum renderer, made when first used. */
+  get renderer() {
+    this._renderer ??= createRenderer(this.p, this.press);
+    return this._renderer;
   }
 
   /**
@@ -210,7 +372,7 @@ export class Art {
     // Its type's small stamps are made ahead, between frames: ready to show at any zoom.
     this.type.prepare(pl.artwork);
     this.placed.push(pl);
-    this.changed();
+    this.moved();
     return pl;
   }
 
@@ -218,7 +380,7 @@ export class Art {
   unplace(pl) {
     const i = this.placed.indexOf(pl);
     if (i >= 0) this.placed.splice(i, 1);
-    this.changed();
+    this.moved();
   }
 
   /**
@@ -232,10 +394,17 @@ export class Art {
     // The same order changes nothing, so the next draw can be skipped.
     if (next.every((p, i) => p === this.placed[i])) return;
     this.placed = next;
-    this.changed();
+    this.moved();
   }
 
+  /** Something placed changed in a way this can't see (a placement's fields set by hand): draw again, all of it. */
   changed() {
+    this.epoch++;
+    this.moved();
+  }
+
+  /** A placement moved, changed, came, left or changed places: draw again. */
+  moved() {
     this.version++;
     this.settled = false;
   }
@@ -263,24 +432,145 @@ export class Art {
     const press = this.press;
     const p = this.p;
     const v = press.view;
+    const rows = !this._printRows
+      ? "press"
+      : !this._printBlock
+        ? "texture"
+        : !this._printSheet
+          ? "read"
+          : null;
+    press._runSplit =
+      this._printDraws ||
+      rows ||
+      !this._printFold ||
+      !this._printClip ||
+      !this._printTable ||
+      this._printProbe ||
+      !this._printOwnRows ||
+      !this._printFlat ||
+      !this._printTableTex ||
+      !this._printTableMath ||
+      this._printPinFetch ||
+      !this._printRunsProgram ||
+      !this._printSteps ||
+      this._printBands ||
+      this._printRings ||
+      !this._printKeys ||
+      this._printInvalidate ||
+      this._printDepthOnce ||
+      !this._printHeld
+        ? {
+            ...(this._printDraws && { draws: this._printDraws }),
+            ...(!this._printEdges && { edges: false }),
+            ...((this._printProbe || !this._printOwnRows || !this._printSteps) && {
+              probe: this._printProbe || (this._printSteps ? "pressRows" : "one"),
+            }),
+            ...(!this._printFlat && { flat: true }),
+            ...(!this._printTableTex && { tableTex: false }),
+            ...(!this._printTableMath && { tableMath: false }),
+            ...(this._printPinFetch && { pinFetch: true }),
+            ...(!this._printRunsProgram && { v0: true }),
+            ...(this._printBands && { bands: true }),
+            ...(this._printRings && { rings: true }),
+            ...(!this._printKeys && { keys: false }),
+            ...(this._printInvalidate && { invalidate: true }),
+            ...(this._printDepthOnce && { depthOnce: true }),
+            ...(!this._printHeld && { held: false }),
+            ...(rows && { rows }),
+            ...(!this._printFold && { fold: true }),
+            ...(!this._printClip && { clip: false }),
+            ...(!this._printTable && { table: false }),
+          }
+        : null;
+    press._printTwice = !!this._printTwice;
     const darkest = this.darkest();
-    const key = JSON.stringify([
-      this.version,
-      this.type.version,
-      v.x,
-      v.y,
-      v.zoom,
-      p.width,
-      p.height,
-      press.drumDensity(),
-      darkest,
-      press.drums.map((/** @type {any} */ d) => d.version),
-      this.inkSpread,
-    ]);
-    if (key === this.lastKey) {
+    const key = () =>
+      JSON.stringify([
+        this.version,
+        this.type.version,
+        v.x,
+        v.y,
+        v.zoom,
+        p.width,
+        p.height,
+        press.drumDensity(),
+        darkest,
+        press.drums.map((/** @type {any} */ d) => d.version),
+        this.inkSpread,
+        this._plates,
+        this._runs,
+        this._runsTint,
+        this._runsNumber,
+        this._runsBand,
+        this._runsPrint,
+      ]);
+    if (key() === this.lastKey) {
       this.stats.drawn = false;
+      this.stats.pending = !!press._screensPending;
       return;
     }
+    const r = this._plates ? this.drawPlates() : this.drawDrums(darkest);
+    const pending = this.type.pending;
+    this.settled = !pending;
+    // Pending too while runs' own screens compile, the press's standing in (press.js).
+    this.stats = { ...r, drawn: true, pending: pending || !!press._screensPending };
+    // Type still waiting for the atlas: draw again next frame.
+    this.lastKey = pending ? "" : key();
+    if (!pending && this.waiting.length) {
+      this.type.fontsReady.then(() => {
+        for (const w of this.waiting.splice(0)) w();
+      });
+    }
+  }
+
+  /** Every ink's plate in one pass; the press prints straight from the plates. */
+  drawPlates() {
+    const press = this.press;
+    const p = this.p;
+    this.drawing ??= createDrawing(/** @type {WebGL2RenderingContext} */ (p.drawingContext));
+    const built = this.buildFrame();
+    // The size of the drums' own buffers (p5 cuts a framebuffer's size down to whole pixels).
+    const dd = press.drumDensity();
+    const w = Math.floor(p.width * dd);
+    const h = Math.floor(p.height * dd);
+    const old = this.plates;
+    if (
+      !old ||
+      old.width !== w ||
+      old.height !== h ||
+      old.inks !== press.drums.length ||
+      old.asked !== this._outputs
+    )
+      this.plates = this.drawing.plates(press.drums.length, w, h, this._outputs);
+    const plates = /** @type {NonNullable<Art["plates"]>} */ (this.plates);
+    // Top row first, as the drums' own buffers are.
+    this.drawing.draw(plates, built.frame, { flipY: true, own: this._own });
+    // The print reads the cut mark, and the pinned mark once anything is pinned.
+    press.cutUsed = true;
+    if (built.anyPinned) press.pinnedUsed = true;
+    press.setPlates(plates.textures, this._runsPrint ? built.runs : [null], {
+      renderbuffer: plates.depth,
+      width: plates.width,
+      height: plates.height,
+    });
+    if (old && old !== plates) old.remove();
+    return {
+      batches: built.batches,
+      instances: built.frame.instances.length / ROW - (built.frame.rims?.count ?? 0),
+      kept: built.kept,
+      runs: built.runs.length - 1,
+    };
+  }
+
+  /**
+   * Each drum in a pass of its own, into its own buffer.
+   * @param {number} darkest
+   */
+  drawDrums(darkest) {
+    const press = this.press;
+    const p = this.p;
+    // Plates from before are let go: the drums' own buffers hold the drawing from here on.
+    this.freePlates();
     const k = press.pxPerUnit() / press.density();
     this.type.frame();
     const scene = buildScene(this.placed, {
@@ -288,7 +578,7 @@ export class Art {
       H: p.height,
       k,
       units: press.units,
-      view: v,
+      view: press.view,
       drums: press.drums.length,
       darkest,
       drumOf: (/** @type {string} */ name) =>
@@ -298,31 +588,15 @@ export class Art {
     });
     // Drawing is in CSS px at zoom 1, pinned or not.
     const spread = Math.max(0, Number(this.inkSpread) || 0) * k;
-    const r = this.renderer.draw(scene, { darkest, atlas: this.type.atlas, inkSpread: spread });
-    const pending = this.type.pending;
-    this.settled = !pending;
-    this.stats = { ...r, drawn: true, pending };
-    // Type still waiting for the atlas: draw again next frame.
-    this.lastKey = pending
-      ? ""
-      : JSON.stringify([
-          this.version,
-          this.type.version,
-          v.x,
-          v.y,
-          v.zoom,
-          p.width,
-          p.height,
-          press.drumDensity(),
-          darkest,
-          press.drums.map((/** @type {any} */ d) => d.version),
-          this.inkSpread,
-        ]);
-    if (!pending && this.waiting.length) {
-      this.type.fontsReady.then(() => {
-        for (const w of this.waiting.splice(0)) w();
-      });
-    }
+    return this.renderer.draw(scene, { darkest, atlas: this.type.atlas, inkSpread: spread });
+  }
+
+  /** Frees the plates; the drums keep what they held. */
+  freePlates() {
+    if (!this.plates) return;
+    this.press.dropPlates(this.plates.textures);
+    this.plates.remove();
+    this.plates = null;
   }
 
   /**
@@ -339,6 +613,8 @@ export class Art {
   remove() {
     this.waiting = [];
     this.type.remove();
-    this.renderer.remove();
+    this.freePlates();
+    this.drawing?.remove();
+    this._renderer?.remove();
   }
 }

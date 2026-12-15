@@ -184,8 +184,14 @@ export function parse(input, options = {}) {
     else {
       /** @type {Record<string, any>} */
       const sw = {};
+      let count = 0;
       for (const [id, s] of Object.entries(src.swatches)) {
-        if (Object.keys(sw).length >= 64) {
+        // (Set on an object, it would be its prototype, not an entry: refused.)
+        if (id === "__proto__") {
+          err(ctx, `swatches.${id}`, '"__proto__" can\'t be a swatch id');
+          continue;
+        }
+        if (count++ >= 64) {
           err(ctx, "swatches", "at most 64 swatches");
           break;
         }
@@ -427,7 +433,7 @@ function inks(ctx, path, v) {
   /** @type {Record<string, any>} */
   const out = {};
   for (const [k, a] of Object.entries(v)) {
-    if (!/^(\d|[A-Za-z][A-Za-z0-9]{0,40})$/.test(k)) {
+    if (!/^([0-5]|[A-Za-z][A-Za-z0-9]{0,40})$/.test(k)) {
       err(ctx, `${path}.${k}`, "an ink is a drum index (0–5) or an ink name");
       continue;
     }

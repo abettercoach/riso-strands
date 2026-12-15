@@ -6,7 +6,7 @@
 // - Nothing global except the `riso` namespace (single-file build only).
 // - No methods on p5.prototype: in global mode they would become globals.
 
-export { INKS as inks } from "./color/data.js";
+export { INKS as inks } from "drumroll";
 export { createPress, PAPERS as papers } from "./press.js";
 export { gradient } from "./swatch.js";
 
@@ -16,4 +16,4 @@ export const LINE = "line";
 export const SOLID = "solid";
 
 /** The library version. */
-export const VERSION = "0.2.0-beta.5";
+export const VERSION = "0.3.0-fresh.6";

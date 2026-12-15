@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JavaScript speed check</title>
+<meta name="claude:search" content="A one-screen test of how fast plain JavaScript runs in this browser. It times a number loop and a loop over small objects, shows nanoseconds per step for each, and says whether the browser's fast compiler is on. Also called a JIT check or interpreter test.">
+<style>
+:root {
+  /* One column: the verdict, two readings, the page's facts, a note on what the numbers mean. */
+  --paper: #f3f5f8;
+  --panel: #ffffff;
+  --ink: #16202b;
+  --soft: #586675;
+  --line: #d5dbe3;
+  --accent: #1f4fbf;
+  --good: #12734a;
+  --bad: #b3261e;
+  --body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #10151b; --panel: #19212b; --ink: #e8edf3; --soft: #9aa8b8; --line: #2c3846;
+    --accent: #8fb0ff; --good: #5fd3a0; --bad: #ff8a80;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #10151b; --panel: #19212b; --ink: #e8edf3; --soft: #9aa8b8; --line: #2c3846;
+  --accent: #8fb0ff; --good: #5fd3a0; --bad: #ff8a80;
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--body); }
+main { max-width: 34rem; margin: 0 auto; padding: 24px 16px 32px; display: grid; gap: 16px; }
+h1 { font-size: 1.5rem; line-height: 1.2; margin: 0; text-wrap: balance; }
+p { margin: 0; color: var(--soft); }
+#verdict { font-size: 1.15rem; font-weight: 650; color: var(--ink); padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); border-left: 6px solid var(--line); border-radius: 8px; }
+#verdict.good { border-left-color: var(--good); }
+#verdict.bad { border-left-color: var(--bad); }
+.readings { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.reading { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: grid; gap: 2px; }
+.reading b { font: 600 2rem/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+.reading span { color: var(--soft); font-size: 0.875rem; }
+dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 0.9375rem; }
+dt { color: var(--soft); }
+dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+button { font: 600 1rem var(--body); min-height: 44px; padding: 0 18px; border-radius: 8px; border: 0; background: var(--accent); color: var(--panel); justify-self: start; }
+button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+button:disabled { opacity: 0.5; }
+@media (max-width: 400px) { .readings { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>JavaScript speed check</h1>
+  <div id="verdict">Measuring. This takes a second or two.</div>
+  <div class="readings">
+    <div class="reading"><b id="loop">…</b><span>ns per step, number loop</span></div>
+    <div class="reading"><b id="objects">…</b><span>ns per step, loop over small objects</span></div>
+  </div>
+  <dl>
+    <dt>Three runs of the number loop</dt><dd id="runs">…</dd>
+    <dt>Page served over</dt><dd id="scheme">…</dd>
+    <dt>Secure page</dt><dd id="secure">…</dd>
+    <dt>WebAssembly</dt><dd id="wasm">…</dd>
+  </dl>
+  <button id="again" disabled>Measure again</button>
+  <p>With a browser's fast compiler on, a number loop takes about 0.5 to 2 ns per step. Without it, 25 ns or more, and the three runs stay the same instead of the first being slowest.</p>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const now = () => performance.now();
+  const numberLoop = (n) => {
+    const t = now();
+    let s = 0;
+    for (let i = 0; i < n; i++) s += i % 7;
+    return [((now() - t) * 1e6) / n, s];
+  };
+  const objectLoop = () => {
+    const objs = Array.from({ length: 1000 }, (_, i) => ({ a: i, b: i * 2, c: [i, i, i, i] }));
+    const t = now();
+    let s = 0;
+    for (let k = 0; k < 2000; k++) for (let i = 0; i < 1000; i++) { const o = objs[i]; s += o.a + o.b + o.c[k & 3]; }
+    return [((now() - t) * 1e6) / 2e6, s];
+  };
+  const f = (v) => (v < 10 ? v.toFixed(1) : String(Math.round(v)));
+  const measure = () => {
+    const runs = [numberLoop(2e7)[0], numberLoop(2e7)[0], numberLoop(2e7)[0]];
+    const loop = Math.min(...runs);
+    const objects = objectLoop()[0];
+    $("loop").textContent = f(loop);
+    $("objects").textContent = f(objects);
+    $("runs").textContent = runs.map(f).join(", ");
+    $("scheme").textContent = location.protocol === "https:" ? "https (encrypted)" : "http (not encrypted)";
+    $("secure").textContent = window.isSecureContext ? "yes" : "no";
+    $("wasm").textContent = typeof WebAssembly === "object" ? "available" : "not available";
+    const v = $("verdict");
+    const on = loop < 6;
+    v.className = on ? "good" : loop > 15 ? "bad" : "";
+    v.textContent = on ? "The fast compiler is on here." : loop > 15 ? "The fast compiler is off here: JavaScript runs at interpreter speed." : "In between: not clearly on or off.";
+    $("again").disabled = false;
+    // Served from the test machine over plain http, the reading is sent back to it.
+    if (location.protocol === "http:") {
+      try {
+        fetch("/__phone-speed", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ at: new Date().toISOString(), href: location.href, ua: navigator.userAgent, secure: window.isSecureContext, wasm: typeof WebAssembly, runs, objects }) }).catch(() => {});
+      } catch {}
+    }
+  };
+  $("again").addEventListener("click", () => { $("again").disabled = true; $("verdict").className = ""; $("verdict").textContent = "Measuring."; setTimeout(measure, 50); });
+  // After the first paint, so the page shows before the loops hold the thread.
+  setTimeout(measure, 300);
+})();
+</script>
+</body>
+</html>

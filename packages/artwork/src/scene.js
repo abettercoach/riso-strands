@@ -19,7 +19,7 @@ export const KIND = { rect: 0, ellipse: 1, segment: 2, triangle: 3, glyph: 4, re
 export const FILL = { solid: 0, linear: 1, radial: 2 };
 
 const D2R = Math.PI / 180;
-const NO_CLIP = 1e9;
+export const NO_CLIP = 1e9;
 
 /** Inches per unit, to convert between the artwork's units and the press's. */
 const INCHES = { px: 1 / 96, mm: 1 / 25.4, in: 1 };
@@ -41,6 +41,7 @@ const INCHES = { px: 1 / 96, mm: 1 / 25.4, in: 1 };
  * @property {number} start First instance.
  * @property {number} count
  * @property {[number, number, number, number]} box On the canvas, CSS px: x0, y0, x1, y1.
+ * @property {number} placement The placement it is in, by its place in the list.
  */
 
 /**
@@ -100,6 +101,29 @@ function child(
  * @property {(name: string) => number} drumOf Drum index for an ink name.
  * @property {(o: any, t: Xf, emit: Emit, env: any) => void} [text] Emits a text object's pieces.
  * @property {number} drumDensity
+ * @property {Keep | null} [keep] What placements emitted in earlier frames, to use again.
+ * @property {{start: () => any, end: (m: any) => any, again: (k: any) => boolean}} [noting] The
+ *   typesetter's notes of what a placement's type was given (text.js).
+ */
+
+/**
+ * What placements emitted, kept between frames. Whoever holds it empties it when anything all
+ * placements depend on changes (the canvas, the view, the press's units and drums, fonts and the
+ * atlas); what a single placement depends on is checked here: its own `rev`, what the coverage
+ * map answered it, its stamps in the atlas.
+ * @typedef {object} Keep
+ * @property {WeakMap<object, Kept>} of By placement.
+ *
+ * @typedef {object} Kept
+ * @property {number} rev The placement's `rev` when this was made.
+ * @property {number[][]} covers Its papers for the coverage map (canvas px).
+ * @property {Float32Array | null} rows Its instances; null when they can't be kept (type not settled).
+ * @property {number} count
+ * @property {(Item & {rel: number})[]} items `rel`: an item's start within the rows.
+ * @property {number[]} masks Its mask rows.
+ * @property {number} maskBase The index its first mask row had: its rows point at masks from there.
+ * @property {Int32Array} asked What it asked the coverage map: c0, c1, r0, r1, answer.
+ * @property {any} type What the typesetter noted.
  */
 
 /**
@@ -110,6 +134,40 @@ function child(
  * @property {any} clip
  * @property {any} mask
  */
+
+/**
+ * A placement's artwork → drawing transform, and drawing → canvas (CSS px).
+ * @param {Placement} pl
+ * @param {{W: number, H: number, k: number, units: string, view: {x: number, y: number, zoom: number}}} ctx
+ * @returns {{t: Xf, toCanvas: (x: number, y: number) => [number, number]}}
+ */
+export function placementXf(pl, ctx) {
+  const art = pl.artwork;
+  const pinned = pl.pinned;
+  const { W, H, k, view } = ctx;
+  const unitScale =
+    INCHES[/** @type {keyof typeof INCHES} */ (art.units ?? "px")] /
+    INCHES[/** @type {keyof typeof INCHES} */ (pinned ? "px" : ctx.units)];
+  const s = unitScale * pl.scale * (pinned ? 1 : k);
+  const ox = -W / 2 + pl.x * (pinned ? 1 : k);
+  const oy = -H / 2 + pl.y * (pinned ? 1 : k);
+  const toCanvas = pinned
+    ? (/** @type {number} */ x, /** @type {number} */ y) =>
+        /** @type {[number, number]} */ ([x + W / 2, y + H / 2])
+    : (/** @type {number} */ x, /** @type {number} */ y) =>
+        /** @type {[number, number]} */ ([
+          (x + W / 2 - view.x * k) * view.zoom,
+          (y + H / 2 - view.y * k) * view.zoom,
+        ]);
+  // Turns about the root frame's center (or the artwork's origin).
+  const root = art.items.length === 1 && art.items[0].type === "frame" ? art.items[0] : null;
+  const cx = root ? (root.x ?? 0) + root.w / 2 : 0;
+  const cy = root ? (root.y ?? 0) + root.h / 2 : 0;
+  const a = (pl.rotate ?? 0) * D2R;
+  const ca = Math.cos(a);
+  const sa = Math.sin(a);
+  return { t: xf(s, a, ox + s * (cx - (ca * cx - sa * cy)), oy + s * (cy - (sa * cx + ca * cy))), toCanvas };
+}
 
 /**
  * Builds the instances for a list of placements.
@@ -132,6 +190,13 @@ export function buildScene(placements, ctx) {
   let stencil = -1;
   /** Drawing coords → canvas CSS px, for batching. @type {(x: number, y: number) => [number, number]} */
   let toCanvas = (x, y) => [x, y];
+  const keep = ctx.keep ?? null;
+  /** How many placements' rows were used again. */
+  let kept = 0;
+  /** The papers found for the placement being looked at, when it's kept. @type {number[][] | null} */
+  let quads = null;
+  /** What the placement being emitted asks the coverage map, when it's kept. @type {number[] | null} */
+  let asked = null;
 
   /** @param {number[]} v */
   function push(...v) {
@@ -174,7 +239,14 @@ export function buildScene(placements, ctx) {
     const [x0, y0] = toCanvas(cx - rx, cy - ry);
     const [x1, y1] = toCanvas(cx + rx, cy + ry);
     const key = `${ink.amounts.join()}|${ink.mode}|${ink.knockout ? 1 : 0}|${ink.overlap}|${ink.holdback}|${ink.pinned ? 1 : 0}`;
-    items.push({ ink: { ...ink, pinned }, key, start, count: n - start, box: [x0, y0, x1, y1] });
+    items.push({
+      ink: { ...ink, pinned },
+      key,
+      start,
+      count: n - start,
+      box: [x0, y0, x1, y1],
+      placement: placing,
+    });
   }
 
   /** @type {Emit} */
@@ -242,29 +314,12 @@ export function buildScene(placements, ctx) {
    * @returns {Xf} Its artwork → drawing transform.
    */
   function begin(pl) {
-    const art = pl.artwork;
     pinned = pl.pinned;
-    const { W, H, k, view } = ctx;
-    const unitScale =
-      INCHES[/** @type {keyof typeof INCHES} */ (art.units ?? "px")] /
-      INCHES[/** @type {keyof typeof INCHES} */ (pinned ? "px" : ctx.units)];
-    const s = unitScale * pl.scale * (pinned ? 1 : k);
-    const ox = -W / 2 + pl.x * (pinned ? 1 : k);
-    const oy = -H / 2 + pl.y * (pinned ? 1 : k);
-    toCanvas = pinned
-      ? (x, y) => [x + W / 2, y + H / 2]
-      : (x, y) => [(x + W / 2 - view.x * k) * view.zoom, (y + H / 2 - view.y * k) * view.zoom];
-    // Turns about the root frame's center (or the artwork's origin).
-    const root = art.items.length === 1 && art.items[0].type === "frame" ? art.items[0] : null;
-    const cx = root ? (root.x ?? 0) + root.w / 2 : 0;
-    const cy = root ? (root.y ?? 0) + root.h / 2 : 0;
-    const a = (pl.rotate ?? 0) * D2R;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    const t = xf(s, a, ox + s * (cx - (ca * cx - sa * cy)), oy + s * (cy - (sa * cx + ca * cy)));
+    const m = placementXf(pl, ctx);
+    toCanvas = m.toCanvas;
     clip = [0, 0, NO_CLIP, NO_CLIP, 0, 0];
     mask = [0, 0];
-    return t;
+    return m.t;
   }
 
   // What hides type (ADR-0017): solid rects that clear every drum under them (paper, or knocked
@@ -328,14 +383,38 @@ export function buildScene(placements, ctx) {
             inner.push(nx, ny);
           }
           cov.cover(pi, inner);
+          quads?.push(inner);
           papers++;
         }
       }
     }
   }
   placements.forEach((pl, pi) => {
+    const rev = /** @type {any} */ (pl).rev;
+    if (keep && typeof rev === "number") {
+      const e = keep.of.get(pl);
+      if (e && e.rev === rev) {
+        for (const q of e.covers) cov.cover(pi, q);
+        papers += e.covers.length;
+        return;
+      }
+      quads = [];
+    }
     const t = begin(pl);
     findCovers(pl.artwork.items, t, pi, { paper: { inks: {} }, ...pl.artwork.swatches });
+    if (quads)
+      keep?.of.set(pl, {
+        rev,
+        covers: quads,
+        rows: null,
+        count: 0,
+        items: [],
+        masks: [],
+        maskBase: 0,
+        asked: new Int32Array(0),
+        type: null,
+      });
+    quads = null;
   });
   let placing = 0;
   /**
@@ -344,17 +423,79 @@ export function buildScene(placements, ctx) {
    * @param {number[]} pts x, y, x, y…
    */
   function covered(pts) {
-    if (!papers) return false;
+    if (!papers && !asked) return false;
     const P = [];
     for (let i = 0; i < pts.length; i += 2) P.push(...toCanvas(pts[i], pts[i + 1]));
-    return cov.hidden(placing, P);
+    return cov.hidden(placing, P, asked);
+  }
+
+  /**
+   * Puts a placement's kept rows, items and masks in as they are, if they still hold: the coverage
+   * map answers what it asked as it did, and its stamps are still in the atlas.
+   * @param {Kept} e
+   * @param {number} pi
+   */
+  function again(e, pi) {
+    const rows = e.rows;
+    if (!rows) return false;
+    const q = e.asked;
+    for (let i = 0; i < q.length; i += 5)
+      if (cov.above(pi, q[i], q[i + 1], q[i + 2], q[i + 3]) !== (q[i + 4] === 1)) return false;
+    if (e.type && !ctx.noting?.again(e.type)) return false;
+    if ((n + e.count) * STRIDE > data.length) {
+      const d = new Float32Array(Math.max(data.length * 2, (n + e.count) * STRIDE));
+      d.set(data);
+      data = d;
+    }
+    if (e.masks.length) {
+      // Its rows point at its masks by where they sat among all masks: moved along if that changed.
+      const base = masks.length / MASK_FLOATS;
+      if (base !== e.maskBase) {
+        for (let o = 0; o < rows.length; o += STRIDE) if (rows[o + 34] > 0) rows[o + 33] += base - e.maskBase;
+        e.maskBase = base;
+      }
+      for (const v of e.masks) masks.push(v);
+    }
+    data.set(rows, n * STRIDE);
+    for (const it of e.items) {
+      it.start = n + it.rel;
+      it.placement = pi;
+      items.push(it);
+    }
+    n += e.count;
+    return true;
   }
 
   placements.forEach((pl, pi) => {
     placing = pi;
+    const e = keep?.of.get(pl) ?? null;
+    if (e && again(e, pi)) {
+      kept++;
+      return;
+    }
+    const row0 = n;
+    const item0 = items.length;
+    const mask0 = masks.length;
+    const noted = e ? (ctx.noting?.start() ?? null) : null;
+    asked = e ? [] : null;
     const t = begin(pl);
     const swatches = { paper: { inks: {} }, ...pl.artwork.swatches };
     walk(pl.artwork.items, t, { swatches, frame: pl.frame, root: true, stencil: -1 });
+    if (e) {
+      // Kept only if its type is settled: every stamp its own, in the atlas already.
+      const type = ctx.noting ? ctx.noting.end(noted) : {};
+      e.rows = type ? data.slice(row0 * STRIDE, n * STRIDE) : null;
+      if (type) {
+        e.count = n - row0;
+        e.items = /** @type {Kept["items"]} */ (items.slice(item0));
+        for (const it of e.items) it.rel = it.start - row0;
+        e.masks = masks.slice(mask0);
+        e.maskBase = mask0 / MASK_FLOATS;
+        e.asked = Int32Array.from(/** @type {number[]} */ (asked));
+        e.type = ctx.noting ? type : null;
+      }
+    }
+    asked = null;
   });
 
   /**
@@ -618,7 +759,7 @@ export function buildScene(placements, ctx) {
     );
   }
 
-  return { data: data.subarray(0, n * STRIDE), count: n, items, masks: Float32Array.from(masks) };
+  return { data: data.subarray(0, n * STRIDE), count: n, items, masks: Float32Array.from(masks), kept };
 }
 
 /** @param {number[]} box center x, y, half w, half h @param {number} angle */

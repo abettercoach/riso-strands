@@ -46,6 +46,19 @@ export function createCoverage(W, H, cell) {
     return lo <= hi ? [lo, hi] : null;
   }
 
+  /**
+   * Whether every cell of columns c0 to c1, rows r0 to r1 holds paper from a placement above
+   * `index`: a question hidden() noted, asked again.
+   * @param {number} index
+   * @param {number} c0 @param {number} c1 @param {number} r0 @param {number} r1
+   */
+  function above(index, c0, c1, r0, r1) {
+    if (!any) return false;
+    for (let r = r0; r <= r1; r++)
+      for (let c = c0; c <= c1; c++) if (top[r * cols + c] <= index) return false;
+    return true;
+  }
+
   return {
     cols,
     rows,
@@ -88,9 +101,11 @@ export function createCoverage(W, H, cell) {
      * (canvas px) that lies on the canvas.
      * @param {number} index
      * @param {number[]} pts x, y pairs
+     * @param {number[] | null} [note] Takes the question as asked of the cells, and its answer:
+     *   c0, c1, r0, r1, 1 or 0 (nothing for a box off the canvas: that isn't the map's question).
      */
-    hidden(index, pts) {
-      if (!any) return false;
+    hidden(index, pts, note) {
+      if (!any && !note) return false;
       let x0 = Infinity;
       let y0 = Infinity;
       let x1 = -Infinity;
@@ -110,10 +125,11 @@ export function createCoverage(W, H, cell) {
       const c1 = Math.min(cols - 1, Math.floor(x1 / cell));
       const r0 = Math.floor(y0 / cell);
       const r1 = Math.min(rows - 1, Math.floor(y1 / cell));
-      for (let r = r0; r <= r1; r++)
-        for (let c = c0; c <= c1; c++) if (top[r * cols + c] <= index) return false;
-      return true;
+      const yes = above(index, c0, c1, r0, r1);
+      if (note) note.push(c0, c1, r0, r1, yes ? 1 : 0);
+      return yes;
     },
+    above,
     /** For tests: the topmost placement covering each cell. */
     top,
   };

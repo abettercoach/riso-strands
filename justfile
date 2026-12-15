@@ -1,6 +1,7 @@
 # Every command for this project. Run `just` to list them. Tools come from mise (mise.toml);
 # the stack is ADR-0004.
 
+core := "packages/drumroll"
 lib := "packages/riso-strands"
 art := "packages/artwork"
 
@@ -15,6 +16,7 @@ setup:
 
 # Build the library (ESM + single file) and its type declarations
 build:
+    cd {{core}} && pnpm exec tsc -p tsconfig.json
     cd {{lib}} && node build.mjs && pnpm exec tsc -p tsconfig.json
     cd {{art}} && node build.mjs && pnpm exec tsc -p tsconfig.json
 
@@ -31,6 +33,7 @@ check: lint typecheck test
 
 # Run all tests: unit (node:test) and browser (Playwright, on a fresh build)
 test: build
+    cd {{core}} && node --test test/
     cd {{lib}} && node --test test/
     cd {{art}} && node --test test/
     cd {{lib}} && pnpm exec playwright test
@@ -42,6 +45,7 @@ lint:
 
 # Typecheck the JSDoc-typed sources
 typecheck:
+    cd {{core}} && pnpm exec tsc -p tsconfig.json
     cd {{lib}} && pnpm exec tsc -p tsconfig.json --noEmit
     cd {{art}} && pnpm exec tsc -p tsconfig.json --noEmit
 
@@ -76,6 +80,11 @@ fmt:
 # Speed benches on this machine's GPU: serves spikes/ at http://localhost:8766/ (not in CI)
 bench:
     cd spikes && python3 -m http.server 8766 --bind 127.0.0.1
+
+# Replay an app's recorded sessions (.devdata/captures) on engine builds, GPU-timed (not in CI).
+# e.g. just bench-app --engines=0.3.0-runs.13,head --app=<the app's public folder>
+bench-app *args:
+    node tools/bench-app/run.mjs {{args}}
 
 # Create or update the GitHub labels in .github/labels.txt (safe to re-run)
 labels:

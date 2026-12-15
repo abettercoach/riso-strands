@@ -1,5 +1,146 @@
 # Changelog
 
+## 0.3.0-fresh.6 (2026-12-15), side line (next/fresh): not a beta
+
+Runs on the fresh line: a placement printed as its own run, as a card printed separately and laid
+on the others. Everything the runs line (0.3.0-runs.13) printed, now drawn the fresh way, every
+frame whole. A run is given with `art.place(artwork, { run })` or `placement.move({ run })`:
+
+- `tint`, 0 to 1: every ink amount multiplied, as printing with less ink (it printed before too).
+- `inks`: its own ink on each drum, by name; the press's where it names none.
+- `screens`: its own screen on each drum: `kind`, ruling (`lpi`) and `angle`.
+- `registration`: its own misregistration on each drum: `offset` [x, y] and `rotation`.
+- `paper`: its own paper, a name from `riso.papers` or [r, g, b]; its overprints are measured on it.
+- `ownSheet: true`: its screens and texture sit on it, so its dots move, turn and scale with it.
+- Where placements meet, a pixel prints as the run of the top paper on it (a rect that clears
+  every drum). An overlay in some inks (a veil, a label) leaves the pixel to the card under it. A
+  run's ink stays on its own paper, also where its registration is the press's. Any number of
+  runs.
+
+Also:
+
+- `press.display.texture = "canvas"`: the paper's and the ink's texture held still on the canvas
+  and sized by the zoom, in place of sitting on the sheet with the screens.
+- `riso.artwork(press, { board })` throws, saying to remove it: every frame is drawn whole, which
+  is what the board did.
+- Artwork without runs prints as before, with the same shader sources as 0.3.0-fresh.5 (a test
+  holds them).
+
+Measured in an app on an iPhone 15, with the app's run features on (every card `tint` and
+`ownSheet`, every note `ownSheet`), the same scripted session of dragged cards, the run features
+switched on and off each second:
+
+- The time between the frames you see: 0.15 ms more a frame with them (95%: −0.04 to +0.35), over
+  77 seconds of moving cards. With a deck whose cards have their own inks and screens: 0.16 more
+  (−0.33 to +0.66). The budget was 1.5.
+- The work itself, with the GPU waited for each frame: about 1.2 ms more a frame at the usual zoom,
+  1.6 with cards in their own inks and screens. The frames hide most of it, so there is less room
+  left for what comes next.
+- How the print got there: each run is printed by its own draw with its values as uniforms, each
+  pixel by the run the marks plate gives it; the edge clip only in a band round each run's edges
+  (drawn as strips and corners), as it costs the iPhone at every pixel it runs on; programs found
+  by identity; a uniform sent only when it changes. Together, what runs add to the print's GPU
+  wait at the usual zoom went from about 3.5 ms to about 0.7 (separate measurements, added up).
+- To compare, internal switches: `art._runs` (false prints as if no placement had a run) and its
+  parts, and the `art._print…` probes.
+
+## 0.3.0-fresh.5 (2026-12-13), side line (next/fresh): not a beta
+
+Three changes that draw the same picture for less, now on. Nothing for an app to set.
+
+- Artwork rows are kept: a placement that hasn't changed keeps the rows it emitted, and only the
+  others are emitted again. Nothing is kept while the view moves.
+- The press puts the print onto the canvas with its own copy, in place of p5's `image()`.
+- The artwork's second pass has each pixel work out only what its own shape needs: the distance of
+  its kind, type's lookup for type only, a gradient's ramp where there is one, the clip only for a
+  shape that has one.
+- In an app on an iPhone 15, the same scripted session with these switched on and off each second:
+  - All three: a frame while cards move goes from 18.6 ms to 17.2 (54 a second to 58). Frames that
+    come late go from 49% to 31% at the usual zoom, from 57% to 35% zoomed in and from 37% to 15%
+    zoomed far out.
+  - Kept rows and the copy alone: 0.96 ms less a frame (the artwork's script from 3.2 ms to 2.3).
+  - The second pass alone: about 2 ms less a frame zoomed in; at the usual zoom between nothing
+    and 0.6 ms.
+  - The same picture: on the phone 0 of 26.2 million bytes of the plates differ at four zooms, and
+    0 of 9.8 million bytes of the canvas, in every run.
+- Two things a sketch could notice. The copy leaves the canvas's depth buffer cleared, where p5's
+  `image()` left a plane in it: this shows only if a sketch draws in 3D onto the canvas after the
+  print. And where the print is stretched to the canvas, a value halfway between two bytes can
+  round the other way from p5's by one step on some GPUs (none on that phone).
+- To compare, each has an internal switch: `art._reuse`, `press._bare`, `art._own` (false is the
+  old way).
+
+## 0.3.0-fresh.4 (2026-12-13), side line (next/fresh): not a beta
+
+- The print costs less zoomed far out. Where an edge effect doesn't show (the wander under zoom
+  0.4, the ragged edge once it has faded out, at about zoom 0.125), its noise field is read at one
+  point of the noise in place of all over it. What is read is multiplied by a strength of 0 either
+  way, so the print comes out byte for byte the same; reading the noise far apart from pixel to
+  pixel is what the print cost zoomed out.
+  - In an app on an iPhone 15, the same scripted session with this switched on and off each
+    second, zoomed far out (zoom 0.13 and under): the wait for the GPU after the print went from
+    13.0 ms to 6.2, a frame while cards move from 20.4 ms to 16.9, and frames that come late from
+    74% to 30%. At the usual zoom and zoomed in nothing changes. On the phone 0 bytes of the print
+    differ at six zooms, in four runs.
+- The README's Speed section says how a sketch asks p5 for a plain canvas (not multisampled, not
+  kept after it is shown): 1.4 to 1.9 ms of a 20 ms frame on that phone.
+- Built and off, nothing for an app to set: the press's own copy of the print onto the canvas, and
+  artwork rows kept for placements that haven't changed.
+
+## 0.3.0-fresh.3 (2026-12-12), side line (next/fresh): not a beta
+
+- A card's paper that the first artwork pass can finish isn't shaded again. A paper (a knockout
+  that clears every drum) that is whole, plain and not clipped is settled by pass 1 inside its
+  inset, so pass 2 skips it there, and skips what its placement drew under it (a card's shadow).
+  Every plate comes out byte for byte the same.
+  - In an app on an iPhone 15, the same scripted session with this switched on and off each
+    second: dragging cards ran at 49 frames a second with it and 44 without; the same second of
+    the session took 2.2 ms a frame less (the median; less in 19 of 22 seconds); the wait for the
+    GPU after the artwork was drawn went from 8.5–9.2 ms to 6.5–6.9. Pass 2 shades 37 to 42% fewer
+    pixels on that app's frames.
+- Fixed (since 0.3.0-fresh.1): a paper that clears less than its rect (clipped by its frame,
+  masked, cut with a pattern, or held back past its corners) hid what was behind it where it
+  cleared nothing. Pass 1 now takes only papers that clear all of their rect.
+
+## 0.3.0-fresh.2 (2026-12-12), side line (next/fresh): not a beta
+
+- Printed from plates, nothing is baked: the texture fields that don't boil (paper texture, tooth,
+  ragged edges, pinholes) are read from the noise texture on every print, as the ones that boil
+  are, instead of from textures baked around the view and baked again when the view left them or
+  crossed a zoom step (the still-fields ADR, proposed). A field that doesn't boil holds still as
+  before: its place doesn't change from pull to pull.
+  - In an app on an iPhone 15, against 0.3.0-fresh.1: zooming went from 27 to 41 frames a second,
+    frames over 42 ms while zooming from 23% to 0.6%, the slowest print step from 98 to 21 ms. The
+    print baked again twice a second while zooming before, 57 ms each time.
+  - The fine grain of the ink's texture lands differently pixel by pixel (a baked field is a
+    resampled copy of the live one); the look is the same. On a 400 × 240 test page at 1× with every
+    effect on, 2 to 12% of pixels differ from the baked print by more than 2 levels, up to 3% by
+    more than 16; in an app at 2× (on a Mac) no more pixels differ from the press's own print than
+    with the bake: about 250 of 2.46 million either way.
+  - The press's own print (drums drawn into with p5) bakes as before.
+
+## 0.3.0-fresh.1 (2026-12-12), side line (next/fresh): not a beta
+
+- Artwork is drawn onto plates, every ink in one pass (drumroll's artwork passes: one plate per
+  ink and one for the marks, drawn at once), instead of each drum in a pass of its own; pixels a
+  later placement's paper hides are skipped. The press prints straight from the plates with
+  drumroll's print. The API is unchanged, and so is what a sketch can do: a drum's own buffer
+  (`drum.framebuffer`, `drum.marks`) gets its plate when something reads it or draws into the drum,
+  and the press then prints the drums as before.
+  - Same picture in an app (5 inks, on a Mac): about 250 of 2.46 million pixels differ by more than
+    2 levels, drawn drum by drum against drawn onto plates. Each drum's ink and cut mark come out
+    the same but for a pixel or two on the edge of type.
+  - In an app on an iPhone 15, against 0.2.0-beta.5: moving cards went from 20 to 42 frames a
+    second, frames over 42 ms from 29% to 0.4%, a redrawn frame from 32 to 20 ms (the artwork's GPU
+    time from 17 to 8 ms, script from 7 to 5).
+  - With dot screens the print differs from the press's own at the edges of dots: on a 400 × 240
+    test page at 1×, 23% of pixels by more than 2 levels, 0.2% by more than 32. It looks the same;
+    the cause isn't isolated.
+  - Where the GPU can't draw that many plates at once (fewer draw buffers than inks plus one), each
+    drum is drawn in a pass of its own, as before.
+- An arrowhead pointing right or down and right prints as a triangle. Drawn drum by drum, its
+  whole box was filled; it still is where drums are drawn that way.
+
 ## 0.2.0-beta.5 (2026-12-07)
 
 - Artwork draws each drum's ink and its marks layer in one pass (two outputs, each blended its own

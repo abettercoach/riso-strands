@@ -142,7 +142,13 @@ test("more type on screen than the atlas holds at any size: it settles, and only
 }) => {
   const r = await sketch(
     page,
-    `const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
+    `// Which words take the atlas first, and at what level, depends on the frame's milliseconds for
+     // setting stamps as well as its count: on a slow machine most words are set small first and
+     // all fit, so none print as bars. With the clock held, the count alone decides.
+     const now = performance.now;
+     const t = now.call(performance);
+     performance.now = () => t;
+     const press = riso.createPress(p, { inks: ["black"], screens: "solid", effects: false, units: "px" });
      const doc = (items) => ({ schema: "riso-artwork", version: 1, units: "px", items });
      const word = (x, y, i) => ({ type: "text", x, y, w: 120, h: 60, text: "Wg" + i, size: 40, inks: { 0: 1 } });
      const art = riso.artwork(press, { atlasSize: 256 });
@@ -151,13 +157,19 @@ test("more type on screen than the atlas holds at any size: it settles, and only
      return (async () => {
        let draws = 0;
        while (draws < 200 && (draws === 0 || art.stats.pending)) { art.draw(); draws++; await tick(); }
-       return { settled: !art.stats.pending, draws, bars: art.type.stats.bars };
+       const bars = art.type.stats.bars;
+       // Stamps made ahead between frames, for more type placed, leave the last frame's readout.
+       art.place(doc([word(1000, 1000, 99)]));
+       await art.type.ahead();
+       performance.now = now;
+       return { settled: !art.stats.pending, draws, bars, barsAfterAhead: art.type.stats.bars };
      })();`,
   );
   expect(r.settled).toBe(true);
   expect(r.draws).toBeLessThan(200);
   expect(r.bars).toBeGreaterThan(0);
   expect(r.bars).toBeLessThan(40);
+  expect(r.barsAfterAhead).toBe(r.bars);
 });
 
 test("a letter bigger than the atlas is set in tiles, so the type beside it stays sharp", async ({

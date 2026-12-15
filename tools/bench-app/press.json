@@ -1,0 +1,19 @@
+{
+  "note": "The press an app's recorded sessions printed with (its deck's settings, 2026-12-08): four drums, every effect a deck sets, boiling 'subtle' (8 pulls a second).",
+  "inks": ["black", "black", "black", "black"],
+  "paper": "natural",
+  "screens": ["dot", "line", "grain", "line"],
+  "seed": 11,
+  "display": { "quality": "full", "ppi": 96 },
+  "drums": [
+    { "angle": 45, "lpi": 28, "density": 1.5, "offset": [0, 0] },
+    { "angle": 15, "lpi": 28, "density": 1, "offset": [0.35, -0.22] },
+    { "angle": 0, "lpi": 28, "density": 1, "offset": [-0.28, 0.3] },
+    { "angle": 29, "lpi": 29, "density": 1.5, "offset": [0.18, 0.2] }
+  ],
+  "registration": 0.25,
+  "effects": { "drift": 0.1, "edges": 1, "mottle": false, "paperTexture": 0.5, "pinholes": 0.25, "streaks": 0.1, "tooth": 0.35 },
+  "boil": { "rate": 8, "registrationScale": 0.2, "pinholes": 0.12, "streaks": 0.1, "drift": 0.1, "mottle": 0 },
+  "defaultFont": "Space Grotesk",
+  "atlasSize": 4096
+}

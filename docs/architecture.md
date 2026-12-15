@@ -63,7 +63,9 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
   the ink boils (pinholes, streaks, drift, mottle) and the paper and edges don't. `press.seed`
   makes the texture repeatable.
 - Edges also wander on the paper (part of `edges`, about 0.065 mm at full strength), shown by zoom
-  as above.
+  as above. Where the wander or the ragged edge doesn't show, the print reads its noise field at
+  one point in place of all over the noise: the same print, without what reading the noise far
+  apart from pixel to pixel costs zoomed out.
 - Experimental until M4.
 
 ## Artwork *(ADR-0011, `docs/artwork-schema.md`)*
@@ -153,16 +155,20 @@ Background: `reference/riso-handoff/HANDOFF.md` and `docs/notes/engines-and-opti
    Tried and set aside (ADR-0014, ADR-0015): masters made on change, on the paper and finer than
    the screen. The look was right; full redraws cost 40–70 ms. The preview code was removed
    (#126, ADR-0016). Findings: `spikes/09-stencil/README.md`.
-4. **Texture effects come from textures, not `noise()`.** Fields that don't boil are baked with
-   p5's `noise()` in sheet space, at a power-of-two scale at or below the view's zoom, over the
-   view plus a margin; they're baked again when the view leaves that area, crosses a zoom step,
-   or the seed changes. Everything that depends on where the canvas sits on the sheet (screen
+4. **Texture effects come from textures, not `noise()`.** Every field reads a tileable noise
+   texture (generated on the GPU at startup); one that boils is moved each pull, one that doesn't
+   stays where it is. Everything that depends on where the canvas sits on the sheet (screen
    phases, noise offsets, misregistration) is folded into uniforms on the CPU in double precision,
-   so the print is the same far from the origin as near it. Fields that boil read a tileable noise
-   texture (generated on the GPU at startup), moved each pull. A static effect set to boil moves
-   from the bake to the noise texture, which costs a rebuild and about 3× the shader time.
-   3 drums at 1080p with every effect: 0.38 ms on the M5 Pro (no effects: 0.17 ms).
-   *(ADR-0003, spike 05)*
+   so the print is the same far from the origin as near it.
+   - **Printed from plates** (artwork, drumroll's print): nothing is baked. On an iPhone 15 a print
+     costs 1.4 ms with every field read live against 1.6–2.0 baked, and each bake cost 25–45 ms,
+     twice a second while zooming. *(the still-fields ADR)*
+   - **The press's own print** (drums drawn with p5) still bakes the fields that don't boil, with
+     p5's `noise()` in sheet space, at a power-of-two scale at or below the view's zoom, over the
+     view plus a margin; they're baked again when the view leaves that area, crosses a zoom step,
+     or the seed changes. There, a static effect set to boil moves from the bake to the noise
+     texture, which costs a rebuild and about 3× the shader time. 3 drums at 1080p with every
+     effect: 0.38 ms on the M5 Pro (no effects: 0.17 ms). *(ADR-0003, spike 05)*
 5. **Export renders in tiles** sized from the device's limits, read back per tile. *(ADR-0003)*
 
 ## Pieces
