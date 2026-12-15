@@ -376,6 +376,27 @@ const END = `  if (fs > 2.5) {
   // A knockout fades with the object's gradient: it takes away as much as the object puts down.
   float mk = m * mix(1.0, ramp, uAlphaRamp);
 `;
+// A placed picture (images draft): a rect whose tone comes from its separation (one channel of
+// ink amounts), at the instance's texture coordinates (8–11, which only glyphs use otherwise).
+// Read once, first thing in main(), so the read's derivatives come from uniform control flow.
+const PICTURE_READ = `  // The picture's tone: its separation at this point of its box (past the box, a grow band
+  // repeats the edge of what shows).
+  float picture = texture(uImage, mix(g2.xy, g2.zw, clamp((wp - g0.yz) / max(vec2(g0.w, g1.x), vec2(0.000001)), 0.0, 1.0))).r;
+`;
+const PICTURE_TONE = `  ramp = ramp * picture;
+`;
+/**
+ * A picture separated into several inks: each texture read once at this point of its box.
+ * @param {1 | 2} textures
+ */
+const packedRead = (
+  textures,
+) => `  // The picture's ink amounts, four an RGBA texture: its separation at this point of its box (past
+  // the box, a grow band repeats the edge of what shows).
+  vec2 puv = mix(g2.xy, g2.zw, clamp((wp - g0.yz) / max(vec2(g0.w, g1.x), vec2(0.000001)), 0.0, 1.0));
+  vec4 picture = texture(uImage, puv);
+${textures === 2 ? "  vec4 picture1 = texture(uImage1, puv);\n" : ""}`;
+
 /** A part one level deeper. */
 const deeper = (/** @type {string} */ part) => part.replace(/^(?=.)/gm, "  ");
 
@@ -394,20 +415,28 @@ const deeper = (/** @type {string} */ part) => part.replace(/^(?=.)/gm, "  ");
  * `from`, `plates`, `marks`: a group of the plates where the GPU can't take them all in one draw
  * (drawing.js): ink plates `from` to `from + plates - 1` at locations 0 on, and the marks plate
  * after them if `marks`.
+ *
+ * `image`: for draws of a placed picture only (either form): the tone is also multiplied by one
+ * read of `uImage`. Without it the source is what it was, character for character. A number
+ * instead of true: the picture's separation holds an amount for each ink, packed as the print
+ * packs plates (ink j in texture j >> 2, channel j & 3) in that many textures, 1 or 2 (`uImage`,
+ * `uImage1`): read once each, first thing, and each ink's tone multiplied by its own.
  * @param {number} inks
- * @param {{own?: boolean, runs?: boolean, from?: number, plates?: number, marks?: boolean}} [o]
+ * @param {{own?: boolean, runs?: boolean, from?: number, plates?: number, marks?: boolean, image?: boolean | 1 | 2}} [o]
  */
 export function shapeFragment(
   inks,
-  { own = false, runs = false, from = 0, plates = inks, marks = true } = {},
+  { own = false, runs = false, from = 0, plates = inks, marks = true, image = false } = {},
 ) {
+  const packed = typeof image === "number" ? image : 0;
   let outs = "";
   let writes = "";
   const tint = runs ? " * vTint" : "";
   for (let l = 0; l < plates; l++) {
     const j = from + l;
     outs += `layout(location = ${l}) out vec4 o${l};\n`;
-    writes += `  o${l} = vec4(uAmount[${j}] * ramp${tint} * mk, cutMark * mk, 0.0, mk) * uOn[${j}];\n`;
+    const mine = !packed ? "" : j < 4 * packed ? ` * picture${j >> 2 || ""}.${"rgba"[j & 3]}` : " * 0.0";
+    writes += `  o${l} = vec4(uAmount[${j}] * ramp${mine}${tint} * mk, cutMark * mk, 0.0, mk) * uOn[${j}];\n`;
   }
   if (marks) {
     outs += `layout(location = ${plates}) out vec4 oMarks;\n`;
@@ -422,7 +451,7 @@ uniform float uSpread;
 uniform float uAlphaRamp;
 uniform sampler2D uAtlas;
 uniform sampler2D uMasks;
-in vec2 wp;
+${image ? "uniform sampler2D uImage;\n" : ""}${packed === 2 ? "uniform sampler2D uImage1;\n" : ""}in vec2 wp;
 in vec2 wq;
 flat in vec4 g0;
 flat in vec4 g1;
@@ -546,19 +575,21 @@ float cutPattern(float code, vec2 qq, vec4 f0, vec4 f1, vec2 half_, float dist, 
 }
 float sel(float k, float i) { return 1.0 - step(0.5, abs(k - i)); }
 `;
+  const read = packed ? packedRead(packed) : image ? PICTURE_READ : "";
+  const tone = image && !packed ? PICTURE_TONE : "";
   if (!own)
     return `${top}void main() {
-  float grow = uGrow;
+${read}  float grow = uGrow;
   float px = uPx;
 ${clipPart("cos(c1.x)", "sin(c1.x)")}${MASKS}${SHAPE}${RECT}${ELLIPSE}${INSET}${RECT_LINE}${ELLIPSE_LINE}${SEGMENT}${TRIANGLE}  float d = dRect * sel(k, 0.0) + dEll * sel(k, 1.0) + dSeg * sel(k, 2.0) + dTri * sel(k, 3.0)
     + dRectLine * sel(k, 5.0) + dEllLine * sel(k, 6.0);
 ${EDGE}${TYPE}  float m = mix(hard, soft, thin);
   m = mix(m, glyphCut, sel(k, 4.0)) * g1.w;
 ${FILL}${GRADIENT}${FILLS}  float ramp = ${RAMP};
-${END}${writes}}
+${tone}${END}${writes}}
 `;
   return `${top}void main() {
-  float grow = uGrow;
+${read}  float grow = uGrow;
   float px = uPx;
   // A shape without a clip has both half-sizes at 1e9 or more: a box that never cuts. Any other
   // clip is worked out, as the plain form does.
@@ -589,6 +620,6 @@ ${FILL}${FILLS}  float ramp = 1.0;
   if (isGrad > 0.5) {
 ${deeper(GRADIENT)}    ramp = ${RAMP};
   }
-${END}${writes}}
+${tone}${END}${writes}}
 `;
 }

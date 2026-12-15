@@ -1,10 +1,13 @@
 # ADR-NNNN: Placed images, separated when they change
 
 - **Status:** Draft, proposed, not accepted (2026-12-13). Three points are decided by the owner
-  (below); the rest waits for the owner
+  (below); the rest waits for the owner. Work paused on 2026-12-14: where it stands, what was
+  built and what comes next are in `docs/notes/images.md`
 - **Deciders:** Owner
-- **Evidence:** none measured yet for images. Figures quoted are from the phone sessions behind the
-  lean print and the merged-draws test, and from the WebKit bugs named under "Video and camera"
+- **Evidence:** the frame cost of a picture on every card, in each style built, measured on an
+  iPhone (under "The frame budget is a gate"); the best match reference's numbers (under "Best
+  match"). Other figures are from the phone sessions behind the lean print and the merged-draws
+  test, and from the WebKit bugs named under "Video and camera"
 
 ## Context
 The owner wants pictures in artwork, with the range of Spectrolite's "RISO-ify": each colour
@@ -36,9 +39,11 @@ one ink, stills only (as ADR-0007 already said of them). The rule behind it: wor
 view happens per frame; work that depends only on the artwork happens when the artwork changes. The
 baked still fields were dropped because they were redone on zoom and pan; a separation never is.
 
-**2. Drawing: one new kind in pass 2.** Kind 7, "image": a box with a corner radius like a rect, its
-texture coordinates in the instance slots type uses for glyphs (8–11). It reads the separation once
-per pixel and writes each ink's amount to its plate. Other kinds carry one amount per ink per draw;
+**2. Drawing: a variant of the rect in pass 2.** As built: an image is a rect (with its corner
+radius) whose tone is one read of its separation, first thing in `main()`, its texture coordinates
+in the instance slots type uses for glyphs (8–11). The read is a shader variant used only by draws
+that have a picture, so every other draw keeps its shader source character for character; no new
+kind was needed. (The first proposal was a kind 7.) It writes each ink's amount to its plate. Other kinds carry one amount per ink per draw;
 an image's amounts vary per pixel. The batching key gains the texture: one texture, so one draw, per
 image at first (draws are cheap on the phone: merging 75–151 draws into one saved at most 0.8 ms), a
 texture array later if counts grow. Mipmaps are required: reading a texture far apart from pixel to
@@ -59,8 +64,9 @@ objects share pictures and limits can be enforced. The object:
 that still make sense (`rotate`, `name`, `locked`, `stencil`, `mode`, `knockout`, `overlap`).
 `fit` is `"cover"`, `"contain"` or `"stretch"`. Trapping for posterized images is the existing
 `overlap`. `separation` holds `style`, then common settings (`inks`, `density`, `brightness`,
-`contrast`, `invert`), then the style's own: posterize bands (an ink and a lower bound each, in any
-order), the channels map, the dither method.
+`contrast`, `invert`), then the style's own: posterize bands (an ink and a lower bound each, sorted
+by their bounds, the first at 0: the list reads as the tone scale does), the channels map with a
+strength per channel, the dither method. `density` may be a map by swatch.
 
 ## Names, and where they come from
 | Name | Meaning | Source |
@@ -90,6 +96,24 @@ per image with a pyramid; the neighbour term is this design's stand-in and is un
 as for the colour model: the Python reference in `tools/color-data` first, fixtures, then the JS port
 tested against them. Approximate by nature: a match is the closest the chosen inks can print.
 
+The reference (`tools/color-data/best_match.py`) tested the neighbour term. A penalty toward solved
+neighbours was not enough on its own. With five inks (yellow, fluorescent pink, teal, blue, black) it
+still left jumps of a whole ink between neighbours, where teal and blue + yellow print near-equal
+greens. Two changes made it hold:
+- **Coarse to fine (Stollnitz's pyramid, on the table):** the 3-point grid is solved from several
+  starts, and each finer grid (5, 9, 17, 33) starts from the one before. It is pulled toward that
+  start (λ = 10 ΔE76² an amount²) and toward its neighbours (2 passes).
+- **A robust colour loss** (Cauchy, scale 2 ΔE76): out of gamut, the colour no longer flips between
+  near-equal answers.
+
+Five inks, against solving each point alone:
+- jumps over 0.2: 4.5% → 0.18% of neighbour pairs;
+- largest jump: 1.0 → 0.42;
+- ΔE2000 in gamut: mean 0.07 → 0.10, 95th percentile 0.65 → 0.74.
+
+Targets are media-relative (white is the paper). Equal answers, such as five black drums, resolve one
+way: a 0.001 preference for less ink on later drums.
+
 ## Loading and limits (proposed)
 - Decode off the frame (`createImageBitmap` with resize, iOS 15 and later), shrink at import to what
   the print can show (a cap on the long side; the original kept only for 600 dpi export, not built
@@ -114,8 +138,13 @@ video frames to WebGL textures on iOS (6.9 ms on an iPhone 12 Pro, bug 226830; a
 the phone before promising a frame rate.
 
 ## The frame budget is a gate
-Each slice gets an on/off run of the same scripted session on the phone before it merges. Estimate on
-record, unmeasured: an image on every card face costs 0.5–1 ms a frame at the usual zoom.
+Each slice gets an on/off run of the same scripted session on the phone before it merges. The
+estimate on record beforehand was 0.5–1 ms a frame at the usual zoom for an image on every card.
+Measured (2026-12-13/14, an app's scripted session, 19 cards each with its own 512 × 384 picture,
+flipped each second; budget at most 0.5 ms at the usual zoom, 1.0 zoomed in): style ink −0.24 to
++0.40 ms at the usual zoom over three series; posterize into five drums +0.14 and +0.19;
+channels into four +0.01; zoomed in +0.24 to +0.88. Every style is within the budget, and an
+artwork without pictures pays nothing measurable. Details in `docs/notes/images.md`.
 
 ## What it touches in earlier decisions
 - **"No separation cache"** (the drumroll draft, decision 3) is about the artwork's plates: they are
@@ -142,6 +171,7 @@ record, unmeasured: an image on every card face costs 0.5–1 ms a frame at the 
 - Best match brings an inverse colour model, approximate, with its own reference and fixtures.
 
 ## Open for the owner
+The full list, with best match's own questions, is in `docs/notes/images.md`.
 - The public names above.
 - The default style on import, and the default total ink limit.
 - Whether a picture's bytes travel inside the artwork (`data:` URL) or beside it (an app's concern).

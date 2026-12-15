@@ -5,7 +5,7 @@ export const SCHEMA = "riso-artwork";
 export const VERSION = 1;
 
 export const SHAPES = /** @type {const} */ (["rect", "ellipse", "triangle", "line"]);
-export const TYPES = /** @type {const} */ ([...SHAPES, "text", "group", "frame"]);
+export const TYPES = /** @type {const} */ ([...SHAPES, "text", "group", "frame", "image"]);
 export const MODES = /** @type {const} */ (["cover", "add", "invert"]);
 export const PATTERNS = /** @type {const} */ ([
   "lines",
@@ -23,6 +23,16 @@ export const PATTERNS = /** @type {const} */ ([
   "spiral",
   "waves",
 ]);
+/** How a picture fills its box (proposed, images draft). */
+export const FITS = /** @type {const} */ (["cover", "contain", "stretch"]);
+/** Separation styles this version reads (proposed; "match" and dithers to come). */
+export const STYLES = /** @type {const} */ (["ink", "posterize", "channels"]);
+/** Bands a posterized picture may have. */
+export const MAX_BANDS = 8;
+/** The most drums a press has (drumroll's MAX_DRUMS; the schema imports nothing). */
+export const MAX_DRUMS = 6;
+/** The process channels a picture splits into (style "channels"). */
+export const CHANNELS = ["c", "m", "y", "k"];
 /** Patterns that grow from a point (`origin`). */
 export const FROM_POINT = new Set(["rings", "rays", "ripple", "spiral", "fingerprint"]);
 
@@ -36,6 +46,23 @@ export const LIMITS = {
   /** Positions and sizes within ± this many root-frame sizes (or `extent` units without a frame). */
   span: 16,
   extent: 100000,
+  // Pictures (proposed, images draft; the numbers are provisional).
+  /** Pictures in the artwork's `images`. */
+  images: 32,
+  /** Pixels of one picture: as the artwork says (`width` × `height`), and decoded on loading. */
+  imagePixels: 16777216,
+  /** Pixels of all the artwork's pictures, as it says (and loading holds a picture to it). */
+  imagePixelsTotal: 33554432,
+  /** Distinct separations: a picture with one set of settings, however often it's placed. */
+  separations: 16,
+  /** Pixels of all the separations, each at its picture's size once shrunk to `imageSide`. */
+  separationPixels: 16777216,
+  /** Bytes of a picture: a `data:` URL's characters, or what loading fetches. */
+  imageBytes: 8388608,
+  /** The long side a picture is shrunk to on loading, pixels. */
+  imageSide: 2048,
+  /** Pictures from http(s) or relative URLs; false allows only `data:` URLs. */
+  imageUrls: true,
 };
 
 /** Defaults for fields left out (the renderer applies them; parsing doesn't write them). */
@@ -56,10 +83,12 @@ export const DEFAULTS = {
   wrap: true,
   pattern: { angle: 45, spacing: 8, weight: 0.4, origin: [0.5, 0.5], strands: 1, gaps: 0 },
   clip: true,
+  fit: "cover",
+  separation: { density: 1, brightness: 0, contrast: 0, invert: false },
 };
 
 const KNOWN = {
-  artwork: ["schema", "version", "units", "name", "swatches", "items"],
+  artwork: ["schema", "version", "units", "name", "swatches", "images", "items"],
   common: [
     "type",
     "swatch",
@@ -115,6 +144,36 @@ const KNOWN = {
     "stencil",
   ],
   mask: ["type", "x", "y", "w", "h", "corner", "rotate", "points"],
+  // Not all the common fields: an image's ink comes from its separation.
+  image: [
+    "type",
+    "name",
+    "rotate",
+    "locked",
+    "stencil",
+    "mode",
+    "knockout",
+    "overlap",
+    "image",
+    "x",
+    "y",
+    "w",
+    "h",
+    "fit",
+    "corner",
+    "separation",
+  ],
+  separation: [
+    "style",
+    "inks",
+    "bands",
+    "channels",
+    "strength",
+    "density",
+    "brightness",
+    "contrast",
+    "invert",
+  ],
 };
 
 /**
@@ -170,6 +229,15 @@ export function parse(input, options = {}) {
     textTotal: 0,
     /** @type {Set<string>} */
     swatchIds: new Set(["paper"]),
+    /** Each swatch's ink keys. @type {Map<string, string[]>} */
+    swatchInks: new Map(),
+    /** @type {Set<string>} */
+    imageIds: new Set(),
+    /** Each image id's src and declared size. @type {Map<string, {src: string, w: number, h: number}>} */
+    imageSizes: new Map(),
+    /** Distinct separations (settings and src): their pixels. @type {Map<string, number>} */
+    separations: new Map(),
+    separationPixels: 0,
     span: limits.extent,
   };
   const out = untrusted ? {} : { ...src };
@@ -203,10 +271,12 @@ export function parse(input, options = {}) {
         keep.inks = inks(ctx, `swatches.${id}.inks`, s.inks ?? {});
         sw[id] = keep;
         ctx.swatchIds.add(id);
+        ctx.swatchInks.set(id, Object.keys(keep.inks ?? {}));
       }
       out.swatches = sw;
     }
   }
+  if (src.images !== undefined) out.images = images(ctx, src.images);
   if (!Array.isArray(src.items)) err(ctx, "items", "must be a list of objects");
   else {
     // Untrusted positions stay within a span of the root frame's size, or a fixed extent.
@@ -266,7 +336,7 @@ function object(ctx, path, o, depth) {
   /** @type {Record<string, any>} */
   const out = ctx.untrusted ? { type: t } : { ...o };
   const K = /** @type {Record<string, string[]>} */ (KNOWN);
-  const known = t === "group" || t === "frame" ? K[t] : [...K.common, ...K[t]];
+  const known = t === "group" || t === "frame" || t === "image" ? K[t] : [...K.common, ...K[t]];
   if (ctx.untrusted) {
     for (const k of Object.keys(o))
       if (!known.includes(k)) warn(ctx, `${path}.${k}`, "unknown field dropped");
@@ -313,6 +383,8 @@ function object(ctx, path, o, depth) {
       : err(ctx, P("items"), "must be a list") || [];
     return out;
   }
+
+  if (t === "image") return image(ctx, path, o, out);
 
   // Printed objects: ink fields.
   if (o.swatch !== undefined) out.swatch = swatchRef(ctx, P("swatch"), o.swatch);
@@ -386,6 +458,288 @@ function text(ctx, path, o, out) {
       out.outline = ol;
     }
   }
+}
+
+/**
+ * The artwork's pictures: id → { src, width, height }.
+ * @param {any} ctx @param {any} v
+ */
+function images(ctx, v) {
+  if (!isObject(v)) return err(ctx, "images", "must be an object of image ids");
+  /** @type {Record<string, any>} */
+  const out = {};
+  let total = 0;
+  let count = 0;
+  for (const [id, im] of Object.entries(v)) {
+    const path = `images.${id}`;
+    // (Set on an object, it would be its prototype, not an entry: refused, like any id it can't be.)
+    if (id === "__proto__") {
+      err(ctx, path, '"__proto__" can\'t be an image id');
+      continue;
+    }
+    if (count++ >= ctx.limits.images) {
+      err(ctx, "images", `at most ${ctx.limits.images} images`);
+      break;
+    }
+    if (!isObject(im)) {
+      err(ctx, path, "must be { src, width, height }");
+      continue;
+    }
+    const keep = ctx.untrusted ? {} : { ...im };
+    const problem = typeof im.src === "string" ? srcProblem(im.src, ctx.limits) : "must be a string";
+    if (problem) err(ctx, `${path}.src`, problem);
+    keep.src = im.src;
+    for (const k of ["width", "height"]) {
+      if (!Number.isInteger(im[k]) || im[k] < 1) err(ctx, `${path}.${k}`, "must be a whole number of pixels");
+      keep[k] = im[k];
+    }
+    const px = (Number(im.width) || 0) * (Number(im.height) || 0);
+    if (px > ctx.limits.imagePixels) err(ctx, path, `more than ${ctx.limits.imagePixels} pixels`);
+    total += px;
+    if (total > ctx.limits.imagePixelsTotal && total - px <= ctx.limits.imagePixelsTotal)
+      err(ctx, path, `more than ${ctx.limits.imagePixelsTotal} pixels of images in all`);
+    out[id] = keep;
+    ctx.imageIds.add(id);
+    ctx.imageSizes.set(id, { src: im.src, w: Number(im.width) || 0, h: Number(im.height) || 0 });
+  }
+  return out;
+}
+
+/**
+ * A swatch's density in a separation: a number for all, or a map by swatch id (own keys only; 1
+ * for a swatch it leaves out).
+ * @param {any} s @param {string} id
+ */
+export function densityOf(s, id) {
+  const d = s.density ?? DEFAULTS.separation.density;
+  return isObject(d) ? (Object.hasOwn(d, id) ? d[id] : 1) : d;
+}
+
+/**
+ * The settings a separation depends on, as a key: a picture with equal keys is one separation.
+ * The one key, for the limits when parsing and for what run time holds. Style "ink": the ink is
+ * the draw's, not the separation's, but its density is the separation's (a map resolved for its
+ * swatch).
+ * @param {any} s
+ */
+export function separationKey(s) {
+  const d = DEFAULTS.separation;
+  const density =
+    s.style === "ink"
+      ? densityOf(s, s.inks?.[0])
+      : isObject(s.density)
+        ? JSON.stringify(s.density)
+        : (s.density ?? d.density);
+  const key = `${s.style}|${density}|${s.brightness ?? d.brightness}|${s.contrast ?? d.contrast}|${!!(s.invert ?? d.invert)}`;
+  return s.style === "ink"
+    ? key
+    : `${key}|${JSON.stringify([s.bands ?? null, s.channels ?? null, s.strength ?? null])}`;
+}
+
+/**
+ * The textures a separation holds: one for style "ink"; for styles of several inks, one per four
+ * drums up to the highest its swatches name. An ink named rather than numbered may be on any drum:
+ * counted as the last (MAX_DRUMS); a drum past it is drawn by nothing, and isn't separated.
+ * @param {any} sep @param {(id: string) => string[]} inksOf A swatch's ink keys.
+ */
+export function separationTextures(sep, inksOf) {
+  if (sep.style === "ink") return 1;
+  const ids = [
+    ...(sep.bands ?? []).map((/** @type {any} */ b) => b?.ink),
+    ...Object.values(sep.channels ?? {}),
+  ].filter((id) => typeof id === "string");
+  let top = 0;
+  for (const id of ids)
+    for (const k of inksOf(id)) {
+      const drum = /^\d+$/.test(k) ? Number(k) : MAX_DRUMS - 1;
+      if (drum < MAX_DRUMS) top = Math.max(top, drum + 1);
+    }
+  return Math.max(1, Math.ceil(top / 4));
+}
+
+/**
+ * A picture's size once loading has shrunk it so its long side is at most `side`.
+ * @param {number} w @param {number} h @param {number} side
+ */
+export function shrunk(w, h, side) {
+  const long = Math.max(w, h);
+  if (long <= side) return [w, h];
+  const k = side / long;
+  return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+}
+
+/**
+ * Counts an image object's separation against the limits, once per picture and settings.
+ * @param {any} ctx @param {string} path @param {string} id @param {any} sep
+ */
+function countSeparation(ctx, path, id, sep) {
+  const im = ctx.imageSizes.get(id);
+  if (!im) return;
+  const key = `${separationKey(sep)}|${im.src}`;
+  if (ctx.separations.has(key)) return;
+  const [w, h] = shrunk(im.w, im.h, ctx.limits.imageSide);
+  // Pixels × the textures it holds (two for five or six inks).
+  const px = w * h * separationTextures(sep, (s) => ctx.swatchInks.get(s) ?? []);
+  ctx.separations.set(key, px);
+  ctx.separationPixels += px;
+  if (ctx.separations.size === ctx.limits.separations + 1)
+    err(ctx, path, `at most ${ctx.limits.separations} separations (a picture with one set of settings)`);
+  if (
+    ctx.separationPixels > ctx.limits.separationPixels &&
+    ctx.separationPixels - px <= ctx.limits.separationPixels
+  )
+    err(ctx, path, `more than ${ctx.limits.separationPixels} pixels of separations in all`);
+}
+
+const DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]*={0,2}$/;
+
+/**
+ * What's wrong with a picture's `src`, or null: a `data:` URL of a PNG, JPEG or WebP in base64, or
+ * (unless `limits.imageUrls` is false) an http(s) or relative URL. Judged by the scheme the URL
+ * resolves to, as fetch would resolve it; and since fetch drops spaces around a URL and tabs and
+ * newlines inside it, a src with any whitespace or control character is refused outright.
+ * @param {string} src
+ * @param {{imageBytes: number, imageUrls: boolean}} limits
+ * @returns {string | null}
+ */
+export function srcProblem(src, limits) {
+  if (!src) return "must not be empty";
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what's refused
+  if (/[\s\u0000-\u001f\u007f-\u009f]/u.test(src)) return "must not hold spaces or control characters";
+  /** @type {URL} */
+  let url;
+  try {
+    url = new URL(src, globalThis.location?.href ?? "https://relative.invalid/");
+  } catch {
+    return "must be a data:, http(s) or relative URL";
+  }
+  if (url.protocol === "data:") {
+    if (src.length > limits.imageBytes) return `a data: URL longer than ${limits.imageBytes} bytes`;
+    return DATA_URL.test(src) ? null : "a data: URL must be a PNG, JPEG or WebP in base64";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    return "must be a data:, http(s) or relative URL";
+  if (!limits.imageUrls) return "only data: URLs are allowed here";
+  if (src.length > 2000) return "a URL longer than 2000 characters";
+  return null;
+}
+
+/**
+ * A placed picture.
+ * @param {any} ctx @param {string} path @param {any} o @param {Record<string, any>} out
+ */
+function image(ctx, path, o, out) {
+  const P = (/** @type {string} */ k) => `${path}.${k}`;
+  if (o.mode !== undefined) out.mode = oneOf(ctx, P("mode"), o.mode, MODES);
+  if (o.knockout !== undefined) out.knockout = bool(ctx, P("knockout"), o.knockout);
+  if (o.overlap !== undefined) out.overlap = coord(ctx, P("overlap"), o.overlap);
+  if (typeof o.image !== "string") err(ctx, P("image"), "must be an image id");
+  else if (!ctx.imageIds.has(o.image)) err(ctx, P("image"), `no image "${o.image}" in the artwork's images`);
+  out.image = o.image;
+  for (const k of ["x", "y"]) out[k] = coord(ctx, P(k), o[k]);
+  for (const k of ["w", "h"]) out[k] = size(ctx, P(k), o[k]);
+  if (o.fit !== undefined) out.fit = oneOf(ctx, P("fit"), o.fit, FITS);
+  if (o.corner !== undefined) out.corner = nonneg(ctx, P("corner"), o.corner);
+  const s = o.separation;
+  if (!isObject(s)) {
+    err(ctx, P("separation"), "must be { style, inks, ... }");
+    return out;
+  }
+  const sp = (/** @type {string} */ k) => `${P("separation")}.${k}`;
+  if (ctx.untrusted)
+    for (const k of Object.keys(s))
+      if (!KNOWN.separation.includes(k)) warn(ctx, sp(k), "unknown field dropped");
+  /** @type {Record<string, any>} */
+  const sep = ctx.untrusted ? {} : { ...s };
+  sep.style = oneOf(ctx, sp("style"), s.style, STYLES);
+  /** An ink: a swatch id, not "paper". @param {string} at @param {any} id */
+  const inkRef = (at, id) => {
+    if (id === "paper") err(ctx, at, '"paper" has no ink');
+    return swatchRef(ctx, at, id);
+  };
+  if (s.style === "ink") {
+    // One swatch, which carries the ink.
+    if (!Array.isArray(s.inks) || s.inks.length !== 1)
+      err(ctx, sp("inks"), "must be a list of one swatch id");
+    else
+      sep.inks = s.inks.map((/** @type {any} */ id, /** @type {number} */ i) =>
+        inkRef(`${sp("inks")}[${i}]`, id),
+      );
+  } else if (s.inks !== undefined && STYLES.includes(s.style))
+    err(
+      ctx,
+      sp("inks"),
+      `"${s.style}" takes its inks from its ${s.style === "posterize" ? "bands" : "channels"}`,
+    );
+  if (s.style === "posterize") {
+    const b = s.bands;
+    if (!Array.isArray(b) || b.length < 1 || b.length > MAX_BANDS)
+      err(ctx, sp("bands"), `must be a list of 1 to ${MAX_BANDS} bands`);
+    else
+      sep.bands = b.map((/** @type {any} */ band, /** @type {number} */ i) => {
+        const at = `${sp("bands")}[${i}]`;
+        if (!isObject(band)) return err(ctx, at, "must be { from, ink }");
+        const from = within(ctx, `${at}.from`, band.from, 0, 1);
+        if (i === 0 && band.from !== 0) err(ctx, `${at}.from`, "the first band starts at 0");
+        if (i > 0 && !(band.from > b[i - 1]?.from))
+          err(ctx, `${at}.from`, "bands are sorted by from, each above the one before");
+        const ink = band.ink === null ? null : inkRef(`${at}.ink`, band.ink);
+        if (ctx.untrusted) {
+          for (const k of Object.keys(band))
+            if (k !== "from" && k !== "ink") warn(ctx, `${at}.${k}`, "unknown field dropped");
+          return { from, ink };
+        }
+        return { ...band, from, ink };
+      });
+  } else if (s.bands !== undefined) err(ctx, sp("bands"), 'only "posterize" has bands');
+  if (s.style === "channels") {
+    const c = s.channels;
+    if (!isObject(c) || !Object.keys(c).length)
+      err(ctx, sp("channels"), "must map c, m, y or k to swatch ids");
+    else {
+      /** @type {Record<string, any>} */
+      const m = {};
+      for (const [k, id] of Object.entries(c)) {
+        if (!CHANNELS.includes(k)) err(ctx, `${sp("channels")}.${k}`, "a channel is c, m, y or k");
+        else m[k] = inkRef(`${sp("channels")}.${k}`, id);
+      }
+      sep.channels = m;
+    }
+    if (s.strength !== undefined) {
+      if (!isObject(s.strength)) err(ctx, sp("strength"), "must map c, m, y or k to 0–2");
+      else {
+        /** @type {Record<string, any>} */
+        const m = {};
+        for (const [k, v] of Object.entries(s.strength)) {
+          if (!CHANNELS.includes(k)) err(ctx, `${sp("strength")}.${k}`, "a channel is c, m, y or k");
+          else m[k] = within(ctx, `${sp("strength")}.${k}`, v, 0, 2);
+        }
+        sep.strength = m;
+      }
+    }
+  } else {
+    if (s.channels !== undefined) err(ctx, sp("channels"), 'only "channels" has channels');
+    if (s.strength !== undefined) err(ctx, sp("strength"), 'only "channels" has strength');
+  }
+  if (isObject(s.density)) {
+    /** @type {Record<string, any>} */
+    const m = {};
+    for (const [id, v] of Object.entries(s.density)) {
+      if (id === "__proto__") {
+        err(ctx, `${sp("density")}.${id}`, "must be a swatch id");
+        continue;
+      }
+      inkRef(`${sp("density")}.${id}`, id);
+      m[id] = within(ctx, `${sp("density")}.${id}`, v, 0, 2);
+    }
+    sep.density = m;
+  } else if (s.density !== undefined) sep.density = within(ctx, sp("density"), s.density, 0, 2);
+  if (s.brightness !== undefined) sep.brightness = within(ctx, sp("brightness"), s.brightness, -1, 1);
+  if (s.contrast !== undefined) sep.contrast = within(ctx, sp("contrast"), s.contrast, -1, 1);
+  if (s.invert !== undefined) sep.invert = bool(ctx, sp("invert"), s.invert);
+  out.separation = sep;
+  if (typeof o.image === "string") countSeparation(ctx, P("separation"), o.image, sep);
+  return out;
 }
 
 /** @param {any} ctx @param {string} path @param {any} m */
@@ -510,6 +864,12 @@ function amount(ctx, path, v) {
   if (a >= 0 && a <= 1) return a;
   warn(ctx, path, "clamped to 0–1");
   return Math.min(1, Math.max(0, a));
+}
+/** A number within lo–hi, else an error. @param {any} ctx @param {string} path @param {any} v @param {number} lo @param {number} hi */
+function within(ctx, path, v, lo, hi) {
+  const n = num(ctx, path, v);
+  if (n < lo || n > hi) err(ctx, path, `must be within ${lo}–${hi}`);
+  return n;
 }
 /** @param {any} ctx @param {string} path @param {any} v */
 function bool(ctx, path, v) {

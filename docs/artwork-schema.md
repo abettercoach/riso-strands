@@ -140,6 +140,67 @@ gaps at its amounts times `gaps`, so a pattern can also sit over a tint.
 - A frame's `rotate` turns its clip, border and items together.
 - Nesting depth is at most 8.
 
+**Images (proposed)**: the draft decision `docs/decisions/NNNN-images.md`; every name here is
+proposed and waits for the owner. Drawn where the artwork draws all inks in one pass; where it
+draws each drum in a pass of its own (a GPU with no more draw buffers than drums), pictures are
+neither loaded nor drawn and an image object prints nothing.
+```jsonc
+// On the artwork, beside "swatches": the pictures, so objects can share one.
+"images": {
+  "cat": { "src": "data:image/jpeg;base64,/9j/…", "width": 1200, "height": 800 }
+}
+// An object that places one.
+{ "type": "image", "image": "cat", "x": 20, "y": 20, "w": 320, "h": 200,
+  "fit": "cover", "corner": 8,
+  "separation": { "style": "ink", "inks": ["a"], "density": 1, "brightness": 0, "contrast": 0, "invert": false } }
+```
+| Field | Default | Meaning |
+|---|---|---|
+| `images.<id>.src` | | a `data:` URL of a PNG, JPEG or WebP in base64, or an http(s) or relative URL (an app can allow `data:` only) |
+| `images.<id>.width`, `height` | | the picture's size in pixels, whole numbers |
+| `image` | | an id in the artwork's `images` |
+| `x y w h` | | the box, as for shapes |
+| `fit` | `"cover"` | how the picture fills its box: `cover` (fills it, cropped), `contain` (all of it, inside), `stretch` |
+| `corner` | 0 | corner radius of the box |
+| `separation.style` | | how the picture becomes ink: `"ink"`, a greyscale picture printed in one ink; `"posterize"`, its tone cut into bands, each one ink solid or nothing; `"channels"`, split into C, M, Y and K, each to an ink (`match` to come) |
+| `separation.inks` | | `"ink"` only: a list of one swatch id, not `"paper"` |
+| `separation.bands` | | `"posterize"` only: 1 to 8 `{ from, ink }`, sorted by `from` (0–1, each above the one before), the first at 0; `ink` a swatch id, not `"paper"`, or `null` for none. A pixel whose tone (0 black to 1 white, after brightness, contrast and invert) is at or above a band's `from` and below the next one's gets that band's swatch |
+| `separation.channels` | | `"channels"` only: `{ c, m, y, k }`, each a swatch id (not `"paper"`) or absent; two channels may share a swatch (their amounts add, then clamp) |
+| `separation.strength` | 1 | `"channels"` only: `{ c, m, y, k }`, each 0–2, a channel's multiplier |
+| `separation.density` | 1 | 0–2, or a map of swatch id to 0–2 (1 for a swatch it leaves out): the ink amount's multiplier, applied last; the amount is then clamped to 0–1 |
+| `separation.brightness`, `contrast` | 0 | −1 to 1: tone before separating (provisional formulas in drumroll's `separate/`) |
+| `separation.invert` | false | the negative |
+
+An image also takes `rotate`, `name`, `locked`, `stencil` (default `"screened"`), `mode`,
+`knockout` and `overlap`; not `swatch`, `inks`, `holdback` or `pattern`. An image naming a picture
+that isn't in `images`, an unknown style, an ink that isn't a swatch, or a value out of range is an
+error, in untrusted artwork too (not clamped). `riso.artwork.loadImage(src, limits)` loads a
+picture for drawing: it refuses what parsing refuses, decodes off the frame, and shrinks the long
+side to `imageSide`. A picture whose header gives another size than `width` × `height` is refused
+when it loads, and nothing is drawn for it; `"__proto__"` can't be an image id.
+
+Styles of several inks (proposed): a swatch gives its drum amounts (a gradient's highest), times its
+density. `"channels"` is the simplest conversion, provisional: the picture over white (straight
+alpha), brightness, contrast and invert on each of r, g, b, then c = 1 − r, m = 1 − g, y = 1 − b;
+with `k` mapped, k = min(c, m, y) is taken out of all three (full black generation, no undercolour
+limit), and without it k is 0. A separation is packed as the print packs plates: drum i in texture
+i >> 2, channel i & 3, so five or six drums take two textures, and it counts twice against
+`separationPixels` (an ink named rather than numbered counts as two when the artwork is parsed).
+
+A posterized picture's band edges are the same on every device (provisional rule): its luma is
+taken exactly, as a whole number, from its 8-bit channels (2126 r + 7152 g + 722 b, put over white
+by its 8-bit alpha); each band's `from` becomes the first such number whose tone, worked out in
+double precision, reaches it; pixels are compared with it as whole numbers, in the reference and
+on the GPU alike. What isn't the same everywhere is the 8-bit picture itself: browsers decode JPEG
+differently, and a picture shrunk on loading (`imageSide`) is resized by the browser's own
+high-quality filter, so the same picture's layers can still differ by device where its pixels do.
+
+While a picture's new separation is made (new settings, or the press's inks moved), the last ready
+one stays on screen, also when the new one fails to load or separate, until something replaces
+it. A separation of several inks standing by prints nothing on a drum whose ink has moved since it
+was made (an ink named by drum number prints on). Past an artwork's separation limits, run time
+holds no more: the image objects past them draw nothing, and `pictures.errors()` says why.
+
 ## Limits for untrusted artwork
 Parsing with `{ untrusted: true }` rejects artwork that breaks these, or clamps where noted:
 - 512 objects in all; 64 mask shapes per group; depth 8.
@@ -149,6 +210,15 @@ Parsing with `{ untrusted: true }` rejects artwork that breaks these, or clamps 
   pixel when printed.
 - Fonts not supplied by the app fall back to the app's default font.
 - Unknown fields and unknown `type`s dropped.
+- Images (proposed, provisional numbers; `LIMITS` keys in brackets): 32 pictures (`images`);
+  16,777,216 pixels per picture, as declared and as its header says on loading (`imagePixels`);
+  33,554,432 pixels in all, declared and as loaded (`imagePixelsTotal`); 8 MiB per picture, a
+  `data:` URL's characters or the bytes fetched (`imageBytes`); shrunk on loading to 2,048 pixels
+  on the long side (`imageSide`); 16 separations, a picture with one set of settings
+  (`separations`), and 16,777,216 pixels of them in all, each at its picture's size once shrunk,
+  times the textures it holds (`separationPixels`); http(s) and relative URLs allowed unless `imageUrls: false`, judged by the
+  scheme they resolve to, with no spaces or control characters. Like the object and text limits,
+  these apply whenever artwork is parsed.
 
 The limits are options; an app can lower them.
 

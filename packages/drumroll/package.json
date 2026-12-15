@@ -12,6 +12,10 @@
     "./draw": {
       "types": "./dist/types/draw/index.d.ts",
       "default": "./src/draw/index.js"
+    },
+    "./separate": {
+      "types": "./dist/types/separate/index.d.ts",
+      "default": "./src/separate/index.js"
     }
   },
   "files": [

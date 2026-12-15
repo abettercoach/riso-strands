@@ -69,6 +69,8 @@ export function frameBuilder(art) {
       drumDensity: press.drumDensity(),
       text: (/** @type {any} */ o, /** @type {any} */ t, /** @type {any} */ emit, /** @type {any} */ env) =>
         art.type.emitText(o, t, emit, env),
+      picture: (/** @type {any} */ o, /** @type {any} */ pl) =>
+        art._pictures ? art.pictures.lookup(o, pl) : null,
     };
     art.type.frame();
     const C = art.placed.length;
@@ -91,6 +93,8 @@ export function frameBuilder(art) {
         // (Not the typesetter's version, which also counts every field as it's made: kept rows are
         // of settled type, which a new field doesn't change. Fonts changing empties the atlas: gen.)
         art.type.gen,
+        // A picture becoming ready: placements that emitted nothing for it emit again.
+        art.pictures.gen,
         art.epoch,
       ].join("|");
       keeping = key === keep.key;
@@ -105,9 +109,10 @@ export function frameBuilder(art) {
     // A card's paper for its run: one rect that clears every drum, a solid fill, no mask, of any
     // size and clipped or not. It owns the pixels it covers (inside its clip) for its placement's
     // run: pass 1's second step writes the run of every one.
+    // A picture never is: its tone varies, whatever its swatch.
     const owns = (/** @type {import("./scene.js").Item} */ it) => {
       const o = it.start * STRIDE;
-      if (!it.ink.knockout) return false;
+      if (it.image || !it.ink.knockout) return false;
       const am = it.ink.amounts;
       for (let j = 0; j < am.length; j++) if (am[j] > 0) return false;
       return it.count === 1 && flat[o] === 0 && flat[o + 7] === 1 && flat[o + 15] === 0 && flat[o + 34] === 0;
@@ -362,6 +367,8 @@ export function frameBuilder(art) {
     const depth = new Float32Array((count + rimCount) * S);
     /** @type {import("drumroll/draw").Draw[]} */
     const draws = [];
+    /** The texture units its pictures take. @type {0 | 1 | 2} */
+    let pictures = 0;
     /** @type {import("drumroll/draw").Frame["papers"]} */
     const papers = [];
     let w = 0;
@@ -393,6 +400,9 @@ export function frameBuilder(art) {
         w += it.count;
       }
       const ink = b.ink;
+      // A batch of a picture is all of one picture (its key has the picture's id).
+      const first = b.items[0];
+      const image = first.image;
       /** @type {Map<string, {inks: number[], amounts: number[], mode: string, grow: number, alphaRamp: boolean}>} */
       const groups = new Map();
       for (let j = 0; j < n; j++) {
@@ -414,6 +424,7 @@ export function frameBuilder(art) {
       }
       for (const g of groups.values()) {
         const px = 1 / ((ink.pinned ? 1 : v.zoom) * press.drumDensity());
+        /** @type {Omit<import("drumroll/draw").Draw, "blend">} */
         const d = {
           start,
           count: w - start,
@@ -423,6 +434,16 @@ export function frameBuilder(art) {
           alphaRamp: g.alphaRamp,
           px,
         };
+        if (image) {
+          d.image = image;
+          if (first.packed) {
+            d.packed = first.packed;
+            if (first.image1) d.image1 = first.image1;
+          }
+          // The units its pictures take, counted here rather than found again by drawing.
+          const units = first.image1 ? 2 : 1;
+          if (units > pictures) pictures = units;
+        }
         // A knockout fading with a gradient fades its ink, not its cut: two blends.
         if (g.mode === "cover" && g.alphaRamp)
           draws.push({ ...d, blend: "coverInk" }, { ...d, alphaRamp: false, blend: "marks" });
@@ -445,22 +466,25 @@ export function frameBuilder(art) {
     spent("rims", t0);
     if (timing?.on) timing.frames++;
     const k = press.pxPerUnit() / press.density();
+    /** @type {import("drumroll/draw").Frame} */
+    const frame = {
+      css: /** @type {[number, number]} */ ([p.width, p.height]),
+      instances,
+      place: depth,
+      runs: withRuns,
+      tint: withRuns && tintOn,
+      numbered: runs.length > 1,
+      rims: rimCount ? { start: count, count: rimCount } : null,
+      view: /** @type {[number, number, number]} */ ([v.x * k, v.y * k, v.zoom]),
+      draws,
+      papers,
+      masks: scene.masks,
+      atlas: art.type.atlas?.color?.rawTexture?.().texture ?? null,
+      spread: Math.max(0, Number(art.inkSpread) || 0) * k,
+    };
+    if (pictures) frame.pictures = pictures;
     return {
-      frame: {
-        css: /** @type {[number, number]} */ ([p.width, p.height]),
-        instances,
-        place: depth,
-        runs: withRuns,
-        tint: withRuns && tintOn,
-        numbered: runs.length > 1,
-        rims: rimCount ? { start: count, count: rimCount } : null,
-        view: /** @type {[number, number, number]} */ ([v.x * k, v.y * k, v.zoom]),
-        draws,
-        papers,
-        masks: scene.masks,
-        atlas: art.type.atlas?.color?.rawTexture?.().texture ?? null,
-        spread: Math.max(0, Number(art.inkSpread) || 0) * k,
-      },
+      frame,
       batches: batches.length,
       kept: scene.kept,
       allPinned,

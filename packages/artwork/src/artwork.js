@@ -5,9 +5,10 @@
 import { createDrawing, ROW } from "drumroll/draw";
 import { frameBuilder } from "./frame.js";
 import { boundsOf, hitTest, inside, placementFrame } from "./hit.js";
+import { createPictures } from "./pictures.js";
 import { createRenderer } from "./render.js";
 import { buildScene } from "./scene.js";
-import { PARSED, parse } from "./schema.js";
+import { LIMITS, PARSED, parse, shrunk } from "./schema.js";
 import { createTypesetter } from "./text.js";
 
 /**
@@ -72,7 +73,7 @@ export class Placed {
   /**
    * @param {Art} art
    * @param {any} artwork
-   * @param {PlaceOptions} options
+   * @param {PlaceOptions & ParseOptions} options `limits` also limit loading its pictures.
    */
   constructor(art, artwork, options) {
     this.art = art;
@@ -87,6 +88,65 @@ export class Placed {
     this.run = { ...options.run };
     /** Bumped by move() and set(): what it emitted before no longer holds (scene.js). */
     this.rev = 0;
+    /** What its pictures are loaded within. */
+    this.limits = options.limits;
+    /** The pictures it holds (pictures.js). @type {import("./pictures.js").Held} */
+    this.held = [];
+    /** What it holds for each image object. @type {Map<any, import("./pictures.js").Held[number]>} */
+    this.heldOf = new Map();
+    /** Separations standing in for pictures whose new settings are loading, by src. @type {Map<string, import("./pictures.js").Held[number]>} */
+    this.standby = new Map();
+    this.hold();
+  }
+
+  /**
+   * Holds its artwork's pictures as they are now, then lets go of what it held before; but a
+   * picture whose new settings are still loading keeps its last ready separation on screen until
+   * they're ready (settle()), so a picture never blinks out while its settings change.
+   */
+  hold() {
+    const P = this.art.pictures;
+    const before = this.held;
+    // (Not where each drum is drawn in a pass of its own: that path draws no pictures.)
+    this.held = this.art._plates ? P.hold(this.artwork, this.limits) : [];
+    this.heldOf = new Map(this.held.map((h) => [h.object, h]));
+    /** @type {Map<string, import("./pictures.js").Held[number]>} */
+    const standby = new Map();
+    for (const h of this.held) {
+      const src = h.picture.src;
+      if (h.separated.sep || standby.has(src)) continue;
+      const last = this.standby.get(src) ?? before.find((b) => b.picture === h.picture && b.separated.sep);
+      if (last) standby.set(src, last);
+    }
+    // While both stand, the limits count both: every distinct separation held or standing by,
+    // each at its picture's size once shrunk. Past them, nothing stands by.
+    const L = { ...LIMITS, ...this.limits };
+    /** Each distinct separation, with its picture. */
+    const all = new Map([...this.held, ...standby.values()].map((h) => [h.separated, h.picture]));
+    let pixels = 0;
+    for (const [sd, pic] of all) {
+      // Pixels × the textures it holds (two for five or six inks; not made yet, as many as it needs).
+      const [w, h] = sd.sep ? [sd.sep.width, sd.sep.height] : shrunk(...(pic.size ?? [0, 0]), L.imageSide);
+      pixels += w * h * (sd.sep ? sd.sep.textures.length : Math.ceil(sd.inkCount / 4));
+    }
+    if (all.size > L.separations || pixels > L.separationPixels) standby.clear();
+    const kept = new Set(standby.values());
+    P.release(before.filter((b) => !kept.has(b)));
+    P.release([...this.standby.values()].filter((s) => !kept.has(s)));
+    this.standby = standby;
+  }
+
+  /**
+   * Lets go of separations standing by whose replacements are ready. One whose replacement failed
+   * stays, as on a slow load, until something replaces it (new settings, or the placement going).
+   */
+  settle() {
+    for (const [src, s] of this.standby) {
+      const waiting = this.held.some((h) => h.picture.src === src && !h.separated.sep);
+      if (waiting) continue;
+      this.standby.delete(src);
+      this.art.pictures.release([s]);
+    }
   }
 
   /**
@@ -123,6 +183,9 @@ export class Placed {
    */
   set(artwork, options = {}) {
     this.artwork = ready(artwork, options);
+    if (options.limits) this.limits = options.limits;
+    // The new artwork's pictures are held before the old ones are let go: what both use stays.
+    this.hold();
     this.art.type.prepare(this.artwork);
     this.rev++;
     this.art.moved();
@@ -269,6 +332,12 @@ export class Art {
     this._printFold = true;
     this._printClip = true;
     this._printTable = true;
+    /**
+     * Placed pictures are drawn. False: each draws nothing, as a picture not ready yet, while its
+     * separation and the programs stay as they are. An internal switch, for tests and A/Bs: call
+     * changed() after flipping it.
+     */
+    this._pictures = true;
     /** Bumped by changed(): nothing emitted before is kept. */
     this.epoch = 0;
     /** @type {ReturnType<typeof createDrawing> | null} */
@@ -282,6 +351,23 @@ export class Art {
     this.inkSpread = options.inkSpread ?? 0;
     this.type = createTypesetter(this.p, options);
     this.type.watch(() => this.placed.map((pl) => pl.artwork));
+    /**
+     * Placed pictures, loaded and separated off the frame; one that becomes ready (or fails) draws
+     * again: a changed artwork for the next draw, and rows kept without it are dropped (its gen).
+     */
+    this.pictures = createPictures(
+      /** @type {WebGL2RenderingContext} */ (this.p.drawingContext),
+      () => {
+        for (const pl of this.placed) pl.settle();
+        this.moved();
+      },
+      (form) => this.preparePictures(form),
+      (name) => this.press.drums.find((/** @type {any} */ d) => d.inkName === name)?.index ?? -1,
+      () => this.press.drums.length,
+      (j) => this.press.drums[j]?.inkName,
+    );
+    /** The press's inks when the placements last held their pictures (named inks give drums). */
+    this.inksHeld = this.inkNames();
     /** @type {(() => void)[]} */
     this.waiting = [];
     /** The last draw finished everything, and nothing has changed since. */
@@ -379,7 +465,12 @@ export class Art {
   /** @param {Placed} pl */
   unplace(pl) {
     const i = this.placed.indexOf(pl);
-    if (i >= 0) this.placed.splice(i, 1);
+    if (i >= 0) {
+      this.placed.splice(i, 1);
+      this.pictures.release([...pl.held, ...pl.standby.values()]);
+      pl.standby.clear();
+      pl.held = [];
+    }
     this.moved();
   }
 
@@ -400,7 +491,19 @@ export class Art {
   /** Something placed changed in a way this can't see (a placement's fields set by hand): draw again, all of it. */
   changed() {
     this.epoch++;
+    // Pictures and their settings may have been edited by hand too: held again as they are now.
+    for (const pl of this.placed) pl.hold();
     this.moved();
+  }
+
+  /** Compiles what drawing pictures needs now, off the frame (called when one becomes ready). */
+  preparePictures(/** @type {true | 1 | 2} */ form = true) {
+    if (!this._plates || !this.drawing) return;
+    this.drawing.prepare(this.press.drums.length, {
+      own: this._own,
+      runs: !!this._tinted,
+      image: form,
+    });
   }
 
   /** A placement moved, changed, came, left or changed places: draw again. */
@@ -506,21 +609,36 @@ export class Art {
       ]);
     if (key() === this.lastKey) {
       this.stats.drawn = false;
-      this.stats.pending = !!press._screensPending;
+      this.stats.pending = !!press._screensPending || this.pictures.pending;
       return;
+    }
+    // The press's inks moved: pictures whose swatches name them are separated for their new
+    // drums, as for new settings (the last ready separation standing in meanwhile).
+    const inks = this.inkNames();
+    if (inks !== this.inksHeld) {
+      this.inksHeld = inks;
+      for (const pl of this.placed) pl.hold();
     }
     const r = this._plates ? this.drawPlates() : this.drawDrums(darkest);
     const pending = this.type.pending;
-    this.settled = !pending;
-    // Pending too while runs' own screens compile, the press's standing in (press.js).
-    this.stats = { ...r, drawn: true, pending: pending || !!press._screensPending };
+    // A picture still loading is pending too, but needs no draw each frame meanwhile: it calls
+    // for one when it's ready. Pending too while runs' own screens compile, the press's standing in
+    // (press.js).
+    const loading = this.pictures.pending;
+    this.settled = !pending && !loading;
+    this.stats = { ...r, drawn: true, pending: pending || loading || !!press._screensPending };
     // Type still waiting for the atlas: draw again next frame.
     this.lastKey = pending ? "" : key();
-    if (!pending && this.waiting.length) {
+    if (this.settled && this.waiting.length) {
       this.type.fontsReady.then(() => {
         for (const w of this.waiting.splice(0)) w();
       });
     }
+  }
+
+  /** The press's ink names, drum by drum. */
+  inkNames() {
+    return this.press.drums.map((/** @type {any} */ d) => d.inkName).join();
   }
 
   /** Every ink's plate in one pass; the press prints straight from the plates. */
@@ -529,6 +647,8 @@ export class Art {
     const p = this.p;
     this.drawing ??= createDrawing(/** @type {WebGL2RenderingContext} */ (p.drawingContext));
     const built = this.buildFrame();
+    // Whether pass 2 draws with the runs' tint: the form preparePictures() compiles ahead.
+    this._tinted = !!built.frame.tint;
     // The size of the drums' own buffers (p5 cuts a framebuffer's size down to whole pixels).
     const dd = press.drumDensity();
     const w = Math.floor(p.width * dd);
@@ -613,6 +733,7 @@ export class Art {
   remove() {
     this.waiting = [];
     this.type.remove();
+    this.pictures.dispose();
     this.freePlates();
     this.drawing?.remove();
     this._renderer?.remove();

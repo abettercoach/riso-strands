@@ -2,6 +2,7 @@
 packages/riso-strands/src/color/data.js linguist-generated=true
 packages/riso-strands/src/print/blue-noise.js linguist-generated=true
 packages/riso-strands/test/fixtures/** linguist-generated=true
+packages/drumroll/test/fixtures/best-match.json linguist-generated=true
 tools/color-data/uv.lock linguist-generated=true
 pnpm-lock.yaml linguist-generated=true
 # Copied source data (provenance), not code to review.
