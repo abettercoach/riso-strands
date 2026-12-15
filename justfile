@@ -73,6 +73,23 @@ pack: check
     (cd release && zip -qr "drumroll-$v.zip" "drumroll-$v")
     echo "$out.zip"
 
+# The p5 editor sketches (examples/editor), each folder with the built files it loads:
+# release/editor-kit/
+editor-kit: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out=release/editor-kit
+    rm -rf "$out"
+    mkdir -p "$out"
+    cp examples/editor/README.md "$out/"
+    for d in examples/editor/*/; do
+      n=$(basename "$d")
+      cp -R "$d" "$out/$n"
+      cp {{lib}}/dist/drumroll-p5.min.js "$out/$n/"
+      if grep -q drumroll-layout "$d/index.html"; then cp {{art}}/dist/drumroll-layout.min.js "$out/$n/"; fi
+    done
+    echo "$out"
+
 # Fix formatting and safe lint issues
 fmt:
     pnpm exec biome check --write .
