@@ -539,3 +539,48 @@ makes so it can put them back. On the Mac, Chrome answers each depth or blend st
 0.3 ms just after the artwork's draw and about 0.05 straight after; what Safari on the phone does
 is one of the queued measurements. If those reads are expensive there, the print sets the depth
 state without reading it.
+
+## 12. What the phone showed, and what changed (2026-12-15, morning)
+
+Each a held A/B on the iPhone inside one recording, at the fade (8.8 s), zoomed in (13.5 s) and the
+usual zoom (17 s), the app's run features on; the JavaScript speed reading in its band. Figures at
+the usual zoom unless said.
+
+**Where the print's +3.5 was.** Not the draws by run or the depth step: printing every run with the
+print without runs' program (the same draws, depth step and bindings) takes the print back to 6.3
+ms, the run features off's 6.2, so all of +3.5 is the runs program's code. Not the clip's reads
+either: run 0's program over the whole target (the press, which never takes the clip's branch)
+still prints in 9.3. It is the clip's code being there: the runs programs without it print in 6.5
+(+3.2 of the 3.5 is the clip's). The likeliest reading (not told apart here): the twelve edge tests,
+unrolled, either raise the registers every pixel reserves or, reading the whole Draw block (104
+floats beside two Anchors and the Runs block), push the program's uniforms past what the GPU
+preloads. Printed as one flat colour, the print takes 2.1 ms: its shading is ~4.2 without runs and
+was ~7.7 with them.
+
+**Bands** (fa8d1d5, default): each run printed without the clip, and with it only where the band
+step finds a pixel near one of its edges: the print's wait −2.7 / −2.5 / −2.6 ms, the frame −2.9 /
+−2.6 / −3.1. **Rings** (dd3b42f, default): the band step drawn as geometry, strips along each known
+edge and squares at its corners, with the depth step's own fragment, in place of testing every
+pixel of a run's box: −0.17 / −0.61 / −0.29 more. Both leave the picture as it was (0 bytes on the
+Mac's GPU at three moments).
+
+**The print's script.** A profile on the phone (runs on against off) put +0.42 ms a print in
+drumroll's own code. Read and tried in JavaScriptCore on the Mac: each program was looked up by its
+vertex and fragment shaders joined into a new string (the fragment ~30 KB), which the engine hashes
+and compares in full every time, ~40 times a print, and the draws were sorted by their sources'
+text. Programs are now found by vertex shader, then fragment shader as made, and the draws grouped
+by an id (a7fdd0f): the print's script −0.76 / −0.17 / −0.49 ms on the shipped deck, −0.62 / −0.14
+/ −0.42 on the made deck; the same programs and picture.
+
+**The state reads** (Safari on the phone): the first read that goes to the GPU process after a
+draw waits for it to take the draw's commands, ~0.5 ms; reads after that are free; the program and
+texture bindings and the pixel store are kept on the page's side. `preserving()` pays that wait
+once a print, in the app's frames (the recorder's own read-back hides it in its numbers). It is a
+cost fresh.5 has too, noted for the owner, not changed.
+
+**Where it stands.** rf-m (bands) read the whole set at +2.19 / +1.65 / +2.19 ms a frame (made deck
++2.6 / +2.25 / +2.6); keys and rings since take about 0.9 off at the usual zoom by their own A/Bs.
+The whole set on rf-p (both in) is the next phone reading, then the whole-set test (§6). Left with
+runs at the usual zoom: the print's wait ~+0.7 (the lean program's extras ~0.25, the depth step and
+draws ~0.1 to 0.4, the band step and draws ~0.2), the artwork's script ~+0.3 to +0.45 (part timing
+added to the frame builder to find it), the print's script ~+0.2 to +0.3 in small pieces.
