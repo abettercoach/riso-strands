@@ -5,6 +5,21 @@ Newest first; an item leaves the list when the app has taken it.
 
 ## 2026-12-15
 
+### 7. Before taking 0.4.0, keep your own copy of `fromPrototype`
+
+- 0.4.0, the first public release, no longer has `riso.artwork.fromPrototype`. The app calls it
+  in two places: `screenArt` in `public/play.js`, each time the room's objects are drawn (every
+  pan or zoom), and `tools/convert-artwork.mjs`.
+- Copy the converter into the app as it is:
+  `git show d0d3c29:packages/drumroll-layout/src/prototype.js` in the library's repo (240 lines).
+  Its only import is two constants; put them in the copy: `SCHEMA = "riso-artwork"`,
+  `VERSION = 1`. Same arguments, same result.
+- Call the copy where `riso.artwork.fromPrototype` was. `tools/convert-artwork.mjs` can keep
+  loading the old file it loads today, or use the copy.
+- If the artwork format's version goes up later, the copy's output has to follow; this list will
+  say so.
+- Nothing breaks before then: the builds the app loads now still have it.
+
 ### 6. From the next release on, the files are named drumroll
 
 - The zip is `release/drumroll-<version>.zip`. Inside: `drumroll-p5.js` (was `riso-strands.js`) and

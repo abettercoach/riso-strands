@@ -146,19 +146,6 @@ Parsing with `{ untrusted: true }` rejects artwork that breaks these, or clamps 
 
 The limits are options; an app can lower them.
 
-## From the prototype's format
-A function in the package, `fromPrototype(card, { swatches, unitsPerMm })`, converts a card in the
-canvas prototype's format, so an app can convert its stored cards once and then store this format:
-- `sw` ids resolve through the deck's swatch table into the artwork's `swatches`.
-- A gradient fill's `from` / `to` multiply each ink amount into a gradient per ink; a pattern
-  fill's become the pattern's `strands` / `gaps`.
-- `trap` and `hold` convert from millimeters; text gets `inset: 16`.
-- Flat `g` / `mask` objects become nested groups. Objects drawn before a group's lowest mask move
-  before the group, unclipped, as the prototype draws them.
-- `frame` becomes the root frame; `noBorder`, `bw`, `r` map to `border` and `corner`.
-- `"dark"` / `"darkh"` (follow the darkest drum) and `noClip` are the prototype's app logic, not
-  artwork; the converter reports them and the app resolves them.
-
 ## Placing artwork
 - Text is laid out once per artwork and font set; placing the same card many times, small or
   large, shares the layout. A screen of many small cards is many small placements.
