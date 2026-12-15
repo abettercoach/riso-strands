@@ -7,7 +7,7 @@ The session produced two things:
 1. **A real-time risograph look on the GPU**, written with p5.js 2.x and p5.strands: an ink color model fitted to measured riso ink spectra, plus a print shader (screens, misregistration, texture). This is the part that becomes the library.
 2. **Riso Room**, a browser design tool built on that engine: objects, ink recipes, swatches, pages, and 300/600 dpi export of masters and a print simulation. It worked as a sketchbook and a test harness. It stays a side project.
 
-> This file is for the agent. It quotes Iris's working preferences (section 14). Remove or trim it before the repo goes public.
+> This file is for the agent. Section 14, about the owner's working preferences, was removed before the repo was shared.
 
 ---
 
@@ -447,12 +447,7 @@ An interactive card sort (drag, drop, rename) with a riso look means:
 
 ---
 
-## 14. Working with Iris
+## 14. Working with the owner
 
-These come from how the session went and from her stated preferences:
-
-- **Verify before instructing.** Don't state facts about APIs, hardware or data from memory. Check the source and cite it. She will call out guesses.
-- **High-level framing first,** then detail. She drives the deeper research.
-- **Ask clarifying questions instead of assuming** when a choice is hers (UX, scope, licensing). Give a recommendation along with the question.
-- She sometimes works from her phone. Keep summaries short and scannable.
-- She values honesty about limits. Report what's approximate (e.g. "Approximate color" on fitted inks) and what failed.
+Removed before the repo was shared. How the work is done is in `AGENTS.md` and
+`docs/process/working-agreement.md`.

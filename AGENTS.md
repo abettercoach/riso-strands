@@ -12,8 +12,9 @@ Brain. For creative coders, and as the base
 for interactive pages with a riso look. Not yet: image separation (branch `feat/images-1a`), 600 dpi
 export.
 
-This repo is the private working copy. The public repo, `drumroll`, is a fresh one made from it,
-without the agent and working files (`docs/decisions/NNNN-public-repo.md`).
+This is the working repo. It goes private once the public repo, `drumroll`, is live: a fresh repo
+made from a fixed list of this one's files, without the agent and working files
+(`docs/decisions/0023-public-repo.md`).
 
 Current design: `docs/architecture.md` · Decisions: `docs/decisions/` ·
 How we work: `docs/process/working-agreement.md`
@@ -33,7 +34,10 @@ Start with `reference/riso-handoff/HANDOFF.md` (everything learned while prototy
 4. **`reference/` is read-only.** Copy what a spike needs into `spikes/`.
 5. **Verify, don't guess:** check p5 / p5.strands behavior against the p5 source or docs before
    relying on it, and say what's approximate (e.g. fitted inks).
-6. `HANDOFF.md` section 14 is about the owner: trim it before the repo goes public.
+6. **Public files stand alone** (ADR-0023). A file that goes to the public repo must make sense to
+   a stranger: no issue numbers, decision records, notes, spikes, the handoff, agent files or the
+   app's name in it. Write the reason itself. Older files still break this until the readable pass
+   is done; don't add to it.
 7. **Never read the Keychain or print tokens.** `GH_TOKEN` comes from the owner's shell.
    No secrets in the repo, issues, commits, or PRs.
 8. **Ask before deciding** anything in the working agreement's "Owner decides" list

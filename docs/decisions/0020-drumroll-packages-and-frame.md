@@ -77,7 +77,7 @@ first time → seen again:
   about 12 px per em) is drawn as exact-size coverage masks without ink spread, which is under a
   pixel there. Evidence: the recorded sessions' workload (`tools/bench-app/workload.mjs`).
 - 2026-12-15: the public repo is a new one named `drumroll`, and this one stays the private working
-  copy (`NNNN-public-repo.md`). The description no longer says "built with p5.strands" (only the
+  copy (`0023-public-repo.md`). The description no longer says "built with p5.strands" (only the
   press's own drums still print through it) and names p5.riso's authors.
 
 ## Still open (owner decides as each step reaches it)
