@@ -5,10 +5,13 @@ risograph look on the GPU: measured ink color with print order and trapping, mis
 halftone screens, paper and ink texture, physical units, and riso parameters you can animate
 every frame.
 
-**Status: 0.2.0-beta.5.** Usable and measured (60 fps on an iPhone 15 in the examples), but
-names can still change before 1.0. New in the beta: a pannable, zoomable view with drawing pinned
-to the screen, gradients, `press.color()`, and the artwork package (`packages/artwork`). Not yet:
-600 dpi export, image separation.
+**Status: 0.3.0-fresh.6.** Usable and measured, but names can still change before 1.0. Since
+0.2.0-beta.5 artwork is drawn by the library's own WebGL2 engine (drumroll, ADR-0020): every frame
+whole, every ink in one pass, skipping what a card on top hides. In an app on an iPhone 15,
+dragging cards ran at 20 frames a second with beta.5 and at 58 with 0.3.0-fresh.5 (separate
+sessions). A placed artwork can also print as its own run, with its
+own tint, inks, screens, registration and paper ([`packages/artwork`](packages/artwork/README.md)).
+Not yet: 600 dpi export, image separation.
 The repo is private until the license check (#8) is done.
 
 ## A sketch
@@ -101,6 +104,8 @@ random, as dithered separations do on a press.
     visible) or `"exact"` (the true ruling and texture at any zoom, moiré and all).
   - `ppi`: canvas pixels per inch of paper at zoom 1 (default 96, the web's inch; not your
     screen's physical ppi). `antialias`. `show`: `"print"` or one drum's master.
+  - `texture`: `"sheet"` (default; the paper's and the ink's texture sit on the sheet with the
+    screens) or `"canvas"` (held still on the canvas and sized by the zoom).
   - The old `quality`, `dpi`, `antialias`, `maxDensity`, `view.exact` and `view.show` still
     work through the beta, with a warning once.
 - `press.color(...inks)`: the p5 color one ink or an overprint prints, solid on the paper, at the
@@ -110,7 +115,8 @@ The full design: [`docs/architecture.md`](docs/architecture.md); the API decisio
 [ADR-0005](docs/decisions/0005-press-api.md) and [ADR-0006](docs/decisions/0006-press-api-at-alpha.md).
 
 ## Speed
-The print is one shader pass; swatches and drum drawing cost one pass per drum per frame.
+The print is one shader pass; swatches and drum drawing cost one pass per drum per frame, and
+artwork two passes for all its inks together.
 `display.quality` trades look for speed. `"normal"` (the default) prints and draws the
 separations at 2× (or the device's density, if lower): crisp dots and type. `"fast"` draws the
 separations at 1×, a quarter of the pixels, for apps that move a lot of artwork on weak devices

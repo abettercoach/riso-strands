@@ -2,7 +2,7 @@
 
 - **Status:** Proposed; never accepted, and set aside in part (2026-12-15). Its board (separations
   kept as tiles, exact at rest) was replaced by drawing every frame whole (the drumroll decision,
-  `NNNN-drumroll-packages-and-frame.md`); `board` is gone. What it named stands, and is built on that
+  `0020-drumroll-packages-and-frame.md`); `board` is gone. What it named stands, and is built on that
   line as 0.3.0-fresh.6: `run` with `tint`, `inks`, `screens`, `registration`, `paper` and
   `ownSheet`, and `press.display.texture = "canvas"` (`docs/notes/runs-on-fresh.md`). Kept for where
   those names come from and for the measurements below.

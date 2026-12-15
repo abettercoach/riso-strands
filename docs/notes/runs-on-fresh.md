@@ -1,12 +1,13 @@
 # Runs on fresh (R0: research and design)
 
-Working note, not a decision. The run features of the side line (`next/runs`, releases runs.1 to
-runs.13: a run's `tint`, `inks`, `screens`, `registration`, `paper`, `ownSheet`, and the press's
+Working note, not a decision. Built and released as 0.3.0-fresh.6, on `main` since 2026-12-15
+(PR #203). The run features of the side line (`next/runs`, deleted 2026-12-15; the tag
+`v0.3.0-runs.13` keeps its last commit; releases runs.1 to runs.13: a run's `tint`, `inks`, `screens`, `registration`, `paper`, `ownSheet`, and the press's
 `display.texture`) rebuilt on the fresh line as data the existing passes read, not as extra
 passes. The owner, 2026-12-14: this is a must before the repo goes public; the budget is all run
 features together at most about 1.5 ms a frame at the usual zoom, on the iPhone, with the app's run
 features on. Steps (a) to (c) are built (§10). Sources: `spikes/17-card-prints/README.md` and
-`docs/decisions/NNNN-cards-printed-as-separate-runs.md` (both on `next/runs`), the runs line's code
+`docs/decisions/NNNN-cards-printed-as-separate-runs.md` (both on `main` since PR #204), the runs line's code
 at runs.13 (3d095f2) and its pull requests #181 to #202, the fresh code at b7f33b4, an app's code and
 decks (read only), and recordings of the app's sessions.
 

@@ -59,7 +59,7 @@ Stack (ADR-0004): **JavaScript (ESM) with JSDoc types**, type-checked by TypeScr
 as a peer dependency (`>=2.4.0 <3`, tested on 2.4.0) and p5.strands; pnpm workspace; esbuild
 builds an npm module and a single file (global `riso`); Biome lints and formats; `node:test` for
 unit tests and Playwright for browser tests. The color-data scripts are Python (colour-science
-0.4.7, uv). How a frame works: `docs/architecture.md` (ADR-0003).
+0.4.7, uv). How a frame works: `docs/architecture.md` (ADR-0003, ADR-0020).
 
 ## Commands
 Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`).
@@ -82,9 +82,12 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | Path | What |
 |---|---|
 | `packages/riso-strands/` | The library: `src/` (never imports p5; adds no p5 prototype methods), `test/` (unit), `test/browser/` (Playwright) |
+| `packages/drumroll/` | The engine (ADR-0020), no p5: colour model, artwork passes and print in WebGL2; bundled into the builds |
+| `packages/artwork/` | Placed artwork as data, type and hit testing (ADR-0011); draws through drumroll |
 | `examples/` | Example sketches, served by `just dev` |
-| `tools/color-data/` | Python reference for the color model (uv, colour-science 0.4.7): writes `src/color/data.js` and the test fixtures |
-| `tools/blue-noise.mjs` | Writes the grain screen's blue-noise map (`src/print/blue-noise.js`) |
+| `tools/color-data/` | Python reference for the color model (uv, colour-science 0.4.7): writes `packages/drumroll/src/color/data.js` and the test fixtures |
+| `tools/blue-noise.mjs` | Writes the grain screen's blue-noise map (`packages/drumroll/src/print/blue-noise.js`) |
+| `tools/bench-app/`, `tools/*-ab/`, `tools/gpu-costs/` | Speed work on an app's recorded sessions, on the Mac and the phone (`just bench-app`; not in CI) |
 | `reference/riso-handoff/` | The prototype handoff bundle: HANDOFF.md, Riso Room, the prototype shader, color-data scripts, exploratory tests. **Read-only.** |
 | `spikes/` | One folder per M0 spike, each with a README (what it tried, what it showed) |
 | `docs/notes/` | Working notes, not decisions (e.g. `engines-and-options.md`) |
