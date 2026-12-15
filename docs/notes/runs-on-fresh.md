@@ -584,3 +584,60 @@ The whole set on rf-p (both in) is the next phone reading, then the whole-set te
 runs at the usual zoom: the print's wait ~+0.7 (the lean program's extras ~0.25, the depth step and
 draws ~0.1 to 0.4, the band step and draws ~0.2), the artwork's script ~+0.3 to +0.45 (part timing
 added to the frame builder to find it), the print's script ~+0.2 to +0.3 in small pieces.
+
+## 13. The print's run cost taken apart, and what changed (2026-12-15, later)
+
+Each a held A/B on the iPhone inside one recording (8.8 s the fade, 13.5 s zoomed in, 17 s the
+usual zoom), the app's run features on, the JavaScript reading in its band; the recorder now also
+compares each switch's pictures on the phone's own GPU after the recording (on, off and on again at
+six zooms). From 06:56 to 08:35 UTC and again in places after, the phone read 0.8 to 1.1 ns (its
+script quicker, the recorder's read-back waiting instead of the print's state reads, the GPU ~10%
+quicker): those runs were put back, and only their pictures counted.
+
+**The whole set on rf-r2** (bands, rings, keys): the frame +1.54 / +1.02 / +1.40 ms on the shipped
+deck, +1.79 / +1.26 / +1.94 on the made deck. At 17 s the print's GPU wait is +0.86 of it.
+
+**Where the print's +0.86 is** (each a probe, the picture allowed to differ):
+- the draws by run with their depth step, bands and rings, against run 0's program drawn once:
+  +0.52; of that, the clip's bands and rings +0.39 (and +0.1 of script);
+- the lean program against the print without runs' program in the same draws: +0.20 (+0.45 zoomed
+  in); of that, reading the marks plate by texelFetch with its size (to get the run and the pin in
+  one read) against texture() for the pin: +0.14 (+0.23 zoomed in). The runs' table atlas: 0.
+
+**Changed:**
+- The print by run reads the pin by texture(), as the print without runs does (the run is the
+  draw's): the print's wait −0.17 / −0.23 / −0.14 ms (3f6eb72).
+- A uniform is sent only when its program doesn't hold that value already: the made deck's print
+  script −0.20 / −0.25 / −0.20 ms, the shipped deck's −0.10 / −0.04 / −0.02 (79f59a4). The print by
+  run makes 309 GL calls a print instead of 525 (1,089 → 439 on the made deck).
+- The frame builder's numbering in one pass over its items (a4eeab3): 47 → 37 µs on the Mac.
+
+**Tried and left off** (0 bytes on the phone; the switches stay for the bench):
+- `_printInvalidate`: telling the GPU before the print that the target's and depth's contents
+  aren't needed. The GPU saved −0.14 at 17 s, but Safari made the page wait for the GPU process:
+  the print's script +3.2 to +4.1 ms.
+- `_printDepthOnce`: the depth step as one draw writing each pixel's run depth from the marks: no
+  saving (+0.16 / +0.07 / +0.02).
+Rings were checked on the phone's GPU: 0 bytes at six zooms; −0.24 / −0.62 / −0.46 ms again.
+
+**The clip, for the owner.** It keeps a card's misregistered ink off a neighbouring card's paper.
+In the app's session it changes no pixel at 9 of 10 moments; zoomed in (13.5 s) it changes 6
+pixels where a card's edge crosses another card's strokes (picture in the runs-loop folder). It
+costs the app's frames about 0.5 ms (0.39 of the print's GPU wait and 0.1 of script). Whether runs
+that share the press's registration may print without it is a look decision.
+
+**The scripts.** The artwork's run work on the phone is the numbering, ~50 µs a frame; its draw
+takes 2.44 ms with runs on the made deck against 2.40 without. The held A/Bs show the artwork's
+script up +0.2 to +0.44 at 17 s on the shipped deck, which its timed parts don't explain; a valid
+profile of the shipped deck with runs on is still to come.
+
+**The whole-set test** (§6's rule, c068689; engine rf-t: everything above kept, the clip kept;
+the guess, +1.15 (+0.8 to +1.5), written before it ran). Three valid pairs of the drag session
+with the app's run features on, the switch flipped every second (a fourth pair's runs read
+outside the speed band): on − off **+0.15 ms a frame (95%: −0.04 to +0.35)** over 77 seconds of
+frames that move cards; the upper end is under 1.5, so it **passes**. The made deck's pair
+(guidance): +0.16 (−0.33 to +0.66). The guess missed, low by a lot: the test measures the time
+between the frames a user sees, where the GPU's work runs beside the script and the display's 60
+Hz, while the held readings add the work up with the GPU waited for. Those still put the run
+features' work at about +1.2 ms a frame on the shipped deck and +1.6 on the made deck at the usual
+zoom: the frames hide most of it now, with less room left for whatever comes next.
