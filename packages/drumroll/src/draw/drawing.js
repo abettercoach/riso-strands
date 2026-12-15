@@ -1,4 +1,4 @@
-// The artwork passes (docs/notes/fresh-architecture.md §4): pass 1 draws each card's paper into
+// The artwork passes: pass 1 draws each card's paper into
 // a depth buffer, nearest card first in depth, so pass 2 skips whatever a later card hides; pass 2
 // draws every shape and glyph, in order, into every ink's plate at once. A paper the frame says
 // pass 1 settles (its pinned mark written there, its depth in pass 2 behind its own) isn't shaded

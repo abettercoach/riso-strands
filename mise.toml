@@ -1,4 +1,4 @@
-# Per-project tool versions (ADR-0002, ADR-0004). Run `mise install` to set everything up.
+# Per-project tool versions. Run `mise install` to set everything up.
 # Pin exact versions; bump them deliberately in their own commit.
 [tools]
 gh = "2.103.3"

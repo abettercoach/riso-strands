@@ -1,17 +1,17 @@
-"""Generate drumroll' ink table and the color-model test fixtures.
+"""Generate drumroll's ink table and the color-model test fixtures.
 
 Run with `just fixtures` (or `uv run python gen.py` here). Writes:
 - packages/drumroll/src/color/data.js        CIE tables + ink table (generated, don't edit)
 - packages/drumroll/test/fixtures/color.json  expected values for the JS color model
 
-This file is the Python reference for the color model (HANDOFF section 2). The JS model in
+This file is the Python reference for the color model. The JS model in
 packages/drumroll/src/color/ must agree with it; the fixtures check that.
 
-Data (credits in packages/drumroll-p5/NOTICE.md, ADR-0012):
+Data (credits in packages/drumroll-p5/NOTICE.md):
 - source/measured.json: Exploriso ICC-profile spectra (Studio Tillack Knöll, Sven Tillack; MIT by
   permission) via hafacc/color-separation (MIT).
 - source/fitted-inks.json: 68 inks fitted to riso-colors 1.0.1 (MIT) published colors,
-  copied from the handoff's Riso Room build (reference/riso-handoff/color-data/gen_extra.py).
+  carried over from an earlier prototype.
 """
 
 import json
@@ -27,8 +27,8 @@ HERE = Path(__file__).parent
 ROOT = HERE.parent.parent
 LIB = ROOT / "packages" / "drumroll"
 
-RS = 0.035  # surface reflection (fitted, HANDOFF 2.1)
-TRAP = 0.7  # transfer of an ink printed onto ink (fitted, HANDOFF 2.1)
+RS = 0.035  # surface reflection (fitted to the measured overprints)
+TRAP = 0.7  # transfer of an ink printed onto ink (fitted to the measured overprints)
 
 M = json.loads((HERE / "source" / "measured.json").read_text())
 FITTED = json.loads((HERE / "source" / "fitted-inks.json").read_text())
@@ -144,7 +144,7 @@ def de2000(a, b):
     return float(colour.delta_E(a, b, method="CIE 2000"))
 
 
-# ---------- validation against measured overprints (HANDOFF 2.1: mean dE2000 5.8) ----------
+# ---------- validation against measured overprints (the fit: mean dE2000 5.8) ----------
 PAIRS = [  # name, paper, under, over, measured stack
     ("yellow over blue", "PAPER_BLUE_FPINK_YELLOW_BLACK", "SOLID_BLUE_QUAD", "SOLID_YELLOW_QUAD", "YELLOW_OVER_BLUE_STACK"),
     ("black over blue", "PAPER_BLUE_FPINK_YELLOW_BLACK", "SOLID_BLUE_QUAD", "SOLID_BLACK_QUAD", "BLACK_OVER_BLUE_STACK"),
@@ -237,7 +237,7 @@ def data_js():
 // CIE tables: CIE 1931 2° observer × D65 at 380–730 nm in 10 nm steps (36 bands), normalized so
 // a perfect white has Y = 1, and the XYZ → linear sRGB matrix.
 //
-// Ink data (credits: NOTICE.md, ADR-0012):
+// Ink data (credits: NOTICE.md):
 // - Measured inks: spectrophotometer readings from the Exploriso colour profiles by Studio Tillack
 //   Knöll, Sven Tillack (https://en.exploriso.info/), MIT by their permission; one RISO MZ770, one
 //   copy paper. Extracted from the ICC profiles by hafacc/color-separation (MIT).
@@ -279,6 +279,6 @@ if __name__ == "__main__":
     lines.append("}")
     (LIB / "test" / "fixtures" / "color.json").write_text("\n".join(lines) + "\n")
     print(f"inks: {len(INKS)} ({sum(i['measured'] for i in INKS.values())} measured)")
-    print(f"overprints: mean dE2000 {fx['overprintMeanDE2000']:.2f} (HANDOFF: 5.8)")
+    print(f"overprints: mean dE2000 {fx['overprintMeanDE2000']:.2f} (fit: 5.8)")
     for r in fx["overprints"]:
         print(f"  {r['name']:18s} {r['dE2000']:5.2f}")

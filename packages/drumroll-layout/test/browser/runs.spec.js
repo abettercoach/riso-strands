@@ -43,7 +43,7 @@ const SCENE = `
     return { at: (x, y) => px[(y * w + x) * 4 + 2] + 256 * px[(y * w + x) * 4 + 3], w, h };
   };`;
 
-test("runs: tint 0.4 prints as 0.4 × the ink, and tint 0 as the paper (#181)", async ({ page }) => {
+test("runs: tint 0.4 prints as 0.4 × the ink, and tint 0 as the paper", async ({ page }) => {
   const r = await sketch(
     page,
     `${SCENE}

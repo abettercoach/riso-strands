@@ -1,4 +1,4 @@
-// The press: what a sketch makes and draws into (ADR-0005). It owns one drum per ink, keeps the
+// The press: what a sketch makes and draws into. It owns one drum per ink, keeps the
 // overlap colors current, and prints through the generated shader.
 
 import { createEngine, getInk, linearToSrgb8, MAX_DRUMS, neugebauerPrimaries, xyzToLab } from "drumroll";
@@ -11,7 +11,7 @@ import { bayerTexture, ellipticalTexture } from "./print/screens.js";
 import { EFFECTS, SCREENS } from "./print/source.js";
 import { Swatch } from "./swatch.js";
 
-/** Paper colors (sRGB), as in Riso Room. */
+/** Paper colors (sRGB). */
 export const PAPERS = {
   natural: [245, 240, 228],
   brightWhite: [250, 251, 255],
@@ -22,7 +22,7 @@ export const PAPERS = {
   sky: [205, 225, 236],
 };
 
-// Per-drum defaults, from Riso Room: screen angles spread apart to avoid moiré, and a little
+// Per-drum defaults: screen angles spread apart to avoid moiré, and a little
 // misregistration, as on a real press.
 const ANGLES = [15, 75, 0, 45, 30, 60];
 const OFFSETS_MM = [
@@ -36,8 +36,8 @@ const OFFSETS_MM = [
 const ROTATIONS = [0, 0.08, -0.06, 0.04, -0.03, 0.05];
 const UNITS = /** @type {const} */ (["mm", "in", "px"]);
 
-// Effect strengths, 0–1. Riso Room's ink effects read as much blotchier than a real print, so
-// these are lower, and mottle is off unless asked for (`true` gives the strength here).
+// Effect strengths, 0–1. An earlier prototype's ink effects read as much blotchier than a real
+// print, so these are lower, and mottle is off unless asked for (`true` gives the strength here).
 const EFFECT_DEFAULTS = {
   edges: 1,
   tooth: 0.1,
@@ -61,10 +61,10 @@ const BOIL_DEFAULTS = {
 };
 const REGISTRATION_MM = 0.15;
 // Noise fields that move with boil; tooth and paper texture share the sheet.
-// "wobble" is the edges' wander on the paper (ADR-0013): it moves with the edges' boil.
+// "wobble" is the edges' wander on the paper: it moves with the edges' boil.
 const FIELDS = ["edges", "streaks", "drift", "mottle", "sheet", "wobble"];
 
-/** Quality presets: [pixelDensity, masterDensity] (ADR-0013). */
+/** Quality presets: [pixelDensity, masterDensity]. */
 const QUALITY = /** @type {Record<string, ["device" | number, "dense" | "light" | "lightest"]>} */ ({
   full: ["device", "dense"],
   normal: [2, "dense"],
@@ -76,7 +76,7 @@ const TEXTURE = ["sheet", "canvas"];
 // Runs' own ink sets kept at once (their overlap colors).
 const RUN_SETS_KEPT = 64;
 
-/** Old names and where they went (ADR-0013); each warns once. */
+/** Old names and where they went; each warns once. */
 const RENAMED = {
   dpi: "display.ppi",
   antialias: "display.antialias",
@@ -135,14 +135,14 @@ function makeView(display, start = {}) {
  * @property {number[][]} [edges] Its papers' edges and those of cards over it, target pixels.
  * @property {number} [margin] How far past its box those were looked for, target pixels.
  * @typedef {"print" | number | string} ViewShow
- * @typedef {object} PressView Where you're looking (ADR-0009, ADR-0013).
+ * @typedef {object} PressView Where you're looking.
  * @property {number} x The sheet position at the canvas's left edge, in the press's units.
  * @property {number} y ... and at its top edge.
  * @property {number} zoom 1 = actual size (`display.ppi` canvas pixels per inch of paper).
  * @property {boolean} [exact] Deprecated: `display.zoomedOut = "exact"`.
  * @property {ViewShow} [show] Deprecated: `display.show`.
  * @typedef {"full" | "normal" | "fast" | "fastest"} Quality
- * @typedef {object} PressDisplay How this screen renders the print (ADR-0013).
+ * @typedef {object} PressDisplay How this screen renders the print.
  * @property {Quality} quality Between look and speed: sets `pixelDensity` and `masterDensity`
  *   unless they're set. "full": the device's density, separations as dense; "normal" (default):
  *   2 (or the device's, if lower), as dense; "fast": 2, separations one step lighter; "fastest":
@@ -157,7 +157,7 @@ function makeView(display, start = {}) {
  * @property {"sheet" | "canvas"} texture Where the paper's and the ink's texture (tooth, paper
  *   texture, mottle, streaks, edges, pinholes) sits as the view moves: on the sheet with the
  *   screens ("sheet", default), or held still on the canvas and sized by the zoom ("canvas": it
- *   doesn't pan, it zooms about the canvas's center). Pinned drawing keeps its own (ADR-0009).
+ *   doesn't pan, it zooms about the canvas's center). Pinned drawing keeps its own.
  * @property {number} ppi Canvas pixels per inch of paper at zoom 1. Default 96, the web's inch
  *   (not the screen's physical ppi).
  * @property {number} antialias MSAA samples for shapes drawn into the drums. Default 4.
@@ -174,7 +174,7 @@ function makeView(display, start = {}) {
  * @property {ScreenType | ScreenType[]} [screens] Per drum, or one for all: "dot" (default),
  *   "square", "elliptical", "line", "grain", "bayer" or "solid".
  * @property {"mm" | "in" | "px"} [units] For offsets. Default "mm".
- * @property {number} [lpi] Default screen ruling. Default 13, Riso Room's on-screen size.
+ * @property {number} [lpi] Default screen ruling. Default 13, coarse enough for the dots to show on screen.
  * @property {Partial<PressView>} [view] Where to start looking: x, y, zoom.
  * @property {Partial<PressDisplay>} [display] How this screen renders the print.
  * @property {number} [dpi] Deprecated: `display.ppi`.
@@ -585,7 +585,7 @@ export class Press {
     return { jitter, boiling };
   }
 
-  /** The quality preset's pixel density and master density (ADR-0013). */
+  /** The quality preset's pixel density and master density. */
   preset() {
     const q = QUALITY[this.display.quality];
     if (!q) {
@@ -989,8 +989,8 @@ export class Drum {
     const fb = () => press.p.createFramebuffer({ antialias: false, depth: false });
     this.current = fb();
     this.other = fb();
-    // The marks layer beside it (ADR-0016): what the drawing knows about each pixel, which the ink
-    // alone can't say. Green: pinned (ADR-0009). Red: cut by the stencil (its edge coverage).
+    // The marks layer beside it: what the drawing knows about each pixel, which the ink
+    // alone can't say. Green: pinned. Red: cut by the stencil (its edge coverage).
     this.marksCurrent = fb();
     this.marksOther = fb();
     /**
@@ -1026,8 +1026,8 @@ export class Drum {
 
   /**
    * The drum's marks layer as a p5.Framebuffer, with every waiting write applied: green 1 where
-   * the drawing is pinned to the canvas (its screen and texture anchored there, ADR-0009), red the
-   * coverage of drawing the stencil cuts instead of screening (ADR-0016). Swatches,
+   * the drawing is pinned to the canvas (its screen and texture anchored there), red the
+   * coverage of drawing the stencil cuts instead of screening. Swatches,
    * `drum.draw({ pinned })` and the artwork package write it; to pin drawing made straight into
    * `drum.framebuffer`, draw its shape here in green and set `press.pinnedUsed = true`.
    */
@@ -1061,7 +1061,7 @@ export class Drum {
   /**
    * Clears the drum to no ink (unless `clear: false`), then draws `fn` into it. White = full ink.
    * `pinned: true` draws in canvas pixels, with the screen and texture anchored to the canvas, so
-   * the view doesn't move or resize it (ADR-0009).
+   * the view doesn't move or resize it.
    * @param {() => void} fn
    * @param {{clear?: boolean, pinned?: boolean}} [options]
    */

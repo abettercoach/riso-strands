@@ -10,7 +10,7 @@
 // Values are stored as the primaries to the power 1/n, so the mix is the Yule–Nielsen one: the
 // shader raises the result to n. Blocks of several ink sets (one per run) stack further along z.
 
-/** Yule–Nielsen n the print uses (ADR-0003). */
+/** Yule–Nielsen n the print uses. */
 export const YN = 1.6;
 
 /**

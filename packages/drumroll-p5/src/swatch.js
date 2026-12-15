@@ -1,5 +1,5 @@
 // Swatches: a color made of drum amounts. The sketch draws a shape once; the press writes it into
-// each drum (ADR-0005).
+// each drum.
 //
 // mode, on the drums the swatch names:
 //   cover   drum = mix(drum, amount, mask)
@@ -10,13 +10,13 @@
 // little and hide the paper gaps that misregistration opens; a negative overlap grows it instead,
 // opening a paper gap.
 //
-// An amount can be a gradient (ADR-0010): riso.gradient(from, to, { angle | radial }), across the
+// An amount can be a gradient: riso.gradient(from, to, { angle | radial }), across the
 // swatch's `over` area.
 
 const MODES = /** @type {const} */ (["cover", "add", "invert"]);
 
 /**
- * An ink amount that changes across an area (ADR-0010).
+ * An ink amount that changes across an area.
  * @typedef {object} Gradient
  * @property {number} from Amount at the start, 0–1.
  * @property {number} to Amount at the end, 0–1.
@@ -58,7 +58,7 @@ const isGradient = (v) => typeof v === "object" && v !== null && "from" in v && 
  *   sheet (the canvas, pinned); "drawn", the box of what draw() drew, read back from the GPU (a
  *   millisecond or more per draw: for drawing made once, not every frame).
  * @property {boolean} [pinned] Draw in canvas pixels, with the screen and texture anchored to the
- *   canvas: the view doesn't move or resize it (ADR-0009).
+ *   canvas: the view doesn't move or resize it.
  */
 
 export class Swatch {

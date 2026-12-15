@@ -1,5 +1,5 @@
-// Gradients in swatches (ADR-0010), negative overlap, and the composer's shaders: a handful
-// however swatches are combined (#47).
+// Gradients in swatches, negative overlap, and the composer's shaders: a handful
+// however swatches are combined.
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";

@@ -1,4 +1,4 @@
-// Generates the print shader's p5.strands source for one build configuration (ADR-0003).
+// Generates the print shader's p5.strands source for one build configuration.
 //
 // The source is a string because the drum count, screen types and effects are compiled in, and
 // p5.strands accepts a string as well as a function. It runs in instance mode, so every strands
@@ -12,11 +12,11 @@
 // Coordinates: the shader works in local device pixels (0 at the canvas's top-left). Everything that
 // depends on where the canvas sits on the sheet (the view, misregistration about the sheet's
 // center, screen phases, noise-field offsets) is folded into per-drum uniforms on the CPU in
-// double precision, so the print keeps its precision anywhere on the sheet (ADR-0009).
+// double precision, so the print keeps its precision anywhere on the sheet.
 //
-// The texture effects follow Riso Room's shader (reference/riso-handoff/riso-room/src/engine.js)
-// and keep its constants, which work in units of 1/120 inch ("texture units", `tu`). Its noise()
-// calls are too slow to run per pixel on phones, so (spike 05):
+// The texture effects follow an earlier prototype's shader and keep its constants, which work in
+// units of 1/120 inch ("texture units", `tu`). Its noise() calls are too slow to run per pixel on
+// phones, so:
 // - fields that stay put are baked once per size with the same noise() calls (bakeSources) and
 //   read at the pixel's own position;
 // - fields that boil are read from a tileable noise texture, moved by an offset each pull.
@@ -54,9 +54,9 @@ export const EFFECTS = /** @type {const} */ ([
  * @property {Effect[]} [effects] Default none.
  * @property {("edges" | "sheet")[]} [boiling] Static fields that boil, so aren't baked. "sheet"
  *   is the paper's surface (tooth and paper texture).
- * @property {boolean} [pinned] Some drawing is pinned to the canvas (ADR-0009): read the drums'
+ * @property {boolean} [pinned] Some drawing is pinned to the canvas: read the drums'
  *   pinned mark and anchor those pixels' screen and texture to the canvas.
- * @property {boolean} [cut] Some drawing is cut by the stencil (ADR-0016): read the drums' cut
+ * @property {boolean} [cut] Some drawing is cut by the stencil: read the drums' cut
  *   mark, and there screen the tint and take the edge from the drawing's own coverage.
  */
 
@@ -142,7 +142,7 @@ function anchored(pinned, name, kind, sheet, canvas) {
 }
 
 // Part of the edges effect: edges wander by a size on the paper, as a stencil's cut edge and the
-// ink's spread do (ADR-0013). The separation is read a little off from the pixel, by a noise field
+// ink's spread do. The separation is read a little off from the pixel, by a noise field
 // in texture units, so every edge waves by fractions of a millimeter while the screen's dots stay
 // on their grid. `fxWobble` (set by the printer) is the edges' strength times how much of the
 // wander this view shows.

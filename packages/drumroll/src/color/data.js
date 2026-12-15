@@ -3,7 +3,7 @@
 // CIE tables: CIE 1931 2° observer × D65 at 380–730 nm in 10 nm steps (36 bands), normalized so
 // a perfect white has Y = 1, and the XYZ → linear sRGB matrix.
 //
-// Ink data (credits: NOTICE.md, ADR-0012):
+// Ink data (credits: NOTICE.md):
 // - Measured inks: spectrophotometer readings from the Exploriso colour profiles by Studio Tillack
 //   Knöll, Sven Tillack (https://en.exploriso.info/), MIT by their permission; one RISO MZ770, one
 //   copy paper. Extracted from the ICC profiles by hafacc/color-separation (MIT).

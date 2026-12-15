@@ -65,7 +65,7 @@ test("ΔE2000 matches colour-science", () => {
   }
 });
 
-test("measured two-ink overprints: same predictions and mean ΔE2000 (HANDOFF: 5.8)", () => {
+test("measured two-ink overprints: same predictions and mean ΔE2000 (the fit's 5.8)", () => {
   let sum = 0;
   for (const r of fx.overprints) {
     const film = (/** @type {number[]} */ s) => s.map((v, i) => (v - fx.rs) / (r.paper[i] - fx.rs));

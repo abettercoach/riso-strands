@@ -1,4 +1,4 @@
-// Noise for the texture effects (spike 05): a tileable noise texture for the fields that boil, and
+// Noise for the texture effects: a tileable noise texture for the fields that boil, and
 // simplex noise for baking the fields that stay put.
 
 /** Texels per side of the noise texture. */
@@ -8,7 +8,7 @@ export const NOISE_TILE = 64;
 
 // Periodic gradient noise, three octaves (lattice periods 64, 128 and 256 per tile, weights 1,
 // 0.5, 0.25). Its raw SD is 0.247 (measured on the CPU, ±0.5% between seeds). It is rescaled to
-// the bakes' simplex noise (mean 0.5, SD 0.207), so thresholds tuned in Riso Room keep their look.
+// the bakes' simplex noise (mean 0.5, SD 0.207), so thresholds tuned against it keep their look.
 const GAIN = 0.207 / 0.247;
 
 /** @param {number} x */

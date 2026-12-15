@@ -2,7 +2,7 @@
 //
 // Effects that boil read a tileable noise texture, shifted each pull, instead of computing noise
 // per pixel: one texture read replaces a four-octave simplex noise. The texture is generated on
-// the GPU; on the CPU it took 15.6 s on an iPhone 15 (spike 05).
+// the GPU; on the CPU it took 15.6 s on an iPhone 15.
 
 import { BLUE_NOISE, NOISE_TILE } from "drumroll";
 import { drawFilter, repeat } from "./draw.js";
@@ -15,7 +15,7 @@ export { NOISE_TILE };
 // Periodic gradient noise, three octaves (lattice periods 64, 128 and 256 per tile, weights 1,
 // 0.5, 0.25). Its raw SD is 0.247 (measured on the CPU, ±0.5% between seeds). It is rescaled to
 // p5.strands' noise() (measured on the GPU: mean 0.5, SD 0.207), so thresholds tuned against
-// that in Riso Room keep their look.
+// that noise keep their look.
 const GAIN = 0.207 / 0.247;
 
 /** @param {number} x */

@@ -1,4 +1,4 @@
-// The ink color model (HANDOFF section 2). Plain JS, no p5. The Python reference is
+// The ink color model. Plain JS, no p5. The Python reference is
 // tools/color-data/gen.py; test/color.test.js checks that they agree.
 //
 // A riso ink film is a translucent filter on paper. Light goes down through the inks, reflects off
@@ -158,7 +158,7 @@ let referencePaperRGB = /** @type {[number, number, number] | null} */ (null);
 
 /**
  * Per-channel gain that turns the reference paper into the chosen paper color.
- * (Paper is an RGB gain, not a paper spectrum: HANDOFF 2.4.)
+ * (Paper is an RGB gain, not a paper spectrum.)
  * @param {ArrayLike<number>} rgb8 Paper color, sRGB 0–255.
  * @returns {[number, number, number]}
  */
@@ -178,7 +178,7 @@ export function paperGain(rgb8) {
  * @property {number} [trap]
  */
 
-/** The most drums the Neugebauer mix supports (ADR-0003: up to 6 in M1). */
+/** The most drums the Neugebauer mix supports. */
 export const MAX_DRUMS = 6;
 
 /**

@@ -1,4 +1,4 @@
-// The print shader, as GLSL ES 3.00 for one configuration (ADR-0003; the drumroll ADR).
+// The print shader, as GLSL ES 3.00 for one configuration.
 //
 // Per pixel and per ink: misregistration → coverage from the plates → solid detection → dot gain →
 // screen → ink-film effects. Then the overprint table mixes the inks' colours (Neugebauer with
@@ -11,9 +11,9 @@
 //
 // Coordinates: local device pixels, 0 at the target's top-left. Everything that depends on where
 // the canvas sits on the sheet is folded into uniforms on the CPU in double precision (place.js).
-// The texture effects follow Riso Room's shader and keep its constants, in units of 1/120 inch
+// The texture effects follow an earlier prototype's shader and keep its constants, in units of 1/120 inch
 // ("texture units", `tu`). Fields that stay put are baked (bakeFragments); fields that boil read the
-// tile noise texture, moved each pull (spike 05).
+// tile noise texture, moved each pull.
 
 import { NOISE_TILE, SIMPLEX } from "./noise.js";
 import { MIN_CELL } from "./place.js";
@@ -41,8 +41,8 @@ export const EFFECTS = /** @type {const} */ ([
  * @property {Effect[]} [effects]
  * @property {("edges" | "sheet")[]} [boiling] Static fields that boil, so aren't baked.
  * @property {boolean} [pinned] The plates carry a pinned mark: those pixels' screen and texture are
- *   anchored to the canvas (ADR-0009).
- * @property {boolean} [cut] The plates carry cut coverage per ink (ADR-0016).
+ *   anchored to the canvas.
+ * @property {boolean} [cut] The plates carry cut coverage per ink.
  * @property {number} [runs] Above 1, the plates carry a run number (perInk: 16 bits) and each
  *   pixel reads its run's RUN_VEC4 vec4s (one source for any number): in the Runs block after
  *   its header, or with runTexture in the runs texture. Default 1.
@@ -70,7 +70,7 @@ export const EFFECTS = /** @type {const} */ ([
  *   coverage in plate i's red, its cut in green; then a marks plate, the pinned mark in its green
  *   and the run in its blue. The other channels are unused (the passes blend with alpha).
  * @property {boolean} [lean] Where none of the edges shows (the wander is shown from a zoom up,
- *   ADR-0013; the ragged edge fades out zoomed far out) their noise fields are read at one point
+ *   and the ragged edge fades out zoomed far out) their noise fields are read at one point
  *   in place of all over the noise: what's read is multiplied by a strength of 0 either way, and
  *   reading the noise far apart from pixel to pixel is slow (an iPhone, a print zoomed far out:
  *   13 ms to 6). Default true; false reads them all over, for tests and A/Bs.
@@ -776,7 +776,7 @@ function ownRows(i, kinds, own, P) {
 `;
 }
 
-// Part of the edges effect: edges wander by a size on the paper (ADR-0013). The separation is read a
+// Part of the edges effect: edges wander by a size on the paper. The separation is read a
 // little off from the pixel, by a noise field in texture units. `fxWobble` is the edges' strength
 // times how much of the wander this view shows.
 const WOBBLE_AMP = 0.6;

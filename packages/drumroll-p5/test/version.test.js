@@ -1,4 +1,4 @@
-// Unit tests run with Node's built-in runner (node:test), no browser (ADR-0004).
+// Unit tests run with Node's built-in runner (node:test), no browser.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

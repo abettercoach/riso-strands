@@ -186,7 +186,7 @@ export function buildScene(placements, ctx) {
   /** @type {number[]} */
   const masks = [];
   let pinned = false;
-  /** The stencil of what's being emitted: −1 by kind, 0 screened, 1 cut (ADR-0016). */
+  /** The stencil of what's being emitted: −1 by kind, 0 screened, 1 cut. */
   let stencil = -1;
   /** Drawing coords → canvas CSS px, for batching. @type {(x: number, y: number) => [number, number]} */
   let toCanvas = (x, y) => [x, y];
@@ -322,7 +322,7 @@ export function buildScene(placements, ctx) {
     return m.t;
   }
 
-  // What hides type (ADR-0017): solid rects that clear every drum under them (paper, or knocked
+  // What hides type: solid rects that clear every drum under them (paper, or knocked
   // out), in a coverage map of the canvas (8-px cells): per cell, the topmost placement whose paper
   // covers all of it. Type a later placement's paper hides, alone or with others, isn't set.
   const cov = createCoverage(ctx.W, ctx.H, 8);

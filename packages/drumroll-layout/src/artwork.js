@@ -1,6 +1,6 @@
 // The package's API: place artwork on a press's sheet (or pinned to the screen), move it, and
 // draw everything onto the press's plates (the drumroll ADR), or into its drums where the GPU
-// can't draw that many plates at once (ADR-0011).
+// can't draw that many plates at once.
 
 import { createDrawing, ROW } from "drumroll/draw";
 import { frameBuilder } from "./frame.js";
@@ -18,7 +18,7 @@ import { createTypesetter } from "./text.js";
  * @property {number} [scale] Default 1.
  * @property {number} [rotate] Degrees, clockwise, about the root frame's center. Default 0.
  * @property {boolean} [pinned] Drawn in canvas pixels, the screen and texture anchored to the
- *   canvas (ADR-0009). Default false.
+ *   canvas. Default false.
  * @property {boolean} [frame] Print the root frame's border and clip. Default true.
  * @property {Run} [run] Printed as its own run.
  */
@@ -146,7 +146,7 @@ export class Placed {
  *   as gray bars, redacted, the same at every zoom (default 8).
  * @property {number} [inkSpread] How far ink spreads past the edge of type, in the press's units
  *   (default 0): type is set from the font's exact outline, and this thickens it as ink spreading
- *   into paper does (ADR-0017). Set `art.inkSpread` to change it at any time.
+ *   into paper does. Set `art.inkSpread` to change it at any time.
  */
 
 export class Art {

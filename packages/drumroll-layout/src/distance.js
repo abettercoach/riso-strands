@@ -1,4 +1,4 @@
-// Type stamps as signed distance fields (ADR-0016): a stamp's coverage (white type on black) becomes
+// Type stamps as signed distance fields: a stamp's coverage (white type on black) becomes
 // the distance to the type's edge, with the edge at 0.5 and `spread` device px each side of it, so
 // a stamp enlarges cleanly and the shader can work out coverage at any size. The seeding from
 // coverage and the distance transform are adapted from tiny-sdf 2.3.0 (Mapbox; credited in
@@ -140,7 +140,7 @@ export function coverageOf(img) {
 }
 
 /**
- * A gray stamp's RGBA bytes from one byte a pixel: all four channels the distance (ADR-0018: the
+ * A gray stamp's RGBA bytes from one byte a pixel: all four channels the distance (the
  * shader reads the median of red, green and blue, or alpha when the edge moves).
  * @param {Uint8ClampedArray} one
  * @param {number} w

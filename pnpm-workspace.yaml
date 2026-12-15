@@ -1,4 +1,4 @@
-# pnpm workspace (ADR-0004). Supply-chain guard: only versions published at least 7 days ago
+# pnpm workspace. Supply-chain guard: only versions published at least 7 days ago
 # (10080 minutes), always saved as exact versions.
 packages:
   - packages/*

@@ -1,5 +1,5 @@
 // The coverage map never hides what shows: checked against exact point-in-polygon on random
-// turned cards (ADR-0017).
+// turned cards.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createCoverage } from "../src/coverage.js";

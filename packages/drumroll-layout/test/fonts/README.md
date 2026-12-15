@@ -1,6 +1,6 @@
 # Test fonts
 
-Fonts for the browser tests of glyph stamps (ADR-0017), from Google Fonts, under the SIL Open Font
+Fonts for the browser tests of glyph stamps, from Google Fonts, under the SIL Open Font
 License 1.1 (the license texts are beside them):
 
 - `SpaceGrotesk-400.ttf`: Space Grotesk Regular (`OFL-SpaceGrotesk.txt`).

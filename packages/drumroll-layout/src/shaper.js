@@ -1,4 +1,4 @@
-// Shaping (ADR-0017): a line becomes glyphs, with their advances and offsets in ems, as the font
+// Shaping: a line becomes glyphs, with their advances and offsets in ems, as the font
 // has them: ligatures, joined forms, conjuncts, kerning, marks. A line is first split into runs by
 // bidi level (the Unicode bidirectional algorithm) and script; each run is shaped by HarfBuzz with
 // its own direction and script, and the runs are put in visual order. Outlines and ink boxes are

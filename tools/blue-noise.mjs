@@ -1,6 +1,6 @@
 // Writes packages/drumroll/src/print/blue-noise.js: the grain screen's 64×64 blue-noise
 // threshold map, precomputed so phones don't spend time on it at startup. Run by `just fixtures`.
-// The method is Riso Room's: void-and-cluster (Ulichney 1993).
+// The method: void-and-cluster (Ulichney 1993).
 
 import { writeFileSync } from "node:fs";
 

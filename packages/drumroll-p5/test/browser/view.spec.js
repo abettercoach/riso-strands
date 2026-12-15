@@ -1,5 +1,5 @@
-// The press's view (ADR-0009): panning moves the print and its texture together, far from the
-// origin as near it; zoomed out, the display fades, coarsens or keeps detail (ADR-0013); the
+// The press's view: panning moves the print and its texture together, far from the
+// origin as near it; zoomed out, the display fades, coarsens or keeps detail; the
 // edges' wander follows how big the paper looks; maxDensity caps the density.
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -230,7 +230,7 @@ test("maxDensity caps the print's and the drums' density", async ({ page }) => {
   expect(r.drum).toBe(1.5);
 });
 
-// Pinned drawing (ADR-0009): a card in canvas pixels, over a sheet that pans and zooms.
+// Pinned drawing: a card in canvas pixels, over a sheet that pans and zooms.
 const PINNED = `
   const press = riso.createPress(p, { inks: ["blue", "fluorescentPink"], units: "px", seed: 5,
     effects: { mottle: true } });

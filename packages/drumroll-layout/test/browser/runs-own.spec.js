@@ -1,6 +1,6 @@
-// What the print does with a placement's run (#188 inks, #194 paper, #184 own sheet, #190
-// registration, #197 ink kept on its own paper, #199 ownership): the runs line's tests (board.spec.js
-// on next/runs) with their thresholds, on fresh's print. Mean channel differences out of 255. The
+// What the print does with a placement's run: its own inks, paper, sheet and registration, ink
+// kept on its own paper, and which card owns a pixel. The thresholds came with the first version
+// of runs. Mean channel differences out of 255. The
 // cards' frames don't clip: a paper is one only unclipped (pass 1), as an app's cards are.
 import { expect, test } from "@playwright/test";
 import { sketch } from "./helpers.js";
@@ -16,7 +16,7 @@ const SHOT = `
   // A run change makes nothing new: drawn again, every placement's rows kept.
   const keeps = (art) => { art.draw(); return art.stats.kept === art.placed.length; };`;
 
-test("a run in its own inks prints as a press with those inks; its neighbours keep the press's (#188)", async ({
+test("a run in its own inks prints as a press with those inks; its neighbours keep the press's", async ({
   page,
 }) => {
   const r = await sketch(
@@ -147,7 +147,7 @@ test("a card's run holds whatever its size or clip: a 30 × 30 px card and a cli
   expect(r.other).toBeLessThan(1);
 });
 
-test("a run on its own paper prints as a press on that paper; its neighbour keeps the press's (#194)", async ({
+test("a run on its own paper prints as a press on that paper; its neighbour keeps the press's", async ({
   page,
 }) => {
   const r = await sketch(
@@ -208,7 +208,7 @@ test("a run on its own paper prints as a press on that paper; its neighbour keep
   expect(r.runs).toBe(1);
 });
 
-test("on its own sheet, a card's dots move, scale and turn with it; on the press's they stay (#184)", async ({
+test("on its own sheet, a card's dots move, scale and turn with it; on the press's they stay", async ({
   page,
 }) => {
   const r = await sketch(
@@ -268,7 +268,7 @@ test("on its own sheet, a card's dots move, scale and turn with it; on the press
   expect(r.press.turned).toBeGreaterThan(4);
 });
 
-test("a run's own registration shifts its inks as a press's drums would, kept on its own paper (#190)", async ({
+test("a run's own registration shifts its inks as a press's drums would, kept on its own paper", async ({
   page,
 }) => {
   const r = await sketch(
@@ -341,7 +341,7 @@ test("a run's own registration shifts its inks as a press's drums would, kept on
   expect(r.runs).toBe(1);
 });
 
-test("cards in their own runs keep their inks on their paper: no bleed from the card under, and an overlay over them stays whole (#197)", async ({
+test("cards in their own runs keep their inks on their paper: no bleed from the card under, and an overlay over them stays whole", async ({
   page,
 }) => {
   const r = await sketch(
@@ -397,7 +397,7 @@ test("cards in their own runs keep their inks on their paper: no bleed from the 
   expect(r.kept).toBeLessThan(r.ring * 0.02);
 });
 
-test("a card without a run over a card in its own inks prints in the press's inks: it owns where its paper is (#199)", async ({
+test("a card without a run over a card in its own inks prints in the press's inks: it owns where its paper is", async ({
   page,
 }) => {
   const r = await sketch(
@@ -442,7 +442,7 @@ test("a card without a run over a card in its own inks prints in the press's ink
   expect(r.far).toBeLessThan(20);
 });
 
-test('display.texture "canvas" through an artwork: blank paper stays still on a pan and changes with a zoom; the screens still pan (#183)', async ({
+test('display.texture "canvas" through an artwork: blank paper stays still on a pan and changes with a zoom; the screens still pan', async ({
   page,
 }) => {
   const r = await sketch(
@@ -580,7 +580,7 @@ test("where a GPU takes fewer outputs a draw, the plates drawn in groups print t
   expect(r[2].hash).toBe(r[0].hash);
 });
 
-test("a run's own screens print as a press with those screens; its neighbour keeps the press's (#192)", async ({
+test("a run's own screens print as a press with those screens; its neighbour keeps the press's", async ({
   page,
 }) => {
   const r = await sketch(
@@ -670,7 +670,7 @@ test("a run's own screens print as a press with those screens; its neighbour kee
   expect(r.kept).toBe(true);
 });
 
-test("a run's new screens compile when the page is idle; the press's screens stand in until then (#192)", async ({
+test("a run's new screens compile when the page is idle; the press's screens stand in until then", async ({
   page,
 }) => {
   const r = await sketch(

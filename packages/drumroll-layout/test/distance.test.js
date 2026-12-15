@@ -1,4 +1,4 @@
-// Reading a stamp's coverage back from a canvas (ADR-0016, ADR-0017).
+// Reading a stamp's coverage back from a canvas.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { coverageOf } from "../src/distance.js";

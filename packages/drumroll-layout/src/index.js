@@ -1,5 +1,5 @@
-// drumroll-layout: artwork as data (docs/artwork-schema.md), printed by a drumroll press
-// (ADR-0011). Built on p5 and the press's public API only; never imports p5 or the press.
+// drumroll-layout: artwork as data (docs/artwork-schema.md), printed by a drumroll press.
+// Built on p5 and the press's public API only; never imports p5 or the press.
 
 import { Art, Placed } from "./artwork.js";
 import { fromPrototype } from "./prototype.js";
