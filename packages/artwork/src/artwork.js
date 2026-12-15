@@ -234,10 +234,11 @@ export class Art {
     /** A probe: false, run 0's print program drawn once over the whole target, no depth step. */
     this._printSteps = true;
     /**
-     * With _printDraws, a candidate: each run printed without the clip but where the band step finds
-     * a pixel near one of its edges, there with it (a program each); false, one program with both.
+     * With _printDraws, each run printed without the clip but where the band step finds a pixel near
+     * one of its edges, there with it (a program each); false, one program with both. The clip's
+     * edge tests in the print's program cost its every pixel on the iPhone, run or not (~3.2 ms).
      */
-    this._printBands = false;
+    this._printBands = true;
     this._printRows = true;
     this._printBlock = true;
     this._printSheet = true;
