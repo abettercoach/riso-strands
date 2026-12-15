@@ -12,7 +12,8 @@ dragging cards ran at 20 frames a second with beta.5 and at 58 with 0.3.0-fresh.
 sessions). A placed artwork can also print as its own run, with its
 own tint, inks, screens, registration and paper ([`packages/artwork`](packages/artwork/README.md)).
 Not yet: 600 dpi export, image separation.
-This repo is the private working copy; the public one will be `drumroll`, made from it.
+This is the working repo. The library goes public as `drumroll`, a fresh repo made from this one,
+and this repo goes private once that is live.
 
 ## A sketch
 ```html

@@ -2,8 +2,8 @@
 
 > **Reference only.** This is the Nov 17, 2026 handoff bundle from the Claude chat prototype,
 > kept unedited (its `CLAUDE.md` was renamed to this file). Don't change files here: copy what a
-> spike needs into `spikes/`. riso.strands is built from this. `HANDOFF.md` section 14 is about the owner; trim it before anything
-> from here goes public.
+> spike needs into `spikes/`. riso.strands is built from this. `HANDOFF.md` section 14, about the owner,
+> was removed before the repo was shared; nothing here goes to the public repo (ADR-0023).
 
 
 Read HANDOFF.md first. It holds everything learned while prototyping: the measured-ink color model, the p5.strands print shader and its gotchas, how Riso Room works, p5.riso parity, open design questions for riso.strands, and the licensing checklist.
