@@ -239,6 +239,12 @@ export class Art {
      * edge tests in the print's program cost its every pixel on the iPhone, run or not (~3.2 ms).
      */
     this._printBands = true;
+    /**
+     * With _printBands, a candidate: the band step as geometry round each of a run's known edges
+     * (strips and corner squares), with the depth step's fragment, in place of testing every pixel
+     * of its box against its edges.
+     */
+    this._printRings = false;
     this._printRows = true;
     this._printBlock = true;
     this._printSheet = true;
@@ -429,7 +435,8 @@ export class Art {
       !this._printPinFetch ||
       !this._printRunsProgram ||
       !this._printSteps ||
-      this._printBands
+      this._printBands ||
+      this._printRings
         ? {
             ...(this._printDraws && { draws: this._printDraws }),
             ...(!this._printEdges && { edges: false }),
@@ -442,6 +449,7 @@ export class Art {
             ...(!this._printPinFetch && { pinFetch: false }),
             ...(!this._printRunsProgram && { v0: true }),
             ...(this._printBands && { bands: true }),
+            ...(this._printRings && { rings: true }),
             ...(rows && { rows }),
             ...(!this._printFold && { fold: true }),
             ...(!this._printClip && { clip: false }),

@@ -21,6 +21,8 @@ import {
   FULLSCREEN_VERTEX,
   plateLayout,
   printFragment,
+  RING_VERTEX,
+  RING_VERTICES,
   RUN_INK_VEC4,
   RUN_NUMBERS,
   RUN_TEX_WIDTH,
@@ -608,6 +610,9 @@ export function createEngine(gl) {
     const clip = ask.clip !== false;
     const count = ask.draws === "count";
     const bands = !!ask.bands && clip && !count;
+    // A candidate (runSplit rings): the band step as geometry round each known edge, drawn with the
+    // depth step's fragment, in place of the band fragment's edge tests over the run's box.
+    const rings = bands && !!ask.rings;
     // Probes (a bench's variants, one difference each): every run with the press's rows or the
     // press's table brick; run 0's program as one full-screen draw, no depth step; the depth step
     // alone.
@@ -665,9 +670,11 @@ export function createEngine(gl) {
       BASE_DEPTH_FRAGMENT,
     ];
     if (count) frags.push(COUNT_FRAGMENT);
-    if (bands) frags.push(bandFragment);
+    if (bands && !rings) frags.push(bandFragment);
     // Every one asked for, so they're all built in the same idle time.
-    if (!frags.map((f) => made(f, vertex)).every(Boolean)) return false;
+    const ready = frags.map((f) => made(f, vertex));
+    if (rings) ready.push(made(depthFragment, RING_VERTEX));
+    if (!ready.every(Boolean)) return false;
     for (const pr of [...byKinds.values(), ...clipKinds.values()])
       pr.units ??= samplers(prog(pr.fragment, vertex).program);
     stats.byRun++;
@@ -732,6 +739,8 @@ export function createEngine(gl) {
           const draws = [];
           /** @type {number[]} */
           const banded = [];
+          /** Each band's edges (rings: its instances). @type {number[]} */
+          const bandEdges = [];
           runs.forEach((r, k) => {
             const at = (k * stride) / 4;
             const f = /** @type {any} */ (r.frame);
@@ -765,6 +774,7 @@ export function createEngine(gl) {
                 data.copyWithin((b * stride) / 4, at, at + stride / 4);
                 data[(b * stride) / 4 + 4] = bandDepth(k);
                 banded.push(b);
+                bandEdges.push(list.length);
                 draws.push([clips[k], b]);
               }
             }
@@ -824,13 +834,14 @@ export function createEngine(gl) {
               }
               // The band step: a run's pixels near one of its edges at its band depth.
               if (banded.length > 0) {
-                const bp = prog(bandFragment, vertex);
+                const bp = rings ? prog(depthFragment, RING_VERTEX) : prog(bandFragment, vertex);
                 use(bp);
                 gl.uniform1i(bp.loc("uMarks"), 0);
-                for (const b of banded) {
+                banded.forEach((b, j) => {
                   range(b);
-                  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-                }
+                  if (rings) gl.drawArraysInstanced(gl.TRIANGLES, 0, RING_VERTICES, bandEdges[j]);
+                  else gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+                });
               }
               if (probe === "depthOnly") return;
             } else gl.disable(gl.DEPTH_TEST);

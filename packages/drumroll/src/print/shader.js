@@ -135,6 +135,53 @@ void main() {
 `;
 
 /**
+ * The vertex shader of a run's band as geometry (the engine's rings): for each of its edges (an
+ * instance) eight quads, two triangles each, covering every pixel within its reach of that rounded
+ * rect: a strip along each straight side, 2 × reach wide, and a square at each corner, from the
+ * corner's arc less the reach to the reach past it. More than the pixels within reach (never fewer),
+ * at its Draw block's depth.
+ */
+export const RING_VERTEX = `#version 300 es
+${DRAW_BLOCK}
+uniform vec2 uSize;
+uniform float uFlipY;
+void main() {
+  vec4 ea = drawData[2 + 2 * gl_InstanceID];
+  vec4 eb = drawData[3 + 2 * gl_InstanceID];
+  float reach = drawData[1].z;
+  int q = gl_VertexID / 6;
+  int k = gl_VertexID - q * 6;
+  vec2 c = vec2(float(k == 1 || k == 4 || k == 5), float(k == 2 || k == 3 || k == 5));
+  vec2 h = ea.zw;
+  float r = eb.z;
+  vec2 lo;
+  vec2 hi;
+  if (q < 4) {
+    vec2 sg = vec2((q & 1) == 1 ? 1.0 : -1.0, (q & 2) == 2 ? 1.0 : -1.0);
+    vec2 a = sg * (h - r - reach);
+    vec2 b = sg * (h + reach);
+    lo = min(a, b);
+    hi = max(a, b);
+  } else {
+    float sg = (q & 1) == 1 ? 1.0 : -1.0;
+    if (q < 6) {
+      lo = vec2(sg * h.x - reach, r - h.y);
+      hi = vec2(sg * h.x + reach, h.y - r);
+    } else {
+      lo = vec2(r - h.x, sg * h.y - reach);
+      hi = vec2(h.x - r, sg * h.y + reach);
+    }
+  }
+  vec2 l = mix(lo, hi, c);
+  vec2 p = ea.xy + vec2(eb.x * l.x - eb.y * l.y, eb.y * l.x + eb.x * l.y);
+  vec2 n = p / uSize * 2.0 - 1.0;
+  gl_Position = vec4(n.x, mix(n.y, -n.y, uFlipY), drawData[1].x, 1.0);
+}
+`;
+/** Vertices of one edge's ring (RING_VERTEX): eight quads of two triangles. */
+export const RING_VERTICES = 48;
+
+/**
  * The depth step's fragment shader: keeps a pixel of a run's box (its depth written) only where
  * the marks plate's run is the run's.
  * @param {{plate: number, comp: string, hi?: string}} run Where the run is (plateLayout's run).
