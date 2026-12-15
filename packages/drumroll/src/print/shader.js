@@ -11,7 +11,7 @@
 //
 // Coordinates: local device pixels, 0 at the target's top-left. Everything that depends on where
 // the canvas sits on the sheet is folded into uniforms on the CPU in double precision (place.js).
-// The texture effects follow an earlier prototype's shader and keep its constants, in units of 1/120 inch
+// The texture effects' constants are in units of 1/120 inch
 // ("texture units", `tu`). Fields that stay put are baked (bakeFragments); fields that boil read the
 // tile noise texture, moved each pull.
 

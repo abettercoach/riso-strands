@@ -36,7 +36,7 @@ const OFFSETS_MM = [
 const ROTATIONS = [0, 0.08, -0.06, 0.04, -0.03, 0.05];
 const UNITS = /** @type {const} */ (["mm", "in", "px"]);
 
-// Effect strengths, 0–1. An earlier prototype's ink effects read as much blotchier than a real
+// Effect strengths, 0–1. At full strength the ink effects read as much blotchier than a real
 // print, so these are lower, and mottle is off unless asked for (`true` gives the strength here).
 const EFFECT_DEFAULTS = {
   edges: 1,

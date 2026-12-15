@@ -14,7 +14,7 @@
 // center, screen phases, noise-field offsets) is folded into per-drum uniforms on the CPU in
 // double precision, so the print keeps its precision anywhere on the sheet.
 //
-// The texture effects follow an earlier prototype's shader and keep its constants, which work in
+// The texture effects' constants work in
 // units of 1/120 inch ("texture units", `tu`). Its noise() calls are too slow to run per pixel on
 // phones, so:
 // - fields that stay put are baked once per size with the same noise() calls (bakeSources) and

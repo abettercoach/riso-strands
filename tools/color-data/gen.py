@@ -10,8 +10,7 @@ packages/drumroll/src/color/ must agree with it; the fixtures check that.
 Data (credits in packages/drumroll-p5/NOTICE.md):
 - source/measured.json: Exploriso ICC-profile spectra (Studio Tillack Knöll, Sven Tillack; MIT by
   permission) via hafacc/color-separation (MIT).
-- source/fitted-inks.json: 68 inks fitted to riso-colors 1.0.1 (MIT) published colors,
-  carried over from an earlier prototype.
+- source/fitted-inks.json: 68 inks fitted to riso-colors 1.0.1 (MIT) published colors.
 """
 
 import json
