@@ -94,10 +94,7 @@ if (!draft) {
   message = `${version}\n\n${entry?.body}\n`;
 }
 
-// 2. The public copy, checked on its own.
-execFileSync("node", ["tools/public-repo/preview.mjs"], { stdio: "inherit" });
-
-// 3. The public repo as it is now, fetched fresh.
+// 2. The public repo as it is now, fetched fresh.
 fs.rmSync(CLONE, { recursive: true, force: true });
 fs.mkdirSync(CLONE, { recursive: true });
 git(CLONE, ["init", "-q", "-b", "main"]);
@@ -115,6 +112,9 @@ if (released) {
   git(CLONE, ["checkout", "-q", "-B", "main", head]);
 }
 
+// 3. The public copy, checked on its own.
+execFileSync("node", ["tools/public-repo/preview.mjs"], { stdio: "inherit" });
+
 // 4. The commit: the public files and nothing else, by this repo's author.
 for (const e of fs.readdirSync(CLONE)) if (e !== ".git") fs.rmSync(path.join(CLONE, e), { recursive: true });
 for (const f of publicFiles()) {
@@ -127,7 +127,7 @@ git(CLONE, [...who, "commit", "-q", "--allow-empty", "-F", "-"], message);
 if (!draft) git(CLONE, [...who, "tag", "-a", `v${version}`, "-m", version]);
 
 console.log(`\n${draft ? "Draft" : `v${version}`} against ${head ? `drumroll's main (${head.slice(0, 7)})` : "an empty repo"}:`);
-console.log(git(CLONE, ["diff", head ? "--stat=100" : "--shortstat", head || EMPTY_TREE, "HEAD"]));
+console.log(git(CLONE, ["diff", head ? "--stat=100" : "--shortstat", head || EMPTY_TREE, "HEAD"]) || "No file changes.");
 console.log(`\n${git(CLONE, ["log", "-1", "--format=%B"])}`);
 
 // 5. Push, if asked. Before the first release, main is replaced (only if it's still what was fetched).
