@@ -1,7 +1,8 @@
 # drumroll-p5
 
 Risograph printing for p5.js 2.x sketches, live on the GPU. The overview, a first sketch and the
-examples are in the [drumroll README](../../README.md); this page lists everything you can set.
+examples are in the [drumroll README](https://github.com/abettercoach/drumroll#readme); this page
+lists everything you can set.
 
 ```sh
 npm install drumroll-p5 p5

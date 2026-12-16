@@ -54,7 +54,7 @@ export const PRIVATE = [
     re: /(?<![\w&/#-])(?<!["'`]\s*)(?<!:\s*)#(?!0)\d{1,4}(?![\w-])/,
     instead: "say what it was about",
   },
-  { what: "a decision record", re: /\bADR[- ]?\d{1,4}\b|docs\/decisions/, instead: "give the reason itself" },
+  { what: "a decision record", re: /\bADRs?\b|docs\/decisions/, instead: "give the reason itself" },
   { what: "the working notes", re: /docs\/(notes|process)\b/, instead: "give the reason itself" },
   { what: "a spike", re: /\bspikes?\/|\bspikes? \d+/i, instead: "give what it showed" },
   { what: "the prototype handoff", re: /\bHANDOFF\b|reference\/|\bRiso Room\b/, instead: "give the reason itself" },

@@ -45,9 +45,15 @@ test: build
       (cd "$d" && pnpm exec playwright test)
     done
 
-# Lint and format check (no changes)
+# Lint and format check (no changes), and each package's copy of the license
 lint:
+    #!/usr/bin/env bash
+    set -euo pipefail
     pnpm exec biome check .
+    for d in packages/*/; do
+      cmp -s LICENSE "${d}LICENSE" || { echo "${d}LICENSE must be a copy of LICENSE (npm ships it)"; exit 1; }
+    done
+    cmp -s packages/drumroll/NOTICE.md packages/drumroll-p5/NOTICE.md || { echo "drumroll-p5 bundles drumroll: their NOTICE.md must match"; exit 1; }
 
 # Typecheck the JSDoc-typed sources
 typecheck:

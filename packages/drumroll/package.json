@@ -1,8 +1,23 @@
 {
   "name": "drumroll",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.4.0-rc.1",
   "description": "Real-time risograph printing on the GPU: inks and the colour model, prepress, and the print engine.",
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://github.com/abettercoach/drumroll#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abettercoach/drumroll.git",
+    "directory": "packages/drumroll"
+  },
+  "bugs": "https://github.com/abettercoach/drumroll/issues",
+  "keywords": [
+    "risograph",
+    "riso",
+    "halftone",
+    "webgl2",
+    "color",
+    "print"
+  ],
   "type": "module",
   "exports": {
     ".": {
@@ -16,6 +31,7 @@
   },
   "files": [
     "src",
-    "dist/types"
+    "dist/types",
+    "NOTICE.md"
   ]
 }

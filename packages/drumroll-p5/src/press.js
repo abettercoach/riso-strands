@@ -321,7 +321,7 @@ export class Press {
     this.printerKey = "";
     this.printerBuilt = "";
     /**
-     * Plates drawn for every drum at once (the drumroll ADR), standing in for the drums' own
+     * Plates drawn for every drum at once, standing in for the drums' own
      * buffers: `versions` is each drum's version when they were drawn, `unpacked` whether the
      * drums' buffers have them yet, `runs` what their run numbers stand for. Internal: see
      * setPlates().
@@ -787,7 +787,7 @@ export class Press {
             inks: this.drums.length,
             screens: this.screens,
             effects,
-            // Every field is read live, so nothing is baked (the still-fields ADR); a field that
+            // Every field is read live, so nothing is baked; a field that
             // doesn't boil holds still because its place doesn't change from pull to pull.
             boiling: ["edges", "sheet"],
             pinned: this.pinnedUsed,

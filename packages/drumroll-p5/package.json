@@ -1,8 +1,25 @@
 {
   "name": "drumroll-p5",
-  "version": "0.3.0-fresh.6",
-  "private": true,
+  "version": "0.4.0-rc.1",
   "description": "Real-time risograph prints for p5.js 2.x, on the GPU.",
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://github.com/abettercoach/drumroll#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abettercoach/drumroll.git",
+    "directory": "packages/drumroll-p5"
+  },
+  "bugs": "https://github.com/abettercoach/drumroll/issues",
+  "keywords": [
+    "p5.js",
+    "p5",
+    "risograph",
+    "riso",
+    "halftone",
+    "webgl",
+    "creative-coding",
+    "generative-art"
+  ],
   "type": "module",
   "exports": {
     ".": {

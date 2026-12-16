@@ -1,5 +1,5 @@
 // The print engine: one WebGL2 context, its own programs and textures, and one pass that prints the
-// plates onto a target (the drumroll ADR). It shares the context politely: every call puts back the
+// plates onto a target. It shares the context politely: every call puts back the
 // GL state it changed.
 
 import { overprintTable } from "../color/table.js";
@@ -72,7 +72,7 @@ const TABLES_KEPT = 4;
 const BAKES_KEPT = 3;
 
 /**
- * @typedef {object} Run One ink set and its screens and registration (the drumroll ADR).
+ * @typedef {object} Run One ink set and its screens and registration.
  * @property {import("./place.js").DrumState[]} drums One per ink: screen, registration, visible, invert.
  * @property {ArrayLike<number> | number[][]} primaries The 2^N overprint colours (neugebauerPrimaries).
  * @property {number} [tint] Every ink amount multiplied, 0–1. Default 1. (One run only: with runs,

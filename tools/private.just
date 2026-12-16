@@ -29,6 +29,10 @@ public-check *args:
 public-preview *args:
     node tools/public-repo/preview.mjs {{args}}
 
+# Commit the public copy to drumroll as <version> (or `draft`) in release/drumroll/; --push sends it
+public-release version *args:
+    node tools/public-repo/release.mjs {{version}} {{args}}
+
 # Pack release/drumroll-<version>.zip, with drumroll-layout, for an app to vendor
 pack: check
     #!/usr/bin/env bash
