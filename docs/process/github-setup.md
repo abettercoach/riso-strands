@@ -1,7 +1,8 @@
 # GitHub setup: repo, token, and access
 
-Goal: this repo uses a token that can reach **only this repo and project-seed**, and other
-projects use their own tokens. `gh` prefers the `GH_TOKEN` environment variable over its saved
+Goal: this repo uses a token that can reach **only this repo, `drumroll` and project-seed**, and
+other projects use their own tokens. `drumroll` is the public repo: releases are pushed to it from
+here (`just public-release`), and nobody works in it directly. `gh` prefers the `GH_TOKEN` environment variable over its saved
 login, and direnv sets that variable whenever you're inside this folder.
 
 The token never passes through an agent. You make it in the browser and store it in a Terminal
@@ -16,6 +17,7 @@ Run these inside the repo folder:
 gh auth status                              # should say it's using GH_TOKEN
 gh repo view                                # this repo
 gh repo view abettercoach/project-seed      # the seed
+gh repo view abettercoach/drumroll          # the public repo
 ```
 If `gh auth status` says the token is invalid or expired, see **Rotating**. If `GH_TOKEN` is
 empty, run `direnv allow` (and then `direnv reload` if you just changed the Keychain).
@@ -29,7 +31,9 @@ empty, run `direnv allow` (and then `direnv reload` if you just changed the Keyc
      tell tokens apart later
    - **Expiration:** 90 days. Put a calendar reminder a few days before it expires.
    - **Resource owner:** `abettercoach`
-   - **Repository access:** **Only select repositories** → this repo **and** `project-seed`
+   - **Repository access:** **Only select repositories** → this repo, `drumroll` **and** `project-seed`.
+     A token you already have can take another repo: the token → **Edit** → **Repository access**;
+     the token itself stays the same.
    - **Repository permissions:**
      - **Contents:** Read and write (code, branches)
      - **Issues:** Read and write (issues, labels, milestones)

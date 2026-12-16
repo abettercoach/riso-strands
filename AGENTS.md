@@ -91,8 +91,9 @@ Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`
 | `just public-check` | List what files that go public mention that's private (`--report` always passes) |
 | `just editor-kit` | Every example as a p5 editor sketch with the built files beside it, for trying before npm (`release/editor-kit/`) |
 | `just public-preview` | Make the public repo's files in `release/public/` and run `just check` on them alone |
+| `just public-release <version>` | Commit the checked public copy to `drumroll` as `<version>` (or `draft`, before the first release) in `release/drumroll/`; `--push` sends it, only when the owner says go |
 
-`bench`, `bench-app`, `labels`, `editor-kit`, `pack`, `public-check` and `public-preview` live in `tools/private.just`, which doesn't go public.
+`bench`, `bench-app`, `labels`, `editor-kit`, `pack`, `public-check`, `public-preview` and `public-release` live in `tools/private.just`, which doesn't go public.
 
 New dependencies: pin exact versions, and only versions published at least 7 days ago.
 
